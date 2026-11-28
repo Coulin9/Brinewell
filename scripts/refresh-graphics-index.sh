@@ -30,6 +30,7 @@ while [[ $# -gt 0 ]]; do
             cmd+=("$1")
             shift ;;
         --dry-run) dry_run=1; cmd+=("$1"); shift ;;
+        --full) cmd+=("$1"); shift ;;
         --help|-h) help_requested=1; cmd+=("$1"); shift ;;
         --out*) echo "--output is managed by this script" >&2; exit 1 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
@@ -91,7 +92,7 @@ fi
 # updater succeeds but produces invalid or oversized output.
 candidate="$(mktemp "$ROOT/Resources/.steam-graphics-index.XXXXXX")"
 trap 'rm -f "$candidate" "$candidate.tmp"' EXIT
-cmd+=(--output "$candidate")
+cmd+=(--base-index "$OUTPUT" --output "$candidate" --state-file "$ROOT/.build/cache/steam-graphics-index-state.json.gz")
 "${cmd[@]}"
 if [[ $dry_run -eq 1 ]]; then
     echo "Dry run: bundled index unchanged; updater reported candidate counts above."
@@ -127,5 +128,9 @@ except (OSError, ValueError) as error:
     sys.exit(f'Invalid graphics index: {error}')
 print('Graphics index: ' + ', '.join(f'{key}={len(data[key])}' for key in ('neptune', 'mullion', 'venus')) + f', {info.st_size} bytes')
 PY
+if cmp -s "$candidate" "$OUTPUT"; then
+    echo "Graphics index unchanged."
+    exit 0
+fi
 chmod 644 "$candidate"
 mv -f "$candidate" "$OUTPUT"
