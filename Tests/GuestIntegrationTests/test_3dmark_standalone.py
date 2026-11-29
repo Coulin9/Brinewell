@@ -95,6 +95,49 @@ class Standalone3DMarkTests(unittest.TestCase):
         resolve.assert_called_once_with("223850", sock_path=None, timeout=6.0)
         wine.assert_called_once_with(self.root / "3dmark-standalone", "mullion")
 
+    def _make_wine_command_fixture(self):
+        steam = self.root / "steam"
+        common = steam / "steamapps/common"
+        for rel in (
+            "FEX-Emu/fex-compat-tool",
+            "SteamLinuxRuntime_4/_v2-entry-point",
+            "Proton 11.0/proton",
+            "Proton 11.0/files/bin/wine",
+        ):
+            path = common / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        (common / "Proton 11.0/files/lib/wine/x86_64-windows").mkdir(parents=True)
+        (steam / "steamapps/appmanifest_4628710.acf").write_text(
+            '"AppState"\n{\n\t"installdir"\t\t"Proton 11.0"\n}\n'
+        )
+        neptune = self.root / "neptune"
+        for rel in ("x86_64-unix/nptunix.so", "bridge/x86_64/nptunix.dll"):
+            path = neptune / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        return steam, neptune
+
+    def test_wine_command_does_not_inject_steam_compat_fex_config(self):
+        steam, neptune = self._make_wine_command_fixture()
+        base_env = {"BRINEWELL_STEAM_ROOT": str(steam), "SteamAppId": "223850"}
+        with patch.object(standalone, "NEPTUNE", neptune), \
+             patch.dict(standalone.os.environ, base_env, clear=True):
+            _, env = standalone.wine_command(self.root / "3dmark-standalone", "d3dmetal")
+        self.assertNotIn("STEAM_COMPAT_FEX_CONFIG", env)
+        self.assertNotIn("SteamAppId", env)
+        self.assertEqual(env["BRINEWELL_NEPTUNE_BACKEND"], "d3dmetal")
+        self.assertEqual(env["FEX_DISKCACHE"], "0")
+
+    def test_wine_command_preserves_caller_steam_compat_fex_config(self):
+        steam, neptune = self._make_wine_command_fixture()
+        caller_cfg = "TSOEnabled:1,Multiblock:1"
+        base_env = {"BRINEWELL_STEAM_ROOT": str(steam), "STEAM_COMPAT_FEX_CONFIG": caller_cfg}
+        with patch.object(standalone, "NEPTUNE", neptune), \
+             patch.dict(standalone.os.environ, base_env, clear=True):
+            _, env = standalone.wine_command(self.root / "3dmark-standalone", "d3dmetal")
+        self.assertEqual(env["STEAM_COMPAT_FEX_CONFIG"], caller_cfg)
+
     def run_metrics_repair(self, metrics):
         registry = self.root / "registry.json"
         registry.write_text(json.dumps(metrics))

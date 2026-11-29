@@ -131,9 +131,9 @@ def wine_command(root, backend):
         BRINEWELL_NEPTUNE_BACKEND=backend,
         FEX_NEEDSSECCOMP="1",
     )
-    fex_cfg = env.get("STEAM_COMPAT_FEX_CONFIG", "")
-    if "ThunksDB_Vulkan" not in fex_cfg:
-        env["STEAM_COMPAT_FEX_CONFIG"] = fex_cfg + ("," if fex_cfg else "") + "ThunksDB_Vulkan:1"
+    # Do not inject STEAM_COMPAT_FEX_CONFIG: fex-compat-tool treats any
+    # non-empty value as a complete override and zeros omitted keys such as
+    # Multiblock and TSOEnabled.
     env = three_dmark_env(env)
     for name in ("SteamAppId", "SteamGameId", "STEAM_COMPAT_APP_ID"):
         env.pop(name, None)
