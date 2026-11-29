@@ -229,7 +229,7 @@ bool npt_tls_ring_tail_by_id(struct npt_device *dev, uint64_t id,
 { *tail = 77; tls_tail_found = true; return true; }
 
 /* Recorded submissions: bytes captured per call, one at a time. */
-static uint8_t last_cmd[256];
+static uint8_t last_cmd[512];
 static uint32_t last_cmd_size;
 static struct npt_ring *last_cmd_ring;
 static unsigned submits, replies_issued, frees, outstanding, drops;
@@ -344,6 +344,9 @@ test_tearoff_identity(void)
    CHECK(b->lpVtbl->QueryInterface(b, &NPT_SR_IID_NGX_BRIDGE_V1, &self2) ==
          NPT_SR_S_OK);
    CHECK(self2 == b);
+   void *v2 = NULL;
+   CHECK(b->lpVtbl->QueryInterface(b, &NPT_SR_IID_NGX_BRIDGE_V2, &v2) == NPT_SR_S_OK && v2 == b);
+   b->lpVtbl->Release((NptNgxBridgeV1 *)v2);
    CHECK(b->lpVtbl->QueryInterface(b, &NPT_SR_IID_IUNKNOWN, NULL) ==
          NPT_SR_E_POINTER);
 
@@ -583,6 +586,65 @@ test_list_create_eval(void)
    CHECK(lb->lpVtbl->Create(lb, 50, &c, &token) == 0xBAD00000u &&
          token == 0);
    lb->lpVtbl->Release(lb);
+   free(list);
+}
+
+static void
+test_fg_bridge(void)
+{
+   puts("CASE fg-create-eval-wire-bytes");
+   set_opt_in(true);
+   reply_mode = REPLY_VALID;
+   reply_result = NPT_NGX_RESULT_SUCCESS;
+   reply_value = 42;
+   list_recording = false; /* CreateCommandList1 returns a closed list. */
+   struct npt_com_base *list = new_wrapper(&family_list, 60);
+   void *out;
+   CHECK(npt_ngx_bridge_query_interface(list, (const GUID *)&NPT_SR_IID_NGX_BRIDGE_V2, &out) == NPT_S_OK);
+   NptNgxBridgeV2 *b = out;
+   NptFgCreateV1 c = {1920, 1080, 28, 9};
+   uint64_t token = 0;
+   unsigned create_before = submits;
+   CHECK(b->lpVtbl->CreateFg((NptNgxBridgeV1 *)b, 50, &c, &token) == NPT_SR_RESULT_SUCCESS);
+   CHECK(submits == create_before + 1);
+   struct npt_cmd_ngx_create_fg *cc = (void *)last_cmd;
+   CHECK(token == 42 && cc->header.object_id == 60 && cc->device_id == 50);
+   CHECK(cc->width == 1920 && cc->height == 1080 &&
+         cc->backbuffer_format == 28 && cc->create_flags == 9);
+   CHECK(cc->header.cmd_type == NPT_TRANSPORT_CMD_TYPE(
+      NPT_TRANSPORT_SUBGROUP_NGX, NPT_TRANSPORT_NGX_CREATE_FG));
+
+   NptFgEvalIdsV1 e = {0};
+   e.backbuffer = 1; e.mvecs = 2; e.depth = 3; e.output_interpolated = 4;
+   e.present_flags = NPT_NGX_FG_HAS_OUTPUT_REAL | NPT_NGX_FG_HAS_HUDLESS |
+                     NPT_NGX_FG_HAS_CAMERA_MATRIX;
+   e.hudless = 5;
+   e.reset = 1;
+   e.mvec_scale_x = e.mvec_scale_y = 1;
+   e.hudless_subrect.width = 123;
+   for (unsigned i = 0; i < 16; i++) e.camera_view_to_clip[i] = (float)i;
+   CHECK(b->lpVtbl->EvalFg((NptNgxBridgeV1 *)b, token, &e) == 0xBAD00005u);
+   CHECK(submits == create_before + 1);
+   list_recording = true; /* Reset. */
+   CHECK(b->lpVtbl->EvalFg((NptNgxBridgeV1 *)b, token, &e) == NPT_SR_RESULT_SUCCESS);
+   struct npt_cmd_ngx_eval_fg *ec = (void *)last_cmd;
+   CHECK(ec->header.cmd_type == NPT_TRANSPORT_CMD_TYPE(
+      NPT_TRANSPORT_SUBGROUP_NGX, NPT_TRANSPORT_NGX_EVAL_FG));
+   CHECK(ec->header.object_id == 60 && ec->token == token &&
+         ec->backbuffer == 1 && ec->mvecs == 2 && ec->depth == 3 &&
+         ec->output_interpolated == 4 && ec->output_real == 0 && ec->hudless == 5);
+   CHECK(ec->present_flags == e.present_flags && ec->reset == 1 &&
+         ec->hudless_subrect.width == 123 && ec->camera_view_to_clip[15] == 15);
+   unsigned before = submits;
+   e.camera_view_to_clip[3] = INFINITY;
+   CHECK(b->lpVtbl->EvalFg((NptNgxBridgeV1 *)b, token, &e) == NPT_SR_RESULT_INVALID_PARAMETER);
+   e.camera_view_to_clip[3] = 3;
+   list_recording = false;
+   CHECK(b->lpVtbl->EvalFg((NptNgxBridgeV1 *)b, token, &e) == NPT_SR_RESULT_INVALID_PARAMETER);
+   CHECK(submits == before);
+   CHECK(b->lpVtbl->CreateFg((NptNgxBridgeV1 *)b, 50, &c, &token) == NPT_SR_RESULT_SUCCESS);
+   CHECK(submits == before + 1);
+   b->lpVtbl->Release((NptNgxBridgeV1 *)b);
    free(list);
 }
 
@@ -840,6 +902,7 @@ main(void)
    test_kind_gating();
    test_device_methods();
    test_list_create_eval();
+   test_fg_bridge();
    test_recording_gate();
    test_ring_migration();
    test_reply_failures();

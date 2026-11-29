@@ -75,6 +75,21 @@ class GraphicsWrapTests(unittest.TestCase):
         self.hdr = self.root / "hdr"
         patch.object(wrap, "HDR_DIR", self.hdr).start()
 
+    def test_ngx_lock_rejects_symlink(self):
+        target = self.root / "lock-target"
+        target.write_text("unchanged")
+        (self.compat / wrap.NGX_LOCK).symlink_to(target)
+        self.assertIsNone(wrap._ngx_lock(self.compat))
+        self.assertEqual(target.read_text(), "unchanged")
+
+    def test_ngx_marker_rejects_oversized_json(self):
+        marker = self.compat / wrap.NGX_MARKER
+        valid = json.dumps({"files": {wrap.NGX_MANAGED[0]: "a" * 64}}).encode()
+        marker.write_bytes(valid)
+        self.assertTrue(wrap._ngx_marker(self.compat))
+        marker.write_bytes(valid + b' ' * 65536)
+        self.assertEqual(wrap._ngx_marker(self.compat), {})
+
     def _make_tool(self, tool, arch):
         tool.mkdir(parents=True, exist_ok=True)
         (tool / "proton").touch()
@@ -806,6 +821,43 @@ class GraphicsWrapTests(unittest.TestCase):
         overrides = setenvs["WINEDLLOVERRIDES"]
         self.assertIn("nvngx=n", overrides)
         self.assertIn("nvapi64=n", overrides)
+        self.assertIn("_nvngx=n", overrides)
+
+    def test_ngx_marker_fifo_race_is_rejected(self):
+        compat = self._make_prefix()
+        marker = self._ngx_marker(compat)
+        marker.write_text('{}')
+        original_stat = os.stat(marker)
+        marker.unlink()
+        os.mkfifo(marker)
+        real_stat = os.stat
+
+        def raced_stat(path, *args, **kwargs):
+            if path == wrap.NGX_MARKER and kwargs.get('dir_fd') is not None:
+                return original_stat
+            return real_stat(path, *args, **kwargs)
+
+        with patch.object(wrap.os, 'stat', side_effect=raced_stat):
+            self.assertEqual(wrap._ngx_marker(compat), {})
+
+    def test_ngx_hash_rejects_open_fifo(self):
+        compat = self._make_prefix()
+        fifo = compat / 'replacement'
+        os.mkfifo(fifo)
+        fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+        with self.assertRaises(OSError):
+            wrap._sha256_fd(fd)
+
+    def test_ngx_stage_sets_mode_on_descriptor(self):
+        compat = self._make_prefix()
+        fd = os.open(compat, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with patch.object(wrap.os, 'fchmod', wraps=os.fchmod) as fchmod:
+                name = wrap._ngx_temp(fd, b'payload', 0o755)
+            fchmod.assert_called_once()
+            self.assertEqual((compat / name).stat().st_mode & 0o777, 0o755)
+        finally:
+            os.close(fd)
 
     def test_ngx_candidate_binds_copy_source_and_publishes_core(self):
         compat = self._make_prefix()
@@ -817,7 +869,8 @@ class GraphicsWrapTests(unittest.TestCase):
         self.assertEqual(nvngx.read_bytes(),
                          (self.payload / "x86_64-windows/nvngx.dll").read_bytes())
         marker = json.loads(self._ngx_marker(compat).read_text())
-        self.assertEqual(sorted(marker["files"]), ["nvngx.dll"])
+        self.assertEqual(sorted(marker["files"]), ["_nvngx.dll", "nvngx.dll"])
+        self.assertEqual((self._sys32(compat) / "_nvngx.dll").read_bytes(), self._nvngx(compat).read_bytes())
         # The wrapper never writes nvapi64.dll into the prefix.
         self.assertFalse(self._nvapi64(compat).exists())
 
@@ -883,6 +936,7 @@ class GraphicsWrapTests(unittest.TestCase):
                 self.assertNotCandidate(argv)
                 self.assertTrue(set(inherited).issubset(self._unsetenvs(argv)))
                 self.assertFalse(self._nvngx(compat).exists())
+                self.assertFalse((self._sys32(compat) / "_nvngx.dll").exists())
                 self.assertFalse(self._ngx_marker(compat).exists())
 
     def test_ngx_missing_payload_keeps_base_injection(self):
@@ -1062,7 +1116,8 @@ class GraphicsWrapTests(unittest.TestCase):
         self.assertEqual(self._nvngx(compat).read_bytes(),
                          (self.payload / "x86_64-windows/nvngx.dll").read_bytes())
         marker = json.loads(self._ngx_marker(compat).read_text())
-        self.assertEqual(sorted(marker["files"]), ["nvngx.dll"])
+        self.assertEqual(sorted(marker["files"]), ["_nvngx.dll", "nvngx.dll"])
+        self.assertEqual((self._sys32(compat) / "_nvngx.dll").read_bytes(), self._nvngx(compat).read_bytes())
 
     def test_ngx_v1_marker_optout_removes_only_core(self):
         compat = self._make_prefix()

@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #include "ngx/npt_ngx_visibility.h"
 #include "ngx/npt_sha256.h"
@@ -230,7 +231,7 @@ struct mock_value {
 };
 
 struct mock_registry {
-   struct mock_value values[3][5];
+   struct mock_value values[9][5];
 };
 
 static struct mock_value *
@@ -239,7 +240,7 @@ mock_slot(void *ctx, unsigned i, const char *name)
    struct mock_registry *r = ctx;
    unsigned slot = !name ? 0 : !strcmp(name, "Managed") ? 1 :
                    !strcmp(name, "HadOrig") ? 2 : !strcmp(name, "OrigType") ? 3 : 4;
-   CHECK(i < 3 && (!name || slot != 4 || !strcmp(name, "OrigData")));
+   CHECK(i < 9 && (!name || slot != 4 || !strcmp(name, "OrigData")));
    return &r->values[i][slot];
 }
 
@@ -280,38 +281,56 @@ mock_remove(void *ctx, unsigned i, const char *name)
    return present;
 }
 
+const wchar_t *npt_ngx_vis_test_registry_path(unsigned);
+
 static void
 test_registry_lifecycle(void)
 {
+   CHECK(!wcscmp(npt_ngx_vis_test_registry_path(5), L"SYSTEM\\CurrentControlSet\\Services\\nvlddmkm"));
+   CHECK(!wcscmp(npt_ngx_vis_test_registry_path(6), L"SYSTEM\\CurrentControlSet\\Services\\nvlddmkm\\Parameters"));
    static const struct vis_registry_ops ops = {mock_read, mock_write, mock_remove};
    struct mock_registry r = {0};
-   const uint32_t one = 1, original = 27, third_party = 43;
+   const uint32_t one = 1, two = 2, original = 27, third_party = 43;
+   CHECK(!wcscmp(npt_ngx_vis_test_registry_path(7), L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers"));
+   CHECK(!wcscmp(npt_ngx_vis_test_registry_path(8), L"SYSTEM\\ControlSet001\\Control\\GraphicsDrivers"));
+   CHECK(mock_write(&r, 7, NULL, 4, &original, sizeof(original)) == 1);
    const uint8_t path[] = { 'C', 0, ':', 0, 0, 0 };
    const uint8_t old_path[] = { 'D', 0, ':', 0, 0, 0 };
    CHECK(mock_write(&r, 1, NULL, 4, &original, sizeof(original)) == 1);
    CHECK(mock_write(&r, 2, NULL, 2, old_path, sizeof(old_path)) == 1);
-   for (unsigned i = 0; i < 3; i++)
+   CHECK(mock_write(&r, 3, NULL, 4, &original, sizeof(original)) == 1);
+   for (unsigned i = 0; i < 9; i++)
       npt_ngx_vis_test_registry(&ops, &r, i, true, i == 2 ? 1 : 4,
-                                i == 2 ? (const void *)path : &one,
+                                i == 2 ? (const void *)path : i >= 7 ? (const void *)&two : (const void *)&one,
                                 i == 2 ? sizeof(path) : sizeof(one));
    CHECK(r.values[0][0].present && r.values[0][1].present);
    CHECK(r.values[1][4].present && r.values[2][4].present);
+   for (unsigned i = 3; i < 7; i++)
+      CHECK(r.values[i][0].present && r.values[i][0].type == 4 &&
+            r.values[i][0].size == sizeof(one) &&
+            !memcmp(r.values[i][0].data, &one, sizeof(one)));
    CHECK(mock_write(&r, 1, NULL, 4, &third_party, sizeof(third_party)) == 1);
-   for (unsigned i = 0; i < 3; i++)
+   for (unsigned i = 0; i < 9; i++)
       npt_ngx_vis_test_registry(&ops, &r, i, true, i == 2 ? 1 : 4,
-                                i == 2 ? (const void *)path : &one,
+                                i == 2 ? (const void *)path : i >= 7 ? (const void *)&two : (const void *)&one,
                                 i == 2 ? sizeof(path) : sizeof(one));
    CHECK(!memcmp(r.values[1][4].data, &original, sizeof(original)));
-   for (unsigned i = 0; i < 3; i++)
+   for (unsigned i = 0; i < 9; i++)
       npt_ngx_vis_test_registry(&ops, &r, i, false, i == 2 ? 1 : 4,
-                                i == 2 ? (const void *)path : &one,
+                                i == 2 ? (const void *)path : i >= 7 ? (const void *)&two : (const void *)&one,
                                 i == 2 ? sizeof(path) : sizeof(one));
    CHECK(!r.values[0][0].present);
+   CHECK(r.values[7][0].present && !memcmp(r.values[7][0].data, &original, sizeof(original)));
+   CHECK(!r.values[8][0].present);
    CHECK(r.values[1][0].type == 4 && r.values[1][0].size == sizeof(original) &&
          !memcmp(r.values[1][0].data, &original, sizeof(original)));
    CHECK(r.values[2][0].type == 2 && r.values[2][0].size == sizeof(old_path) &&
          !memcmp(r.values[2][0].data, old_path, sizeof(old_path)));
-   for (unsigned i = 0; i < 3; i++)
+   CHECK(r.values[3][0].present && r.values[3][0].type == 4 &&
+         r.values[3][0].size == sizeof(original) &&
+         !memcmp(r.values[3][0].data, &original, sizeof(original)));
+   CHECK(!r.values[4][0].present && !r.values[5][0].present && !r.values[6][0].present);
+   for (unsigned i = 0; i < 9; i++)
       for (unsigned j = 1; j < 5; j++)
          CHECK(!r.values[i][j].present);
    npt_ngx_vis_test_registry(&ops, &r, 0, true, 4, &one, sizeof(one));
@@ -413,13 +432,13 @@ make_adapter()
 static bool
 desc_has_spoofed(const WCHAR description[128], UINT vendor, UINT device)
 {
-   static const char want[] = "NVIDIA GeForce RTX 3070";
+   static const char want[] = "NVIDIA GeForce RTX 4060";
    for (size_t i = 0; i < sizeof(want) - 1; i++) {
       if (description[i] != (WCHAR)(uint8_t)want[i])
          return false;
    }
    return description[sizeof(want) - 1] == 0 && vendor == 0x10de &&
-          device == 0x2484;
+          device == 0x2882;
 }
 
 /* ---------- tests ---------- */
@@ -462,7 +481,7 @@ test_desc_spoof()
    CHECK(d.AdapterLuid.LowPart == 0x0badc0de &&
          d.AdapterLuid.HighPart == 0x12345678);
    CHECK(d.DedicatedVideoMemory == 0x1000);
-   CHECK(d.SubSysId == 0xaaaa && d.Revision == 0xbb);
+   CHECK(d.SubSysId == 0xaaaa && d.Revision == 0xa1);
    CHECK(g_caps_calls == 1);
 
    /* Caps cached per adapter: second call does not re-query. */
@@ -577,6 +596,25 @@ test_visibility_gates()
    free(a);
    npt_ngx_vis_test_setup(g_sysdir, NULL, NULL, NULL);
 
+   /* An underscore-only deployment is valid, but not from a subdirectory. */
+   {
+      char plain[600], subdir[600], underscore[600];
+      snprintf(plain, sizeof(plain), "%s/nvngx.dll", g_sysdir);
+      snprintf(underscore, sizeof(underscore), "%s/_nvngx.dll", g_sysdir);
+      snprintf(subdir, sizeof(subdir), "%s/subdir/_nvngx.dll", g_sysdir);
+      CHECK(remove(plain) == 0);
+      write_fixture("_nvngx.dll", "npt-core-payload-v2");
+      npt_ngx_vis_test_setup(g_sysdir, underscore, NULL, NULL);
+      npt_ngx_vis_test_reset();
+      CHECK(npt_ngx_visible_for_process());
+      npt_ngx_vis_test_setup(g_sysdir, subdir, NULL, NULL);
+      npt_ngx_vis_test_reset();
+      CHECK(!npt_ngx_visible_for_process());
+      CHECK(remove(underscore) == 0);
+      write_fixture("nvngx.dll", "npt-core-payload-v2");
+      npt_ngx_vis_test_setup(g_sysdir, NULL, NULL, NULL);
+   }
+
    /* Positive: whichever consumer runs first publishes ACTIVE for the
     * process and both enable. */
    npt_ngx_vis_test_reset();
@@ -622,6 +660,8 @@ _Static_assert(offsetof(test_sleep_status, reserved) == 13, "reserved offset");
 static void
 test_nvapi_extra(void)
 {
+   typedef struct { uint32_t version; void *os_id; uint32_t count; void *handles[64]; uint32_t reserved[8]; } logical_data;
+   typedef int32_t (*logical_info_fn)(void *, logical_data *);
    typedef int32_t (*arch_fn)(void *, test_arch_info *);
    typedef int32_t (*logical_fn)(void *, void **);
    typedef int32_t (*adapter_fn)(void *, void *);
@@ -655,10 +695,10 @@ test_nvapi_extra(void)
    CHECK(arch(NULL, &info) == -5 && arch(&count, &info) == -5);
    CHECK(arch(gpu[0], NULL) == -5);
    CHECK(arch(gpu[0], &info) == 0);
-   CHECK(info.architecture == 0x170 && info.implementation == 0x4 && info.revision == 0x11);
+   CHECK(info.architecture == 0x190 && info.implementation == 0x7 && info.revision == 0x11);
    info.version = 0x20010;
    CHECK(arch(gpu[0], &info) == 0);
-   CHECK(info.architecture == 0x170 && info.implementation == 0x4 && info.revision == 0x11);
+   CHECK(info.architecture == 0x190 && info.implementation == 0x7 && info.revision == 0x11);
    info.version = 0x20014;
    CHECK(arch(gpu[0], &info) == -9);
    CHECK(logical(NULL, &lgpu) == -5 && logical(&count, &lgpu) == -5);
@@ -674,9 +714,18 @@ test_nvapi_extra(void)
    CHECK(luid[0] == 0x0badc0de && luid[1] == 0x12345678 && luid_attempts == 2);
    CHECK(adapter(gpu[0], luid2) == 0 && !memcmp(luid, luid2, sizeof(luid)));
    CHECK(luid_attempts == 2);
+   enum_fn enum_logical = (enum_fn)nvapi_QueryInterface(0x48b3ea59);
+   logical_info_fn logical_info = (logical_info_fn)nvapi_QueryInterface(0x842b066e);
+   void *logical_gpus[64] = {0};
+   logical_data ld = { .version = 0x10000u | sizeof(ld), .os_id = luid2 };
+   CHECK(enum_logical && logical_info && enum_logical(logical_gpus, &count) == 0);
+   CHECK(count == 1 && logical_gpus[0] == lgpu);
+   CHECK(logical_info(lgpu, &ld) == 0 && ld.count == 1 && ld.handles[0] == gpu[0]);
+   CHECK(!memcmp(luid, luid2, sizeof(luid)));
+   ld.version = 0; CHECK(logical_info(lgpu, &ld) == -9);
    CHECK(name(NULL, full_name) == -5 && name(&count, full_name) == -5);
    CHECK(name(gpu[0], NULL) == -5 && name(gpu[0], full_name) == 0);
-   CHECK(!strcmp(full_name, "NVIDIA GeForce RTX 3070"));
+   CHECK(!strcmp(full_name, "NVIDIA GeForce RTX 4060"));
    CHECK(pci(NULL, &device, &subsystem, &revision, &ext) == -5);
    CHECK(pci(&count, &device, &subsystem, &revision, &ext) == -5);
    CHECK(pci(gpu[0], NULL, &subsystem, &revision, &ext) == -5);
@@ -684,7 +733,7 @@ test_nvapi_extra(void)
    CHECK(pci(gpu[0], &device, &subsystem, NULL, &ext) == -5);
    CHECK(pci(gpu[0], &device, &subsystem, &revision, NULL) == -5);
    CHECK(pci(gpu[0], &device, &subsystem, &revision, &ext) == 0);
-   CHECK(device == 0x248410de && subsystem == 0 && revision == 0xa1 && ext == 0x2484);
+   CHECK(device == 0x288210de && subsystem == 0 && revision == 0xa1 && ext == 0x2882);
    CHECK(sleep_status(NULL, &sleep) == -5 && sleep_status(&count, NULL) == -5);
    sleep.version = 0x10010;
    CHECK(sleep_status(&count, &sleep) == -9);
@@ -692,7 +741,139 @@ test_nvapi_extra(void)
    sleep.version = 0x10088;
    CHECK(sleep_status(&count, &sleep) == 0);
    CHECK(!sleep.low_latency && !sleep.fs_vrr && !sleep.cpl_vsync &&
-         !sleep.interval && !sleep.game_sleep && sleep.reserved[0] == 0xff);
+         !sleep.interval && !sleep.game_sleep && sleep.reserved[0] == 0);
+   CHECK(unload() == 0);
+}
+
+int32_t npt_ngx_test_kmt_enum2(void *);
+int32_t npt_ngx_test_kmt_open(void *);
+int32_t npt_ngx_test_kmt_close(void *);
+int32_t npt_ngx_test_kmt_query(void *);
+
+struct test_kmt_query { uint32_t adapter, type; void *data; uint32_t size; };
+void npt_ngx_test_kmt_set_query(int32_t (*fn)(struct test_kmt_query *));
+static int32_t test_failed_query(struct test_kmt_query *p)
+{
+   (void)p;
+   return (int32_t)0xc00000bbu;
+}
+
+static void
+test_kmt(void)
+{
+   struct { uint32_t low; int32_t high; uint32_t adapter; } open = { 0x0badc0de, 0x12345678, 0 };
+   struct { uint32_t adapter; } close;
+   struct { uint32_t adapter, type; void *data; uint32_t size; } query;
+   uint32_t data = 0xffffffffu;
+   npt_ngx_test_kmt_set_query(test_failed_query);
+   query.adapter = 42; query.type = 70; query.data = &data; query.size = 4;
+   CHECK(npt_ngx_test_kmt_query(&query) == (int32_t)0xc00000bbu && data == 0xffffffffu);
+   CHECK(npt_ngx_test_kmt_query(NULL) == (int32_t)0xc00000bbu);
+   query.adapter = 0; CHECK(npt_ngx_test_kmt_query(&query) == (int32_t)0xc00000bbu);
+   struct { uint32_t low; int32_t high; uint32_t adapter; } other = {1, 0, 0};
+   CHECK(npt_ngx_test_kmt_open(&other) != 0 && other.adapter == 0);
+   CHECK(npt_ngx_test_kmt_open(&open) == 0 && open.adapter != 0);
+   query.adapter = open.adapter; query.size = 3; CHECK(npt_ngx_test_kmt_query(&query) == (int32_t)0xc000000du);
+   query.size = 4; query.data = NULL; CHECK(npt_ngx_test_kmt_query(&query) == (int32_t)0xc000000du);
+   uint32_t ids[8] = {0};
+   query.type = 31; query.data = ids; query.size = 27; CHECK(npt_ngx_test_kmt_query(&query) == (int32_t)0xc000000du);
+   query.size = sizeof(ids); ids[0] = 1; CHECK(npt_ngx_test_kmt_query(&query) == (int32_t)0xc00000bbu);
+   ids[0] = 0; ids[7] = 42; CHECK(npt_ngx_test_kmt_query(&query) == 0);
+   CHECK(ids[0] == 0 && ids[1] == 0x10de && ids[2] == 0x2882 && ids[3] == 0x10de && ids[4] == 0x2882 && ids[5] == 0xa1 && ids[6] == 0 && ids[7] == 0);
+   npt_ngx_test_kmt_set_query(NULL);
+   query.adapter = open.adapter; query.type = 70; query.data = &data; query.size = 4;
+   CHECK(npt_ngx_test_kmt_query(&query) == 0 && data == 7);
+   query.type = 13;
+   CHECK(npt_ngx_test_kmt_query(&query) == 0 && data == 3000);
+   query.type = 99;
+   CHECK((uint32_t)npt_ngx_test_kmt_query(&query) == 0xc00000bbu);
+   close.adapter = open.adapter;
+   CHECK(npt_ngx_test_kmt_close(&close) == 0);
+   query.type = 70; data = 123;
+   CHECK(npt_ngx_test_kmt_query(&query) == (int32_t)0xc00000bbu && data == 123);
+   struct { uint32_t adapter, low; int32_t high; uint32_t sources; int32_t precise; } adapters[2] = {{0}};
+   struct { uint32_t count, pad; void *adapters; } enumeration = {0, 0, NULL};
+   CHECK(npt_ngx_test_kmt_enum2(NULL) == (int32_t)0xc000000du);
+   CHECK(npt_ngx_test_kmt_enum2(&enumeration) == 0 && enumeration.count == 1);
+   enumeration.adapters = adapters; enumeration.count = 2;
+   CHECK(npt_ngx_test_kmt_enum2(&enumeration) == 0 && enumeration.count == 1);
+   CHECK(adapters[0].adapter != 0 && adapters[0].low == 0x0badc0de && adapters[0].high == 0x12345678);
+   query.adapter = adapters[0].adapter; query.type = 70; data = 0;
+   CHECK(npt_ngx_test_kmt_query(&query) == 0 && data == 7);
+   open.low = 0;
+   CHECK(npt_ngx_test_kmt_open(&open) != 0);
+}
+
+static void
+test_reflex(void)
+{
+   typedef int32_t (*params_fn)(void *, void *);
+   typedef int32_t (*device_fn)(void *);
+   typedef int32_t (*type_fn)(void *, uint32_t);
+   typedef int32_t (*mem_fn)(void *, uint64_t *, uint64_t *);
+   params_fn set = (params_fn)nvapi_QueryInterface(0xac1ca9e0);
+   params_fn get = (params_fn)nvapi_QueryInterface(0xaef96ca1);
+   params_fn marker = (params_fn)nvapi_QueryInterface(0xd9984c05);
+   params_fn latency = (params_fn)nvapi_QueryInterface(0x1a587f9c);
+   params_fn async = (params_fn)nvapi_QueryInterface(0x13c98f73);
+   device_fn sleep = (device_fn)nvapi_QueryInterface(0x852cd1d2);
+   device_fn hint = (device_fn)nvapi_QueryInterface(0x548c224f);
+   type_fn notify = (type_fn)nvapi_QueryInterface(0x03d6e8cb);
+   mem_fn memory = (mem_fn)nvapi_QueryInterface(0x26322bc3);
+   nvapi_status_fn init = (nvapi_status_fn)nvapi_QueryInterface(0x0150e828);
+   nvapi_status_fn unload = (nvapi_status_fn)nvapi_QueryInterface(0xd22bdd7e);
+   CHECK(set && get && marker && latency && async && sleep && hint && notify && memory);
+   uint8_t mode[48] = {0}, result[136], mark[96] = {0}, report[15400];
+   uint32_t v, interval = 1234;
+   int dev = 1;
+   uint64_t total, free_bytes;
+   CHECK(sleep(&dev) == -4);
+   set_active();
+   CHECK(init() == 0);
+   for (unsigned i = 0; i < 2; i++) {
+      v = i ? 0x10030 : 0x1002c;
+      memcpy(mode, &v, 4); mode[4] = 1; mode[5] = 1;
+      memcpy(mode + 8, &interval, 4);
+      CHECK(set(&dev, mode) == 0);
+      memset(result, 0xff, sizeof(result));
+      v = i ? 0x10088 : 0x10084;
+      memcpy(result, &v, 4);
+      CHECK(get(&dev, result) == 0 && result[4] == 1);
+      uint32_t actual; memcpy(&actual, result + 8, 4);
+      CHECK(actual == interval);
+      if (!i) CHECK(result[132] == 0xff);
+   }
+   CHECK(set(NULL, mode) == -5 && set(&dev, NULL) == -5);
+   CHECK(sleep(&dev) == 0 && sleep(NULL) == -5);
+   v = 0x10058; memcpy(mark, &v, 4);
+   uint64_t frame = 42, observed;
+   memcpy(mark + 8, &frame, 8);
+   CHECK(marker(&dev, mark) == 0 && async(&dev, mark) == 0);
+   for (uint32_t type = 1; type <= 6; ++type) {
+      memcpy(mark + 16, &type, 4);
+      CHECK(marker(&dev, mark) == 0);
+   }
+   v = 0x10060; memcpy(mark, &v, 4); CHECK(async(&dev, mark) == 0);
+   v = 0x13c28; memset(report, 0xff, sizeof(report)); memcpy(report, &v, 4);
+   CHECK(latency(&dev, report) == 0 && report[4] == 0 && report[15399] == 0);
+   memcpy(&observed, report + 8 + 63 * 240, 8); CHECK(observed == 0);
+   v = 0x10058; memcpy(mark, &v, 4);
+   for (frame = 43; frame <= 105; ++frame) {
+      memcpy(mark + 8, &frame, 8);
+      uint32_t type = 5;
+      memcpy(mark + 16, &type, 4);
+      CHECK(marker(&dev, mark) == 0);
+   }
+   CHECK(latency(&dev, report) == 0);
+   memcpy(&observed, report + 8 + 63 * 240, 8); CHECK(observed == 105);
+   CHECK(hint(&dev) == 0 && hint(NULL) == -5);
+   CHECK(notify(&dev, 4) == 0 && notify(&dev, 5) == -5);
+   CHECK(memory(&dev, &total, &free_bytes) == 0 && total == (8ull << 30) && free_bytes == (6ull << 30));
+   CHECK(memory(&dev, &total, NULL) == 0 && memory(NULL, &total, NULL) == -5);
+   CHECK(unload() == 0);
+   CHECK(init() == 0);
+   CHECK(latency(&dev, report) == 0);
+   memcpy(&observed, report + 8 + 63 * 240, 8); CHECK(observed == 0);
    CHECK(unload() == 0);
 }
 
@@ -711,6 +892,13 @@ test_nvapi()
    CHECK(qi(0x0) == NULL);
    CHECK(qi(0xffffffff) == NULL);
    CHECK(qi(0x33c7358c) == NULL);
+   CHECK(qi(0xf3148c42) == NULL && qi(0x0694d52e) == NULL);
+   typedef int32_t (*opcode_fn)(void *, uint32_t, bool *);
+   opcode_fn opcode = (opcode_fn)qi(0x3dfacec8);
+   bool supported = true;
+   CHECK(opcode && opcode(NULL, 1, &supported) == -5);
+   CHECK(opcode(&supported, 1, NULL) == -5);
+   CHECK(opcode(&supported, 1, &supported) == 0 && !supported);
 
    /* Inactive: Initialize fails and EnumPhysicalGPUs refuses. */
    clear_env();
@@ -778,6 +966,8 @@ main()
    test_visibility_gates();
    test_nvapi();
    test_nvapi_extra();
+   test_reflex();
+   test_kmt();
    test_registry_lifecycle();
    clear_env();
    printf("ngx_identity_test: PASS\n");

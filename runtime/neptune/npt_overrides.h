@@ -25,6 +25,8 @@ void npt_overrides_dxgi_surface_init(void);
 void npt_overrides_dxgi_factory_init(void);
 void npt_overrides_dxgi_factorymedia_init(void);
 void npt_overrides_dxgi_adapter_init(void);
+struct npt_device;
+void npt_dxgi_on_factory_created(void *factory_unk);
 void npt_overrides_d3d12_device_init(void);
 void npt_overrides_d3d12_resource_init(void);
 void npt_overrides_d3d12_fence_init(void);

@@ -808,6 +808,8 @@ _Static_assert(sizeof(struct npt_cmd_desc_batch) == 48,
 #define NPT_TRANSPORT_NGX_EVAL       5u
 #define NPT_TRANSPORT_NGX_RELEASE    6u
 #define NPT_TRANSPORT_NGX_SHUTDOWN   7u
+#define NPT_TRANSPORT_NGX_CREATE_FG  8u
+#define NPT_TRANSPORT_NGX_EVAL_FG    9u
 
 #define NPT_TRANSPORT_NGX_D3D11_INIT       0x11u
 #define NPT_TRANSPORT_NGX_D3D11_CREATE     0x14u
@@ -821,6 +823,8 @@ _Static_assert(sizeof(struct npt_cmd_desc_batch) == 48,
 #define NPT_OP_NGX_EVAL NPT_TRANSPORT_NGX_EVAL
 #define NPT_OP_NGX_RELEASE NPT_TRANSPORT_NGX_RELEASE
 #define NPT_OP_NGX_SHUTDOWN NPT_TRANSPORT_NGX_SHUTDOWN
+#define NPT_OP_NGX_CREATE_FG NPT_TRANSPORT_NGX_CREATE_FG
+#define NPT_OP_NGX_EVAL_FG NPT_TRANSPORT_NGX_EVAL_FG
 #define NPT_OP_NGX_D3D11_INIT NPT_TRANSPORT_NGX_D3D11_INIT
 #define NPT_OP_NGX_D3D11_CREATE NPT_TRANSPORT_NGX_D3D11_CREATE
 #define NPT_OP_NGX_D3D11_EVAL NPT_TRANSPORT_NGX_D3D11_EVAL
@@ -831,6 +835,7 @@ _Static_assert(sizeof(struct npt_cmd_desc_batch) == 48,
 #define NPT_NGX_CAP_SUPER_SAMPLING NPT_NGX_CAP_SUPER_SAMPLING_D3D12
 #define NPT_NGX_CAP_SUPER_SAMPLING_D3D11 (1u << 1)
 #define NPT_NGX_CAP_EXTENDED_QUALITY (1u << 2)
+#define NPT_NGX_CAP_FRAME_GENERATION_D3D12 (1u << 3)
 
 #define NPT_NGX_QUALITY_MAX_PERF          0
 #define NPT_NGX_QUALITY_BALANCED          1
@@ -865,6 +870,16 @@ npt_ngx_op_is_d3d11(uint32_t method)
 #define NPT_NGX_RESULT_INVALID_PARAMETER  0xBAD00005u
 
 #define NPT_NGX_FEATURE_SR 1u
+#define NPT_NGX_FEATURE_FG 11u
+
+#define NPT_NGX_FG_HAS_OUTPUT_REAL      (1u << 0)
+#define NPT_NGX_FG_HAS_HUDLESS          (1u << 1)
+#define NPT_NGX_FG_HAS_BIDIR_DISTORTION (1u << 2)
+#define NPT_NGX_FG_HAS_CAMERA_MATRIX    (1u << 3)
+#define NPT_NGX_FG_HAS_CAMERA_VECTORS   (1u << 4)
+#define NPT_NGX_FG_HAS_BIDIR_SCALARS    (1u << 5)
+#define NPT_NGX_FG_HAS_UI_SUBRECT       (1u << 6)
+#define NPT_NGX_FG_PRESENT_FLAGS_MASK   0x7fu
 
 /* CREATE flags are the 8 NGX DLSS create-flag bits, forwarded verbatim
  * to the backend (which is authoritative for their meanings); bits
@@ -919,6 +934,35 @@ struct npt_cmd_ngx_eval {
    float    mv_scale_y;
    float    pre_exposure;
    uint32_t reset;          /* 0 or 1 */
+};
+
+/* Frame generation shares RELEASE and SHUTDOWN with super-resolution. */
+struct npt_ngx_subrect {
+   uint32_t base_x, base_y, width, height;
+};
+
+struct npt_cmd_ngx_create_fg {
+   struct npt_command_header header; /* object_id: D3D12 command list */
+   uint64_t device_id;               /* session D3D12 device */
+   uint32_t width, height;
+   uint32_t backbuffer_format;       /* DXGI_FORMAT, 0 = unset */
+   uint32_t create_flags;
+};
+
+struct npt_cmd_ngx_eval_fg {
+   struct npt_command_header header; /* object_id: D3D12 command list */
+   uint64_t token;
+   uint64_t backbuffer, mvecs, depth, output_interpolated;
+   uint64_t output_real, hudless, bidir_distortion; /* 0 = null */
+   uint32_t present_flags;
+   int32_t reset, depth_inverted, run_lowres_mvec_pass, bidir_is_low_precision;
+   uint32_t eval_flags, ui_subrect_w, ui_subrect_h;
+   struct npt_ngx_subrect backbuffer_subrect, depth_subrect, mvecs_subrect;
+   struct npt_ngx_subrect bidir_subrect, hudless_subrect;
+   float camera_near, camera_far, camera_fov, camera_aspect;
+   float mvec_scale_x, mvec_scale_y, jitter_x, jitter_y, bidir_bias, bidir_scale;
+   float camera_right[3], camera_up[3], camera_fwd[3], camera_pos[3];
+   float camera_view_to_clip[16];
 };
 
 struct npt_cmd_ngx_release {
@@ -980,6 +1024,51 @@ _Static_assert(sizeof(struct npt_cmd_ngx_reply) == 16,
                "npt_cmd_ngx_reply size");
 _Static_assert(offsetof(struct npt_cmd_ngx_reply, value) == 8,
                "reply value offset");
+
+_Static_assert(sizeof(struct npt_ngx_subrect) == 16, "ngx subrect size");
+_Static_assert(sizeof(struct npt_cmd_ngx_create_fg) == 48, "ngx create fg size");
+_Static_assert(offsetof(struct npt_cmd_ngx_create_fg, device_id) == 24, "fg device_id offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_create_fg, width) == 32, "fg width offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_create_fg, height) == 36, "fg height offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_create_fg, backbuffer_format) == 40, "fg backbuffer_format offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_create_fg, create_flags) == 44, "fg create_flags offset");
+_Static_assert(sizeof(struct npt_cmd_ngx_eval_fg) == 352, "ngx eval fg size");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, token) == 24, "fg token offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, backbuffer) == 32, "fg backbuffer offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, mvecs) == 40, "fg mvecs offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, depth) == 48, "fg depth offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, output_interpolated) == 56, "fg output_interpolated offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, output_real) == 64, "fg output_real offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, hudless) == 72, "fg hudless offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, bidir_distortion) == 80, "fg bidir_distortion offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, present_flags) == 88, "fg present_flags offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, reset) == 92, "fg reset offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, depth_inverted) == 96, "fg depth_inverted offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, run_lowres_mvec_pass) == 100, "fg run_lowres_mvec_pass offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, bidir_is_low_precision) == 104, "fg bidir_is_low_precision offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, eval_flags) == 108, "fg eval_flags offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, ui_subrect_w) == 112, "fg ui_subrect_w offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, ui_subrect_h) == 116, "fg ui_subrect_h offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, backbuffer_subrect) == 120, "fg backbuffer_subrect offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, depth_subrect) == 136, "fg depth_subrect offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, mvecs_subrect) == 152, "fg mvecs_subrect offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, bidir_subrect) == 168, "fg bidir_subrect offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, hudless_subrect) == 184, "fg hudless_subrect offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, camera_near) == 200, "fg camera_near offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, camera_far) == 204, "fg camera_far offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, camera_fov) == 208, "fg camera_fov offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, camera_aspect) == 212, "fg camera_aspect offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, mvec_scale_x) == 216, "fg mvec_scale_x offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, mvec_scale_y) == 220, "fg mvec_scale_y offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, jitter_x) == 224, "fg jitter_x offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, jitter_y) == 228, "fg jitter_y offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, bidir_bias) == 232, "fg bidir_bias offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, bidir_scale) == 236, "fg bidir_scale offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, camera_right) == 240, "fg camera_right offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, camera_up) == 252, "fg camera_up offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, camera_fwd) == 264, "fg camera_fwd offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, camera_pos) == 276, "fg camera_pos offset");
+_Static_assert(offsetof(struct npt_cmd_ngx_eval_fg, camera_view_to_clip) == 288, "fg camera_view_to_clip offset");
 
 /* Guest-side encoders. */
 
@@ -1058,6 +1147,31 @@ npt_ngx_encode_eval(struct npt_cmd_ngx_eval *c, uint64_t list_id,
    c->mv_scale_y = mv_scale_y;
    c->pre_exposure = pre_exposure;
    c->reset = reset;
+}
+
+/* Value objects may be encoded in place.  All fields, including absent
+ * optional values, are copied verbatim; presence is carried separately. */
+static inline void
+npt_ngx_encode_create_fg(struct npt_cmd_ngx_create_fg *c, uint64_t list_id,
+                         uint64_t device_id, uint32_t width, uint32_t height,
+                         uint32_t backbuffer_format, uint32_t create_flags)
+{
+   npt_ngx_init_header(&c->header, NPT_TRANSPORT_NGX_CREATE_FG,
+                       list_id, sizeof(*c));
+   c->device_id = device_id;
+   c->width = width;
+   c->height = height;
+   c->backbuffer_format = backbuffer_format;
+   c->create_flags = create_flags;
+}
+
+static inline void
+npt_ngx_encode_eval_fg(struct npt_cmd_ngx_eval_fg *c, uint64_t list_id,
+                       const struct npt_cmd_ngx_eval_fg *value)
+{
+   *c = *value;
+   npt_ngx_init_header(&c->header, NPT_TRANSPORT_NGX_EVAL_FG,
+                       list_id, sizeof(*c));
 }
 
 static inline void
@@ -1207,6 +1321,22 @@ npt_ngx_decode_eval(const void *src, uint32_t size,
 }
 
 static inline bool
+npt_ngx_decode_create_fg(const void *src, uint32_t size,
+                         struct npt_cmd_ngx_create_fg *dst)
+{
+   return npt_ngx_decode_copy(src, size, dst, sizeof(*dst),
+                              NPT_TRANSPORT_NGX_CREATE_FG);
+}
+
+static inline bool
+npt_ngx_decode_eval_fg(const void *src, uint32_t size,
+                       struct npt_cmd_ngx_eval_fg *dst)
+{
+   return npt_ngx_decode_copy(src, size, dst, sizeof(*dst),
+                              NPT_TRANSPORT_NGX_EVAL_FG);
+}
+
+static inline bool
 npt_ngx_decode_release(const void *src, uint32_t size,
                        struct npt_cmd_ngx_release *dst)
 {
@@ -1300,6 +1430,41 @@ npt_ngx_valid_eval(const struct npt_cmd_ngx_eval *c)
       isfinite(c->jitter_x) && isfinite(c->jitter_y) &&
       isfinite(c->mv_scale_x) && isfinite(c->mv_scale_y) &&
       isfinite(c->pre_exposure);
+}
+
+static inline bool
+npt_ngx_validate_create_fg(const struct npt_cmd_ngx_create_fg *c)
+{
+   return c->device_id != 0 && npt_ngx_valid_dim(c->width) &&
+      npt_ngx_valid_dim(c->height);
+}
+
+static inline bool
+npt_ngx_validate_eval_fg(const struct npt_cmd_ngx_eval_fg *c)
+{
+   if (!c->token || !c->backbuffer || !c->mvecs || !c->depth ||
+       !c->output_interpolated ||
+       (c->present_flags & ~NPT_NGX_FG_PRESENT_FLAGS_MASK) ||
+       (c->reset != 0 && c->reset != 1) ||
+       (c->depth_inverted != 0 && c->depth_inverted != 1) ||
+       (c->run_lowres_mvec_pass != 0 && c->run_lowres_mvec_pass != 1) ||
+       (c->bidir_is_low_precision != 0 && c->bidir_is_low_precision != 1) ||
+       !isfinite(c->camera_near) || !isfinite(c->camera_far) ||
+       !isfinite(c->camera_fov) || !isfinite(c->camera_aspect) ||
+       !isfinite(c->mvec_scale_x) || !isfinite(c->mvec_scale_y) ||
+       !isfinite(c->jitter_x) || !isfinite(c->jitter_y) ||
+       !isfinite(c->bidir_bias) || !isfinite(c->bidir_scale))
+      return false;
+   for (unsigned i = 0; i < 3; i++) {
+      if (!isfinite(c->camera_right[i]) || !isfinite(c->camera_up[i]) ||
+          !isfinite(c->camera_fwd[i]) || !isfinite(c->camera_pos[i]))
+         return false;
+   }
+   for (unsigned i = 0; i < 16; i++) {
+      if (!isfinite(c->camera_view_to_clip[i]))
+         return false;
+   }
+   return true;
 }
 
 /* Reply encode/decode.  value is forced to 0 unless the result is

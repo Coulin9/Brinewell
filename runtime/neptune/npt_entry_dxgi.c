@@ -8,6 +8,7 @@
 
 #include "npt_com.h"
 #include "npt_device.h"
+#include "npt_overrides.h"
 
 #include "neptune-protocol/npt_protocol_guest_toplevel.h"
 #include "neptune-protocol/npt_protocol_defs.h"
@@ -43,6 +44,7 @@ finish_create_dxgi_factory(struct npt_device *dev, const GUID *iid,
       &((struct npt_com_base *)wrapper)->base.device_ref_holds,
       1, memory_order_relaxed);
    *ppFactory = wrapper;
+   npt_dxgi_on_factory_created(wrapper);
    return NPT_S_OK;
 }
 

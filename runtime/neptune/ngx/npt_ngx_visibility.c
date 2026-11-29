@@ -6,9 +6,9 @@
  * header for the contract.  The verification runs once per process
  * (InitOnceExecuteOnce / pthread_once) so no consumer hashes per call,
  * and all three consumers (DXGI identity, nvapi Initialize, bridge QI)
- * observe the same latched answer regardless of call order.  Nothing
- * here loads a module: GetModuleHandleW only inspects what the loader
- * already mapped, and no I/O happens at DllMain time.
+ * observe the same latched answer regardless of call order.  The
+ * KMT hook may load gdi32 after verification; no I/O or hook
+ * installation happens at DllMain time.
  */
 
 #include "npt_ngx_visibility.h"
@@ -17,10 +17,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #if defined(_WIN32)
 #include <wchar.h>
 #include <windows.h>
+
 #else
 #include <pthread.h>
 #endif
@@ -163,6 +165,26 @@ npt_ngx_vis_test_registry(const struct vis_registry_ops *ops, void *ctx,
 #endif
 #endif
 
+#if defined(_WIN32) || defined(NPT_NGX_TEST_HOOKS)
+static const wchar_t *const vis_reg_paths[] = {
+   L"SOFTWARE\\NVIDIA Corporation\\Global",
+   L"SYSTEM\\ControlSet001\\Services\\nvlddmkm",
+   L"SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore",
+   L"SYSTEM\\ControlSet001\\Services\\nvlddmkm",
+   L"SYSTEM\\ControlSet001\\Services\\nvlddmkm\\Parameters",
+   L"SYSTEM\\CurrentControlSet\\Services\\nvlddmkm",
+   L"SYSTEM\\CurrentControlSet\\Services\\nvlddmkm\\Parameters",
+   L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
+   L"SYSTEM\\ControlSet001\\Control\\GraphicsDrivers"
+};
+#if defined(NPT_NGX_TEST_HOOKS)
+const wchar_t *npt_ngx_vis_test_registry_path(unsigned i)
+{
+   return i < sizeof(vis_reg_paths) / sizeof(vis_reg_paths[0]) ? vis_reg_paths[i] : NULL;
+}
+#endif
+#endif
+
 #if defined(_WIN32)
 struct vis_win_registry {
    LSTATUS (WINAPI *open)(HKEY, LPCWSTR, DWORD, REGSAM, PHKEY);
@@ -178,13 +200,11 @@ struct vis_win_registry {
    LSTATUS (WINAPI *close)(HKEY);
 };
 
-static const WCHAR *const vis_reg_paths[] = {
-   L"SOFTWARE\\NVIDIA Corporation\\Global",
-   L"SYSTEM\\ControlSet001\\Services\\nvlddmkm",
-   L"SOFTWARE\\NVIDIA Corporation\\Global\\NGXCore"
-};
 static const WCHAR vis_reg_backup[] = L"SOFTWARE\\Brinewell\\NGX";
-static const WCHAR *const vis_reg_prefix[] = {L"Global", L"Nvlddmkm", L"FullPath"};
+static const WCHAR *const vis_reg_prefix[] = {
+   L"Global", L"Nvlddmkm", L"FullPath", L"Runlist", L"ParametersRunlist",
+   L"CurrentRunlist", L"CurrentParametersRunlist", L"CurrentHwSchMode", L"HwSchMode"
+};
 static const WCHAR vis_reg_signature[] = L"{41FCC608-8496-4DEF-B43E-7D9BD675A6FF}";
 
 static void
@@ -199,7 +219,7 @@ static LPCWSTR
 vis_reg_name(unsigned i, const char *name, WCHAR buffer[64])
 {
    if (!name)
-      return i == 2 ? L"FullPath" : vis_reg_signature;
+      return i == 2 ? L"FullPath" : i >= 7 ? L"HwSchMode" : i >= 3 ? L"RealTimeRunlist" : vis_reg_signature;
    size_t n = wcslen(vis_reg_prefix[i]);
    memcpy(buffer, vis_reg_prefix[i], n * sizeof(WCHAR));
    while (*name && n < 63)
@@ -338,11 +358,11 @@ vis_registry_overrides(bool enable)
       return;
    }
    static const struct vis_registry_ops ops = {vis_reg_read, vis_reg_write, vis_reg_remove};
-   static const uint32_t one = 1;
+   static const uint32_t one = 1, two = 2;
    static const WCHAR full_path[] = L"C:\\Windows\\System32";
-   for (unsigned i = 0; i < 3; i++)
+   for (unsigned i = 0; i < sizeof(vis_reg_paths) / sizeof(vis_reg_paths[0]); i++)
       vis_manage_value(&ops, &r, i, enable, i == 2 ? REG_SZ : REG_DWORD,
-                       i == 2 ? (const void *)full_path : (const void *)&one,
+                       i == 2 ? (const void *)full_path : i >= 7 ? (const void *)&two : (const void *)&one,
                        i == 2 ? sizeof(full_path) : sizeof(one));
    if (!enable) {
       HKEY key;
@@ -457,7 +477,8 @@ vis_module_path_ok(const char *path)
       return true;
    size_t dl = strlen(t_dir);
    return strncmp(path, t_dir, dl) == 0 &&
-          (path[dl] == '/' || path[dl] == '\\');
+          (path[dl] == '/' || path[dl] == '\\') && path[dl + 1] &&
+           !strchr(path + dl + 1, '/') && !strchr(path + dl + 1, '\\');
 }
 
 #else /* real lookup */
@@ -506,25 +527,36 @@ vis_module_path_ok(const WCHAR *name, const WCHAR *dir)
       return false;
    size_t dl = wcslen(dir);
    return _wcsnicmp(mp, dir, dl) == 0 &&
-          (mp[dl] == L'\\' || mp[dl] == L'/');
+          (mp[dl] == L'\\' || mp[dl] == L'/') && mp[dl + 1] &&
+           !wcschr(mp + dl + 1, L'\\') && !wcschr(mp + dl + 1, L'/');
 }
 #endif
 
 #endif /* NPT_NGX_TEST_HOOKS */
 
 static int g_vis_result;
+#if defined(_WIN32)
+static _Thread_local bool g_vis_finishing;
+#endif
 
 static void
 vis_verify(void)
 {
    int result = 0;
 #if defined(_WIN32)
-   if (!vis_env_is(VIS_CANDIDATE_VAR, "1"))
+   char backend[64];
+   if (vis_env_is("NPT_NGX_SPOOF", "0") ||
+       (vis_env_get(VIS_BACKEND_VAR, backend, sizeof(backend)) &&
+        strcmp(backend, "d3dmetal") != 0))
       vis_registry_overrides(false);
 #endif
 #if !VIS_ARCH_X64
    vis_log("arch", "not-x64");
 #else
+   if (vis_env_is("NPT_NGX_SPOOF", "0")) {
+      vis_log("disabled", "NPT_NGX_SPOOF");
+      goto done;
+   }
    if (!vis_env_is(VIS_CANDIDATE_VAR, "1")) {
       vis_log("candidate", VIS_CANDIDATE_VAR);
       goto done;
@@ -547,54 +579,73 @@ vis_verify(void)
    }
 
 #if defined(NPT_NGX_TEST_HOOKS)
-   static const char *const names[2] = {"nvngx.dll", "nvapi64.dll"};
-   const char *mods[2] = {t_mod_core, t_mod_nvapi};
+   static const char *const names[3] = {"nvngx.dll", "nvapi64.dll", "_nvngx.dll"};
+   const char *mods[3] = {t_mod_core, t_mod_nvapi, t_mod_core};
+   const char *core_name = t_mod_core ? strrchr(t_mod_core, '/') : NULL;
+   const char *backslash = t_mod_core ? strrchr(t_mod_core, '\\') : NULL;
+   if (!core_name || (backslash && backslash > core_name)) core_name = backslash;
+   core_name = core_name ? core_name + 1 : t_mod_core;
+   if (!core_name || strcmp(core_name, names[0])) mods[0] = NULL;
+   if (!core_name || strcmp(core_name, names[2])) mods[2] = NULL;
    if (!t_dir) {
       vis_log("systemdir", "unset");
       goto done;
    }
-   for (unsigned i = 0; i < 2; i++) {
+   unsigned core_count = 0;
+   for (unsigned i = 0; i < 3; i++) {
       char path[1024];
       snprintf(path, sizeof(path), "%s/%s", t_dir, names[i]);
       uint8_t got[32];
       if (!vis_hash_file(path, got)) {
+         if (i != 1 && !mods[i]) continue;
          vis_log("read", names[i]);
          goto done;
       }
-      if (memcmp(got, want[i], sizeof(got)) != 0) {
+      if (memcmp(got, want[i == 1 ? 1 : 0], sizeof(got)) != 0) {
          vis_log("hash", names[i]);
          goto done;
       }
-      if (!vis_module_path_ok(mods[i])) {
+      if (mods[i] && !vis_module_path_ok(mods[i])) {
          vis_log("module", names[i]);
          goto done;
       }
+      if (i != 1) ++core_count;
    }
+   if (!core_count) goto done;
 #elif defined(_WIN32)
-   static const WCHAR *const names[2] = {L"nvngx.dll", L"nvapi64.dll"};
+   static const WCHAR *const names[3] = {L"nvngx.dll", L"nvapi64.dll", L"_nvngx.dll"};
    WCHAR dir[MAX_PATH];
    UINT dl = GetSystemDirectoryW(dir, (UINT)(sizeof(dir) / sizeof(dir[0])));
    if (!dl || dl >= MAX_PATH) {
       vis_log("systemdir", "GetSystemDirectoryW");
       goto done;
    }
-   for (unsigned i = 0; i < 2; i++) {
+   unsigned core_count = 0;
+   for (unsigned i = 0; i < 3; i++) {
       WCHAR path[MAX_PATH];
       _snwprintf(path, sizeof(path) / sizeof(path[0]), L"%s\\%s",
                  dir, names[i]);
       uint8_t got[32];
+      if (i != 1 && GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES &&
+          GetLastError() == ERROR_FILE_NOT_FOUND && !GetModuleHandleW(names[i]))
+         continue;
       if (!vis_hash_file(path, got)) {
-         vis_log("read", i == 0 ? "nvngx.dll" : "nvapi64.dll");
+         vis_log("read", i == 0 ? "nvngx.dll" : i == 1 ? "nvapi64.dll" : "_nvngx.dll");
          goto done;
       }
-      if (memcmp(got, want[i], sizeof(got)) != 0) {
-         vis_log("hash", i == 0 ? "nvngx.dll" : "nvapi64.dll");
+      if (memcmp(got, want[i == 1 ? 1 : 0], sizeof(got)) != 0) {
+         vis_log("hash", i == 0 ? "nvngx.dll" : i == 1 ? "nvapi64.dll" : "_nvngx.dll");
          goto done;
       }
       if (!vis_module_path_ok(names[i], dir)) {
-         vis_log("module", i == 0 ? "nvngx.dll" : "nvapi64.dll");
+         vis_log("module", i == 0 ? "nvngx.dll" : i == 1 ? "nvapi64.dll" : "_nvngx.dll");
          goto done;
       }
+      if (i != 1) ++core_count;
+   }
+   if (!core_count) {
+      vis_log("read", "nvngx.dll and _nvngx.dll");
+      goto done;
    }
 #else
    vis_log("platform", "not-windows");
@@ -608,9 +659,24 @@ vis_verify(void)
    setenv(VIS_ACTIVE_VAR, "1", 1);
 #endif
    result = 1;
+
 done:
 #endif /* VIS_ARCH_X64 */
    g_vis_result = result;
+#if defined(_WIN32)
+   if (result == 1) {
+      /* Allow the dxgi-owned visibility gate to re-enter on this thread. */
+      g_vis_finishing = true;
+      HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
+      if (dxgi) {
+         void (WINAPI *refresh)(void) = (void (WINAPI *)(void))(void *)
+            GetProcAddress(dxgi, "brinewell_dxgi_refresh_hags_hooks");
+         if (refresh) refresh();
+         FreeLibrary(dxgi);
+      }
+      g_vis_finishing = false;
+   }
+#endif
 }
 
 #if defined(_WIN32)
@@ -630,6 +696,7 @@ bool
 npt_ngx_visible_for_process(void)
 {
 #if defined(_WIN32)
+   if (g_vis_finishing) return g_vis_result != 0;
    InitOnceExecuteOnce(&g_vis_once, vis_once_cb, NULL, NULL);
 #else
    pthread_once(&g_vis_once, vis_verify);

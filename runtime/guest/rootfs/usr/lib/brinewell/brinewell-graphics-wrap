@@ -35,7 +35,7 @@ SRT_BWRAP_REL = "libexec/steam-runtime-tools-0/srt-bwrap"
 # the selected tool's own copy source so Proton's setup_prefix installs it,
 # while nvngx.dll stays a managed single file inside the game prefix.
 NGX_KEYS = ("nvngx", "nvapi64", "_nvngx")
-NGX_MANAGED = ("nvngx.dll",)
+NGX_MANAGED = ("nvngx.dll", "_nvngx.dll")
 # v1 markers may still claim nvapi64.dll; the claim is parsed but never
 # grants ownership of the prefix file.
 NGX_LEGACY = ("nvapi64.dll",)
@@ -237,6 +237,8 @@ def _sha256(path):
 def _sha256_fd(fd):
     digest = hashlib.sha256()
     with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError("not a regular file")
         for chunk in iter(lambda: handle.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
@@ -289,10 +291,15 @@ def _ngx_marker(compat):
                  "ignoring it")
             return {}
         try:
-            fd = os.open(NGX_MARKER, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=cfd)
-            with os.fdopen(fd, "r") as handle:
-                data = json.load(handle)
-        except (OSError, ValueError):
+            fd = os.open(NGX_MARKER, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=cfd)
+            with os.fdopen(fd, "rb") as handle:
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    return {}
+                raw = handle.read(65537)
+                if len(raw) > 65536:
+                    return {}
+                data = json.loads(raw)
+        except (OSError, ValueError, RecursionError):
             _log(f"NGX SR marker under {compat} is unreadable: ignoring it")
             return {}
     finally:
@@ -320,10 +327,18 @@ def _ngx_marker(compat):
 def _ngx_lock(compat):
     """Non-blocking per-prefix lock fd, or None when another launch holds it."""
     try:
-        fd = os.open(Path(compat) / NGX_LOCK, os.O_CREAT | os.O_RDWR, 0o644)
+        cfd = os.open(compat, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fd = os.open(NGX_LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW |
+                         os.O_NONBLOCK, 0o644, dir_fd=cfd)
+        finally:
+            os.close(cfd)
     except OSError:
         return None
     try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            return None
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         os.close(fd)
@@ -392,7 +407,7 @@ def _ngx_temp(dirfd, data, mode):
         try:
             with os.fdopen(fd, "wb") as handle:
                 handle.write(data)
-            os.chmod(name, mode, dir_fd=dirfd)
+                os.fchmod(handle.fileno(), mode)
         except BaseException:
             try:
                 os.unlink(name, dir_fd=dirfd)
@@ -477,7 +492,7 @@ def _ngx_cleanup(compat):
                 if not stat.S_ISREG(info.st_mode):
                     continue
                 try:
-                    target = os.open(name, os.O_RDONLY | os.O_NOFOLLOW,
+                    target = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                                      dir_fd=sfd)
                     actual = _sha256_fd(target)
                 except OSError as error:
@@ -542,17 +557,6 @@ def _ngx_publish(compat, cfd, sfd, source, digest):
     previous managed generation and no backup survives a return.
     """
     owned = _ngx_marker(compat)
-    try:
-        os.stat("_nvngx.dll", dir_fd=sfd, follow_symlinks=False)
-    except FileNotFoundError:
-        pass
-    except OSError as error:
-        _log(f"NGX SR refused: cannot inspect system32/_nvngx.dll: {error}")
-        return False
-    else:
-        _log("NGX SR refused: system32/_nvngx.dll belongs to another "
-             "provider; leaving it untouched")
-        return False
     state = {}
     for name in NGX_MANAGED:
         try:
@@ -572,7 +576,8 @@ def _ngx_publish(compat, cfd, sfd, source, digest):
                  "provider; leaving it untouched")
             return False
         try:
-            target = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=sfd)
+            target = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                             dir_fd=sfd)
             actual = _sha256_fd(target)
         except OSError as error:
             _log(f"NGX SR refused: cannot read system32/{name}: {error}")
@@ -586,7 +591,9 @@ def _ngx_publish(compat, cfd, sfd, source, digest):
     backups = {}
     done = []
     try:
-        temps["nvngx.dll"] = _ngx_temp(sfd, source.read_bytes(), 0o755)
+        payload = source.read_bytes()
+        for name in NGX_MANAGED:
+            temps[name] = _ngx_temp(sfd, payload, 0o755)
         for name in NGX_MANAGED:
             if state[name] == "managed":
                 backup = f".ngx-{name}.{os.urandom(4).hex()}.bak"
@@ -603,7 +610,7 @@ def _ngx_publish(compat, cfd, sfd, source, digest):
                 os.replace(temps[name], name, src_dir_fd=sfd, dst_dir_fd=sfd)
             temps[name] = None
             done.append(name)
-        files = {"files": {"nvngx.dll": digest}}
+        files = {"files": {name: digest for name in NGX_MANAGED}}
         marker = _ngx_temp(cfd, json.dumps(files).encode(), 0o644)
         os.replace(marker, NGX_MARKER, src_dir_fd=cfd, dst_dir_fd=cfd)
     except BaseException as error:
@@ -767,7 +774,7 @@ def _injection(mode, cmd, env, bwrap_env=(), bwrap_complete=True):
         _ngx_cleanup(compat)
     if candidate:
         at = inject.index("WINEDLLOVERRIDES") + 1
-        inject[at] = f"{inject[at]};nvngx=n;nvapi64=n"
+        inject[at] = f"{inject[at]};nvngx=n;_nvngx=n;nvapi64=n"
         inject += candidate
     else:
         # The wrapper owns the internal flags: a refused or disabled

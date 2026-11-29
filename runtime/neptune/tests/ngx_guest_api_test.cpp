@@ -43,6 +43,21 @@ struct CallerParams {
    const CallerParamVtbl *vt;
 };
 
+struct ForeignParams {
+   const CallerParamVtbl *vt;
+   unsigned values[4];
+   unsigned seen;
+};
+static void foreign_set_uint(void *raw, const char *key, unsigned value)
+{
+   ForeignParams *p = (ForeignParams *)raw;
+   const char *keys[] = {"DLSSG.MustCallEval", "DLSSG.BurstCaptureRunning",
+                         "DLSSG.FlushRequired", "DLSSG.MultiFrameCountMax"};
+   for (unsigned i = 0; i < 4; ++i)
+      if (!strcmp(key, keys[i])) { p->values[i] = value; p->seen |= 1u << i; return; }
+   CHECK(false);
+}
+
 /* ---------- fake COM objects + recording bridge --------------------- */
 
 struct FakeObj {
@@ -75,6 +90,9 @@ static uint64_t g_seen_create_device_id;
 static NptSrCreateV1 g_seen_create;
 static uint64_t g_seen_eval_token;
 static NptSrEvalIdsV1 g_seen_eval;
+static NptFgCreateV1 g_seen_fg_create;
+static NptFgEvalIdsV1 g_seen_fg_eval;
+static int g_fg_create_calls, g_fg_eval_calls;
 static uint64_t g_seen_release_token;
 static int g_init_calls, g_create_calls, g_eval_calls, g_release_calls,
    g_shutdown_calls, g_caps_calls;
@@ -88,6 +106,8 @@ static uint32_t g_reenter_result = NGX_RESULT_OK;
 static void *g_reenter_params;
 static void *g_reenter_list;
 
+static bool g_v1_only;
+
 static NPT_SR_HRESULT NPT_SR_METHODCALLTYPE
 fake_bridge_qi(NptNgxBridgeV1 *self, const NptSrGuid *riid, void **out)
 {
@@ -97,6 +117,10 @@ fake_bridge_qi(NptNgxBridgeV1 *self, const NptSrGuid *riid, void **out)
    *out = nullptr;
    if (!riid)
       return NPT_SR_E_POINTER;
+   if (!g_v1_only && !memcmp(riid, &NPT_SR_IID_NGX_BRIDGE_V2, sizeof(*riid))) {
+      *out = self;
+      return NPT_SR_S_OK;
+   }
    return NPT_SR_E_NOINTERFACE;
 }
 
@@ -210,11 +234,39 @@ fake_bridge_shutdown(NptNgxBridgeV1 *self)
    return g_shutdown_result;
 }
 
-static const NptNgxBridgeV1Vtbl fake_bridge_vtbl = {
+static uint32_t NPT_SR_METHODCALLTYPE
+fake_bridge_create_fg(NptNgxBridgeV1 *, uint64_t device_id,
+                      const NptFgCreateV1 *p, uint64_t *token)
+{
+   ++g_fg_create_calls;
+   g_seen_create_device_id = device_id;
+   g_seen_fg_create = *p;
+   *token = ++g_next_token;
+   return g_create_result;
+}
+
+static uint32_t NPT_SR_METHODCALLTYPE
+fake_bridge_eval_fg(NptNgxBridgeV1 *, uint64_t token, const NptFgEvalIdsV1 *p)
+{
+   ++g_fg_eval_calls;
+   g_seen_eval_token = token;
+   g_seen_fg_eval = *p;
+   return g_eval_result;
+}
+
+static const NptNgxBridgeV1Vtbl fake_bridge_v1_vtbl = {
+   fake_bridge_qi, fake_bridge_addref, fake_bridge_release,
+   fake_bridge_get_ref, fake_bridge_caps, fake_bridge_init,
+   fake_bridge_create, fake_bridge_eval,
+   fake_bridge_release_feature, fake_bridge_shutdown,
+};
+
+static const NptNgxBridgeV2Vtbl fake_bridge_vtbl = {
    fake_bridge_qi,        fake_bridge_addref, fake_bridge_release,
    fake_bridge_get_ref,   fake_bridge_caps,   fake_bridge_init,
    fake_bridge_create,    fake_bridge_eval,
    fake_bridge_release_feature, fake_bridge_shutdown,
+   fake_bridge_create_fg, fake_bridge_eval_fg,
 };
 
 static int32_t NPT_SR_METHODCALLTYPE
@@ -244,7 +296,8 @@ fake_qi(FakeObj *self, const NptSrGuid *riid, void **out)
    if (memcmp(riid, &NPT_SR_IID_NGX_BRIDGE_V1, sizeof(*riid)) == 0 &&
        self->bridge_allowed) {
       FakeBridge *b = new FakeBridge();
-      b->base.lpVtbl = &fake_bridge_vtbl;
+      b->base.lpVtbl = g_v1_only ? &fake_bridge_v1_vtbl :
+          (const NptNgxBridgeV1Vtbl *)&fake_bridge_vtbl;
       b->owner = self;
       *out = b;
       return NPT_SR_S_OK;
@@ -1258,6 +1311,176 @@ test_d3d12_caps_qi_fallback()
 }
 #endif
 
+static void
+test_frame_generation()
+{
+   reset_counters();
+   g_caps_sr = NGX_CAP_D3D12 | NGX_CAP_FG;
+   NGXFeatureDiscoveryInfo info = {};
+   info.FeatureID = 11;
+   NGXFeatureRequirement req = {};
+   CHECK(NVSDK_NGX_D3D12_GetFeatureRequirements((IDXGIAdapter *)&g_adapter, &info, &req) == NGX_RESULT_OK);
+   CHECK(req.FeatureSupported == 0 && req.MinHWArchitecture == 0x190 &&
+         !strcmp(req.MinOSVersion, "10.0.19041.0"));
+   g_caps_sr = NGX_CAP_D3D12;
+   CHECK(NVSDK_NGX_D3D12_GetFeatureRequirements((IDXGIAdapter *)&g_adapter, &info, &req) == NGX_RESULT_OK && req.FeatureSupported == 1);
+   g_caps_sr |= NGX_CAP_FG;
+   CHECK(NVSDK_NGX_D3D12_GetFeatureRequirements((IDXGIAdapter *)&g_adapter, &info, &req) == NGX_RESULT_OK);
+   CHECK(NVSDK_NGX_D3D11_GetFeatureRequirements((IDXGIAdapter *)&g_adapter, &info, &req) == NGX_RESULT_NOT_SUPPORTED);
+   void *allocated = nullptr;
+   CHECK(NVSDK_NGX_D3D12_AllocateParameters(&allocated) == NGX_RESULT_OK);
+   int allocated_avail = 0;
+   CHECK(((CallerParams *)allocated)->vt->Get_int(allocated, "FrameInterpolation.Available", &allocated_avail) == NGX_RESULT_OK && allocated_avail == 1);
+   CHECK(NVSDK_NGX_D3D12_DestroyParameters(allocated) == NGX_RESULT_OK);
+   void *cap = nullptr;
+   CHECK(NVSDK_NGX_D3D12_GetCapabilityParameters(&cap) == NGX_RESULT_OK);
+   CallerParams *cp = (CallerParams *)cap;
+   int avail = 0;
+   CHECK(cp->vt->Get_int(cp, "DLSSG.Available", &avail) == NGX_RESULT_OK && avail == 1);
+   CHECK(cp->vt->Get_int(cp, "FrameGeneration.Available", &avail) == NGX_RESULT_OK && avail == 1);
+   CHECK(cp->vt->Get_int(cp, "FrameInterpolation.Available", &avail) == NGX_RESULT_OK && avail == 1);
+   void *cb = nullptr;
+   CHECK(cp->vt->Get_void(cp, "DLSSG.EstimateVRAMCallback", &cb) == NGX_RESULT_OK && cb);
+   typedef uint32_t (NPT_SR_METHODCALLTYPE *vram_fn)(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,size_t *);
+   size_t bytes = 0;
+   CHECK(((vram_fn)cb)(1,2,3,4,5,6,7,8,9,&bytes) == 1 && bytes == 256ull * 1024 * 1024);
+   CHECK(cp->vt->Get_void(cp, "DLSSG.GetCurrentSettingsCallback", &cb) == NGX_RESULT_OK && cb);
+   typedef uint32_t (NPT_SR_METHODCALLTYPE *settings_fn)(void *, void *);
+   CHECK(((settings_fn)cb)(nullptr, cp) == NGX_RESULT_INVALID_PARAMETER);
+   CHECK(((settings_fn)cb)((void *)1, cp) == NGX_RESULT_OK);
+   CallerParamVtbl foreign_vt = {};
+   foreign_vt.Set_uint = foreign_set_uint;
+   ForeignParams foreign = {&foreign_vt, {9, 9, 9, 9}, 0};
+   CHECK(((settings_fn)cb)((void *)1, &foreign) == NGX_RESULT_OK);
+   CHECK(foreign.seen == 15 && foreign.values[0] == 0 && foreign.values[1] == 0 &&
+         foreign.values[2] == 0 && foreign.values[3] == 1);
+   unsigned u = 0;
+   CHECK(cp->vt->Get_uint(cp, "DLSSG.MultiFrameCountMax", &u) == NGX_RESULT_OK && u == 1);
+   CHECK(NVSDK_NGX_D3D12_DestroyParameters(cap) == NGX_RESULT_OK);
+   g_allow_d3d12_dxgi = true;
+   g_dxgi_adapter = &g_adapter;
+   FakeObj fg_device = {fake_device11_vtbl, NPT_SR_KIND_DEVICE, 0x100,
+                        0xabc, &g_id_a, nullptr, true, 0};
+   CHECK(NVSDK_NGX_D3D12_Init(1, nullptr, (ID3D12Device *)&fg_device, nullptr, 1) == NGX_RESULT_OK);
+   g_color.device = g_output.device = g_depth.device = g_motion.device = &g_device;
+   CallerParams *p = alloc_params();
+   CHECK(p->vt->Get_int(p, "DLSSG.Available", &avail) == NGX_RESULT_OK && avail == 1);
+   CHECK(p->vt->Get_void(p, "DLSSG.GetCurrentSettingsCallback", &cb) == NGX_RESULT_OK && cb);
+   CHECK(p->vt->Get_void(p, "DLSSG.EstimateVRAMCallback", &cb) == NGX_RESULT_OK && cb);
+   void *d11 = nullptr;
+   CHECK(NVSDK_NGX_D3D11_AllocateParameters(&d11) == NGX_RESULT_OK);
+   CHECK(((CallerParams *)d11)->vt->Get_int(d11, "DLSSG.Available", &avail) == NGX_RESULT_FAIL);
+   CHECK(NVSDK_NGX_D3D11_DestroyParameters(d11) == NGX_RESULT_OK);
+   p->vt->Set_uint(p, "DLSSG.Width", 2560);
+   p->vt->Set_uint(p, "DLSSG.Height", 1600);
+   p->vt->Set_uint(p, "DLSSG.BackbufferFormat", 28);
+   p->vt->Set_uint(p, "DLSSG.CreateFlags", 7);
+   unsigned int *fg = nullptr;
+   g_v1_only = true;
+   CHECK(NVSDK_NGX_D3D12_CreateFeature((ID3D12GraphicsCommandList *)&g_list, 11, p, &fg) == NGX_RESULT_NOT_SUPPORTED && !fg);
+   g_v1_only = false;
+   CHECK(NVSDK_NGX_D3D12_CreateFeature((ID3D12GraphicsCommandList *)&g_list, 11, p, &fg) == NGX_RESULT_OK);
+   CHECK(g_seen_fg_create.width == 2560 && g_seen_fg_create.height == 1600 &&
+         g_seen_fg_create.backbuffer_format == 28 && g_seen_fg_create.create_flags == 7);
+   p->vt->Set_res12(p, "DLSSG.Backbuffer", (ID3D12Resource *)&g_color);
+   p->vt->Set_res12(p, "MotionVectors", (ID3D12Resource *)&g_motion);
+   p->vt->Set_res12(p, "Depth", (ID3D12Resource *)&g_depth);
+   p->vt->Set_res12(p, "Output", (ID3D12Resource *)&g_output);
+   p->vt->Set_void(p, "DLSSG.OutputReal", nullptr);
+   p->vt->Set_res12(p, "DLSSG.HUDLess", (ID3D12Resource *)&g_color);
+   p->vt->Set_int(p, "DLSSG.Reset", 2);
+   p->vt->Set_uint(p, "DLSSG.HUDLessSubrectWidth", 99);
+   p->vt->Set_uint(p, "DLSSG.HUDLessSubrectHeight", 100);
+   p->vt->Set_float(p, "DLSSG.CameraRightX", 2.5f);
+   p->vt->Set_float(p, "DLSSG.BidirectionalDistortionFieldLowPrecision.Scale", 0.5f);
+   p->vt->Set_uint(p, "DLSSG.UISubrectWidth", 2560);
+   p->vt->Set_uint(p, "DLSSG.UISubrectHeight", 1600);
+   p->vt->Set_int(p, "DLSSG.DepthInverted", -2);
+   p->vt->Set_uint(p, "DLSSG.EvalFlags", 37);
+   float matrix[16];
+   for (int i = 0; i < 16; ++i) matrix[i] = (float)i;
+   p->vt->Set_void(p, "DLSSG.CameraViewToClip", matrix);
+   CHECK(NVSDK_NGX_D3D12_EvaluateFeature((ID3D12GraphicsCommandList *)&g_list, fg, p, (void *)1) == NGX_RESULT_OK);
+   CHECK(g_seen_fg_eval.backbuffer == g_color.id && g_seen_fg_eval.output_real == 0 &&
+         g_seen_fg_eval.hudless == g_color.id && g_seen_fg_eval.reset == 1 &&
+         g_seen_fg_eval.hudless_subrect.width == 99 && g_seen_fg_eval.camera_right[0] == 2.5f &&
+         g_seen_fg_eval.camera_view_to_clip[15] == 15 && g_seen_fg_eval.mvec_scale_x == 1.0f &&
+         g_seen_fg_eval.bidir_scale == 0.5f && g_seen_fg_eval.ui_subrect_w == 2560 && g_seen_fg_eval.ui_subrect_h == 1600 &&
+         g_seen_fg_eval.depth_inverted == 1 && g_seen_fg_eval.eval_flags == 37);
+   CHECK((g_seen_fg_eval.present_flags & (NPT_NGX_FG_HAS_BIDIR_SCALARS | NPT_NGX_FG_HAS_UI_SUBRECT)) ==
+         (NPT_NGX_FG_HAS_BIDIR_SCALARS | NPT_NGX_FG_HAS_UI_SUBRECT));
+   CHECK((g_seen_fg_eval.present_flags & (NPT_NGX_FG_HAS_OUTPUT_REAL | NPT_NGX_FG_HAS_HUDLESS |
+          NPT_NGX_FG_HAS_CAMERA_MATRIX | NPT_NGX_FG_HAS_CAMERA_VECTORS)) ==
+         (NPT_NGX_FG_HAS_HUDLESS | NPT_NGX_FG_HAS_CAMERA_MATRIX | NPT_NGX_FG_HAS_CAMERA_VECTORS));
+   p->vt->Set_uint(p, "DLSSG.UISubrectWidth", 2561);
+   CHECK(NVSDK_NGX_D3D12_EvaluateFeature((ID3D12GraphicsCommandList *)&g_list, fg, p, nullptr) == NGX_RESULT_INVALID_PARAMETER);
+   p->vt->Set_uint(p, "DLSSG.UISubrectWidth", 2560);
+   p->vt->Set_uint(p, "DLSSG.UISubrectHeight", 1601);
+   CHECK(NVSDK_NGX_D3D12_EvaluateFeature((ID3D12GraphicsCommandList *)&g_list, fg, p, nullptr) == NGX_RESULT_INVALID_PARAMETER);
+   p->vt->Set_uint(p, "DLSSG.UISubrectHeight", 0);
+   CHECK(NVSDK_NGX_D3D12_EvaluateFeature((ID3D12GraphicsCommandList *)&g_list, fg, p, nullptr) == NGX_RESULT_INVALID_PARAMETER);
+   p->vt->Set_void(p, "DLSSG.HUDLess", nullptr);
+   p->vt->Set_uint(p, "DLSSG.UISubrectWidth", 0);
+   p->vt->Set_uint(p, "DLSSG.UISubrectHeight", 0);
+   p->vt->Set_res12(p, "DLSSG.OutputReal", (ID3D12Resource *)&g_color);
+   const char *prefixes[] = {"Backbuffer", "Depth", "MVecs", "HUDLess", "BidirectionalDistortionField"};
+   for (const char *prefix : prefixes) {
+      std::string base = std::string("DLSSG.") + prefix + "Subrect";
+      p->vt->Set_uint(p, (base + "BaseX").c_str(), 16);
+      p->vt->Set_uint(p, (base + "BaseY").c_str(), 16);
+      p->vt->Set_uint(p, (base + "Width").c_str(), 0);
+      p->vt->Set_uint(p, (base + "Height").c_str(), 0);
+   }
+   // Leave stale nonzero optional subrect dimensions in the persistent table.
+   p->vt->Set_uint(p, "DLSSG.HUDLessSubrectWidth", 99);
+   p->vt->Set_uint(p, "DLSSG.HUDLessSubrectHeight", 100);
+   p->vt->Set_uint(p, "DLSSG.BidirectionalDistortionFieldSubrectWidth", 99);
+   p->vt->Set_uint(p, "DLSSG.BidirectionalDistortionFieldSubrectHeight", 100);
+   CHECK(NVSDK_NGX_D3D12_EvaluateFeature((ID3D12GraphicsCommandList *)&g_list, fg, p, nullptr) == NGX_RESULT_OK);
+   CHECK(!(g_seen_fg_eval.present_flags & (NPT_NGX_FG_HAS_UI_SUBRECT | NPT_NGX_FG_HAS_HUDLESS |
+          NPT_NGX_FG_HAS_BIDIR_DISTORTION | NPT_NGX_FG_HAS_OUTPUT_REAL)));
+   CHECK(!g_seen_fg_eval.ui_subrect_w && !g_seen_fg_eval.ui_subrect_h && !g_seen_fg_eval.output_real);
+   const NptFgSubrectV1 *rects[] = {&g_seen_fg_eval.backbuffer_subrect, &g_seen_fg_eval.depth_subrect,
+      &g_seen_fg_eval.mvecs_subrect, &g_seen_fg_eval.hudless_subrect, &g_seen_fg_eval.bidir_subrect};
+   for (const auto *rect : rects)
+      CHECK(!rect->base_x && !rect->base_y && !rect->width && !rect->height);
+   matrix[3] = INFINITY;
+   CHECK(NVSDK_NGX_D3D12_EvaluateFeature((ID3D12GraphicsCommandList *)&g_list, fg, p, nullptr) == NGX_RESULT_INVALID_PARAMETER);
+   matrix[3] = 3;
+   p->vt->Set_res12(p, "DLSSG.HUDLess", (ID3D12Resource *)&g_foreign);
+   CHECK(NVSDK_NGX_D3D12_EvaluateFeature((ID3D12GraphicsCommandList *)&g_list, fg, p, nullptr) == NGX_RESULT_INVALID_PARAMETER);
+   FakeObj wrong_device = g_color;
+   wrong_device.device = &g_device_b;
+   p->vt->Set_res12(p, "DLSSG.HUDLess", (ID3D12Resource *)&wrong_device);
+   CHECK(NVSDK_NGX_D3D12_EvaluateFeature((ID3D12GraphicsCommandList *)&g_list, fg, p, nullptr) == NGX_RESULT_INVALID_PARAMETER);
+   CallerParams *sr = alloc_create_params();
+   unsigned int *sr_handle = nullptr;
+   CHECK(NVSDK_NGX_D3D12_CreateFeature((ID3D12GraphicsCommandList *)&g_list, 1, sr, &sr_handle) == NGX_RESULT_OK);
+   CHECK(NVSDK_NGX_D3D12_EvaluateFeature((ID3D12GraphicsCommandList *)&g_list, sr_handle, p, nullptr) == NGX_RESULT_INVALID_PARAMETER);
+   CHECK(NVSDK_NGX_D3D12_EvaluateFeature((ID3D12GraphicsCommandList *)&g_list, fg, sr, nullptr) == NGX_RESULT_INVALID_PARAMETER);
+   CHECK(NVSDK_NGX_D3D12_ReleaseFeature(fg) == NGX_RESULT_OK);
+   CHECK(NVSDK_NGX_D3D12_ReleaseFeature(sr_handle) == NGX_RESULT_OK);
+   CHECK(NVSDK_NGX_D3D12_Shutdown() == NGX_RESULT_OK);
+   CHECK(NVSDK_NGX_D3D12_DestroyParameters(sr) == NGX_RESULT_OK);
+   CHECK(NVSDK_NGX_D3D12_DestroyParameters(p) == NGX_RESULT_OK);
+   g_color.device = g_output.device = g_depth.device = g_motion.device = nullptr;
+   g_allow_d3d12_dxgi = false;
+#if !defined(_WIN32)
+   g_allow_d3d12_dxgi = true;
+   g_dxgi_adapter = &g_adapter;
+   FakeObj dev = {fake_device11_vtbl, NPT_SR_KIND_DEVICE, 0xabc,
+                  0xabc, &g_id_a, nullptr, true, 0};
+   CHECK(NVSDK_NGX_D3D12_Init(1, nullptr, (ID3D12Device *)&dev, nullptr, 1) == NGX_RESULT_OK);
+   CHECK(g_sessions[0].fg == 1);
+   CHECK(NVSDK_NGX_D3D12_GetParameters(&cap) == NGX_RESULT_OK);
+   cp = (CallerParams *)cap;
+   CHECK(cp->vt->Get_int(cp, "DLSSG.Available", &avail) == NGX_RESULT_OK && avail == 1);
+   CHECK(NVSDK_NGX_D3D12_DestroyParameters(cap) == NGX_RESULT_OK);
+   CHECK(NVSDK_NGX_D3D12_Shutdown() == NGX_RESULT_OK);
+   g_allow_d3d12_dxgi = false;
+#endif
+}
+
 int
 main()
 {
@@ -1269,6 +1492,7 @@ main()
    test_release_and_shutdown_states();
    test_release_generation_race();
    test_scratch_and_shutdown1();
+   test_frame_generation();
    test_d3d11_session();
 #if !defined(_WIN32)
    test_d3d12_caps_qi_fallback();

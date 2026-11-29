@@ -3,3 +3,4 @@ EXPORTS
     CreateDXGIFactory
     CreateDXGIFactory1
     CreateDXGIFactory2
+    brinewell_dxgi_refresh_hags_hooks

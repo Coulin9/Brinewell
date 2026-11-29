@@ -5,8 +5,9 @@
  * nvngx.dll: guest-side D3D11 and D3D12 NGX entry points backed by the
  * private per-object NGX bridge (npt_ngx_bridge_v1.h).
  *
- * Limits: one live device session per API, feature 1 only,
- * no subrect bases, EVAL render dimensions within 1..in_w x 1..in_h,
+ * Limits: one live device session per API; SR (feature 1) on D3D11/12
+ * and frame generation (feature 11) on D3D12.  SR has no subrect bases,
+ * EVAL render dimensions within 1..in_w x 1..in_h,
  * create flags restricted to the low 8 bits (0xff), no scratch, no non-empty
  * progress callbacks, node masks must be default.
  */
@@ -70,9 +71,9 @@ static void
 ngx_log_emit(const char *buf)
 {
 #if defined(_WIN32)
-   OutputDebugStringA("nvngx: ");
-   OutputDebugStringA(buf);
-   OutputDebugStringA("\n");
+   char line[2048];
+   snprintf(line, sizeof(line), "nvngx: %s\n", buf);
+   OutputDebugStringA(line);
 #endif
    fprintf(stderr, "nvngx: %s\n", buf);
    fflush(stderr);
@@ -156,6 +157,27 @@ ngx_dump_params(NgxParameters *p, const char *what)
       line += resources[i] ? "_present=1" : "_present=0";
    }
    ngx_log_emit(line.c_str());
+}
+
+static void
+ngx_dump_dlssg_params(NgxParameters *p, const char *what)
+{
+   if (!ngx_debug_enabled() || !p)
+      return;
+   std::lock_guard<std::mutex> lock(p->mtx);
+   const char *keys[] = {"DLSSG.Backbuffer", "DLSSG.MVecs", "DLSSG.Depth",
+                         "DLSSG.OutputInterpolated", "DLSSG.OutputReal",
+                         "DLSSG.HUDLess", "DLSSG.BidirectionalDistortionField",
+                         "DLSSG.CameraViewToClip"};
+   std::string line = std::string(what) + " DLSS-G keys:";
+   for (const char *key : keys) {
+      NgxParamValue value;
+      if (ngx_param_find(p, key, &value)) {
+         line += " ";
+         line += key;
+      }
+   }
+   ngx_logf("%s", line.c_str());
 }
 
 /* ------------------------------------------------------------------ */
@@ -329,6 +351,7 @@ struct NgxFeature {
    unsigned int handle; /* caller-visible handle word; offset 0 */
    uint64_t token;
    uint32_t in_w, in_h;
+   uint32_t feature_id;
    NgxFeatureState state;
    int api;
    uint64_t session_gen;
@@ -344,10 +367,13 @@ struct NgxSession {
    NgxSessionState state = NGX_SESSION_NONE;
    int caps = -1;
    int extended = -1;
+   int fg = -1;
    uint64_t session_gen = 0;
 };
 static NgxSession g_sessions[2];
 static int g_discovery_caps[2] = {-1, -1};
+static int g_discovery_fg = -1;
+static constexpr uint32_t NGX_CAP_FG = 1u << 3;
 static constexpr uint32_t NGX_CAP_D3D12 = 1u << 0;
 static constexpr uint32_t NGX_CAP_D3D11 = 1u << 1;
 static constexpr uint32_t NGX_CAP_EXTENDED_QUALITY = 1u << 2;
@@ -418,6 +444,7 @@ ngx_session_clear_locked(int api)
    g_sessions[api].cookie = 0;
    g_sessions[api].caps = -1;
    g_sessions[api].extended = -1;
+   g_sessions[api].fg = -1;
    g_sessions[api].state = NGX_SESSION_NONE;
 }
 
@@ -483,7 +510,7 @@ ngx_public_result(uint32_t r)
 }
 
 static uint32_t
-ngx_query_adapter_caps(int api, void *adapter, int *caps, int *extended)
+ngx_query_adapter_caps(int api, void *adapter, int *caps, int *extended, int *fg)
 {
    void *p = nullptr;
    uint32_t sr = 0, r = NGX_RESULT_NOT_SUPPORTED;
@@ -500,13 +527,53 @@ ngx_query_adapter_caps(int api, void *adapter, int *caps, int *extended)
    if (r == NGX_RESULT_OK) {
       *caps = !!(sr & (api ? NGX_CAP_D3D11 : NGX_CAP_D3D12));
       *extended = !!(sr & NGX_CAP_EXTENDED_QUALITY);
+      *fg = !api && !!(sr & NGX_CAP_FG);
    }
    return r;
 }
 
 #if defined(_WIN32)
+static void
+ngx_discover_default_adapter()
+{
+   {
+      std::lock_guard<std::mutex> lock(g_mtx);
+      if (g_sessions[0].state == NGX_SESSION_LIVE || g_discovery_fg >= 0)
+         return;
+   }
+   HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
+   if (!dxgi)
+      return;
+   typedef HRESULT (WINAPI *create_factory_fn)(REFIID, void **);
+   auto create_factory = reinterpret_cast<create_factory_fn>(
+      GetProcAddress(dxgi, "CreateDXGIFactory1"));
+   static const GUID iid_factory1 = {
+      0x770aae78, 0xf26f, 0x4dba,
+      {0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}};
+   IDXGIFactory1 *factory = nullptr;
+   int caps = 0, ext = 0, fg = 0;
+   uint32_t result = NGX_RESULT_NOT_SUPPORTED;
+   if (create_factory &&
+       SUCCEEDED(create_factory(iid_factory1, reinterpret_cast<void **>(&factory))) && factory) {
+      IDXGIAdapter1 *adapter = nullptr;
+      if (SUCCEEDED(factory->EnumAdapters1(0, &adapter)) && adapter) {
+         result = ngx_query_adapter_caps(0, adapter, &caps, &ext, &fg);
+      }
+      if (adapter) adapter->Release();
+   }
+   if (factory) factory->Release();
+   FreeLibrary(dxgi);
+   if (result == NGX_RESULT_OK) {
+      std::lock_guard<std::mutex> lock(g_mtx);
+      if (g_discovery_fg < 0) {
+         g_discovery_caps[0] = caps;
+         g_discovery_fg = fg;
+      }
+   }
+}
+
 static uint32_t
-ngx_query_d3d12_caps(void *device, int *caps, int *extended)
+ngx_query_d3d12_caps(void *device, int *caps, int *extended, int *fg)
 {
    const LUID luid = static_cast<ID3D12Device *>(device)->GetAdapterLuid();
    HMODULE dxgi = LoadLibraryA("dxgi.dll");
@@ -536,7 +603,7 @@ ngx_query_d3d12_caps(void *device, int *caps, int *extended)
                             desc.AdapterLuid.LowPart == luid.LowPart &&
                             desc.AdapterLuid.HighPart == luid.HighPart;
          if (match)
-            result = ngx_query_adapter_caps(0, adapter, caps, extended);
+            result = ngx_query_adapter_caps(0, adapter, caps, extended, fg);
          adapter->Release();
          if (match)
             break;
@@ -550,11 +617,11 @@ ngx_query_d3d12_caps(void *device, int *caps, int *extended)
 #endif
 
 static uint32_t
-ngx_query_device_caps(int api, void *device, int *caps, int *extended)
+ngx_query_device_caps(int api, void *device, int *caps, int *extended, int *fg)
 {
 #if defined(_WIN32)
    if (!api) {
-      uint32_t result = ngx_query_d3d12_caps(device, caps, extended);
+      uint32_t result = ngx_query_d3d12_caps(device, caps, extended, fg);
       if (result == NGX_RESULT_OK)
          return result;
    }
@@ -577,7 +644,7 @@ ngx_query_device_caps(int api, void *device, int *caps, int *extended)
          ngx_com_release(adapter);
       return NGX_RESULT_NOT_SUPPORTED;
    }
-   const uint32_t result = ngx_query_adapter_caps(api, adapter, caps, extended);
+   const uint32_t result = ngx_query_adapter_caps(api, adapter, caps, extended, fg);
    ngx_com_release(adapter);
    return result;
 }
@@ -585,6 +652,15 @@ ngx_query_device_caps(int api, void *device, int *caps, int *extended)
 static uint32_t
 ngx_init(int api, void *device, uint64_t application_id, uint32_t sdk_version)
 {
+#if defined(_WIN32)
+   if (!api) {
+      HMODULE dxgi = GetModuleHandleW(L"dxgi.dll");
+      if (dxgi) {
+         auto refresh = reinterpret_cast<void (WINAPI *)(void)>(GetProcAddress(dxgi, "brinewell_dxgi_refresh_hags_hooks"));
+         if (refresh) refresh();
+      }
+   }
+#endif
    if (!device)
       return NGX_RESULT_INVALID_PARAMETER;
    NptNgxBridgeV1 *b = nullptr;
@@ -619,8 +695,8 @@ ngx_init(int api, void *device, uint64_t application_id, uint32_t sdk_version)
          return same ? NGX_RESULT_OK : NGX_RESULT_FAIL;
       }
    }
-   int caps = -1, extended = -1;
-   uint32_t caps_result = ngx_query_device_caps(api, device, &caps, &extended);
+   int caps = -1, extended = -1, fg = -1;
+   uint32_t caps_result = ngx_query_device_caps(api, device, &caps, &extended, &fg);
    if (api && (caps_result != NGX_RESULT_OK || caps != 1)) {
       ngx_com_release(identity);
       b->lpVtbl->Release(b);
@@ -653,6 +729,7 @@ ngx_init(int api, void *device, uint64_t application_id, uint32_t sdk_version)
    ++g_sessions[api].session_gen;
    g_sessions[api].caps = caps;
    g_sessions[api].extended = extended;
+   g_sessions[api].fg = fg;
    g_sessions[api].bridge = b;
    g_sessions[api].identity = identity;
    g_sessions[api].id = dev_id;
@@ -744,6 +821,29 @@ ngx_dlss_get_stats(void *params_v)
    return NGX_RESULT_OK;
 }
 
+static uint32_t NPT_SR_METHODCALLTYPE
+ngx_dlssg_estimate_vram(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+                        uint32_t, uint32_t, uint32_t, uint32_t, size_t *bytes)
+{
+   if (bytes)
+      *bytes = 256ull * 1024ull * 1024ull;
+   return NGX_RESULT_OK;
+}
+
+static uint32_t NPT_SR_METHODCALLTYPE
+ngx_dlssg_current_settings(void *handle, void *params)
+{
+   if (!handle || !params)
+      return NGX_RESULT_INVALID_PARAMETER;
+   typedef void (NPT_SR_METHODCALLTYPE *set_uint_fn)(void *, const char *, unsigned int);
+   set_uint_fn set_uint = (set_uint_fn)ngx_vtbl(params)[4];
+   set_uint(params, "DLSSG.MustCallEval", 0u);
+   set_uint(params, "DLSSG.BurstCaptureRunning", 0u);
+   set_uint(params, "DLSSG.FlushRequired", 0u);
+   set_uint(params, "DLSSG.MultiFrameCountMax", 1u);
+   return NGX_RESULT_OK;
+}
+
 static NgxParameters *
 ngx_new_params()
 {
@@ -753,17 +853,37 @@ ngx_new_params()
    return p;
 }
 
+static void
+ngx_populate_fg_params(NgxParameters *p)
+{
+      ngx_param_set<int>(p, "FrameGeneration.Available", 1);
+      ngx_param_set<int>(p, "FrameInterpolation.Available", 1);
+      ngx_param_set<int>(p, "DLSSG.Available", 1);
+      ngx_param_set<unsigned int>(p, "DLSSG.MustCallEval", 0);
+      ngx_param_set<unsigned int>(p, "DLSSG.BurstCaptureRunning", 0);
+      ngx_param_set<unsigned int>(p, "DLSSG.ReflexWarp.Available", 0);
+      ngx_param_set<unsigned int>(p, "DLSSG.FlushRequired", 0);
+      ngx_param_set<unsigned int>(p, "DLSSG.DynamicResolution", 1);
+      ngx_param_set<unsigned int>(p, "DLSSG.MultiFrameCountMax", 1);
+      ngx_param_set<void *>(p, "DLSSG.EstimateVRAMCallback", (void *)&ngx_dlssg_estimate_vram);
+      ngx_param_set<void *>(p, "DLSSG.GetCurrentSettingsCallback", (void *)&ngx_dlssg_current_settings);
+}
+
 static uint32_t
 ngx_capability_params(int api, void **out_params)
 {
    if (!out_params)
       return NGX_RESULT_INVALID_PARAMETER;
    *out_params = nullptr;
+#if defined(_WIN32)
+   if (!api)
+      ngx_discover_default_adapter();
+#endif
    NgxParameters *p = ngx_new_params();
    if (!p)
       return NGX_RESULT_FAIL;
 
-   int avail;
+   int avail, fg_avail;
    {
       std::lock_guard<std::mutex> lock(g_mtx);
       /* Init only succeeds when the host confirmed SR capability, so a
@@ -771,7 +891,12 @@ ngx_capability_params(int api, void **out_params)
       avail = g_sessions[api].state == NGX_SESSION_LIVE
                  ? 1
                  : (g_discovery_caps[api] > 0 ? 1 : 0);
+      fg_avail = !api && (g_sessions[api].state == NGX_SESSION_LIVE &&
+                          g_sessions[api].fg >= 0 ? g_sessions[api].fg == 1 :
+                          g_discovery_fg == 1);
    }
+   if (fg_avail)
+      ngx_populate_fg_params(p);
    ngx_param_set<unsigned int>(p, "SuperSampling.Available", avail);
    ngx_param_set<unsigned int>(p, "#\x01", avail);
    ngx_param_set<unsigned int>(p, "SuperSampling.MinDriverVersionMajor",
@@ -1057,8 +1182,19 @@ NVSDK_NGX_D3D12_AllocateParameters(void **out_params)
 {
    if (!out_params)
       return NGX_RESULT_INVALID_PARAMETER;
-   *out_params = ngx_new_params();
-   return *out_params ? NGX_RESULT_OK : NGX_RESULT_FAIL;
+#if defined(_WIN32)
+   ngx_discover_default_adapter();
+#endif
+   NgxParameters *p = ngx_new_params();
+   if (!p) return NGX_RESULT_FAIL;
+   {
+      std::lock_guard<std::mutex> lock(g_mtx);
+      if (g_sessions[0].state == NGX_SESSION_LIVE && g_sessions[0].fg >= 0
+             ? g_sessions[0].fg == 1 : g_discovery_fg == 1)
+         ngx_populate_fg_params(p);
+   }
+   *out_params = p;
+   return NGX_RESULT_OK;
 }
 
 NVNGX_API uint32_t
@@ -1104,14 +1240,25 @@ ngx_GetFeatureRequirements(int api,
    requirement->FeatureSupported = 1;
    requirement->MinHWArchitecture = 0;
    requirement->MinOSVersion[0] = 0;
-   if (discovery_info->FeatureID != 1) {
+   const bool fg = discovery_info->FeatureID == 11;
+#if defined(_WIN32)
+   if (!api && fg) {
+      HMODULE dxgi = GetModuleHandleW(L"dxgi.dll");
+      if (dxgi) {
+         auto refresh = reinterpret_cast<void (WINAPI *)(void)>(GetProcAddress(dxgi, "brinewell_dxgi_refresh_hags_hooks"));
+         if (refresh) refresh();
+      }
+   }
+#endif
+   if (discovery_info->FeatureID != 1 && (!fg || api)) {
       requirement->FeatureSupported = 1;
       return NGX_RESULT_NOT_SUPPORTED;
    }
 
-   static const char min_os[] = "10.0.16299.0";
-   for (size_t i = 0; i < sizeof(min_os); i++)
-      requirement->MinOSVersion[i] = min_os[i];
+   const char *min_os = fg ? "10.0.19041.0" : "10.0.16299.0";
+   strcpy(requirement->MinOSVersion, min_os);
+   if (fg)
+      requirement->MinHWArchitecture = 0x190;
 
    void *p = nullptr;
    uint32_t sr = 0;
@@ -1130,14 +1277,19 @@ ngx_GetFeatureRequirements(int api,
       b->lpVtbl->Release(b);
    }
    if (r == NGX_RESULT_OK) {
-      requirement->FeatureSupported = (sr & (api ? NGX_CAP_D3D11 : NGX_CAP_D3D12)) ? 0 : 1;
+      requirement->FeatureSupported = (sr & (fg ? NGX_CAP_FG :
+                                            (api ? NGX_CAP_D3D11 : NGX_CAP_D3D12))) ? 0 : 1;
       std::lock_guard<std::mutex> lock(g_mtx);
-      g_discovery_caps[api] = !requirement->FeatureSupported;
+      g_discovery_caps[api] = !!(sr & (api ? NGX_CAP_D3D11 : NGX_CAP_D3D12));
+      if (!api)
+         g_discovery_fg = !!(sr & NGX_CAP_FG);
       return NGX_RESULT_OK;
    }
    {
       std::lock_guard<std::mutex> lock(g_mtx);
       g_discovery_caps[api] = -1;
+      if (!api)
+         g_discovery_fg = -1;
    }
    return ngx_public_result(r);
 }
@@ -1165,25 +1317,59 @@ ngx_CreateFeature(int api, void *list,
             list != nullptr, feature, params != nullptr);
    if (!list || !out_handle || !params || params->vt != ngx_param_vtbl)
       return NGX_RESULT_INVALID_PARAMETER;
-   ngx_dump_params(params, "create");
-   if (feature != 1) {
+   if (feature == 11)
+      ngx_dump_dlssg_params(params, "CreateFeature(11)");
+   else
+      ngx_dump_params(params, "create");
+   if (feature != 1 && (api || feature != 11)) {
       ngx_logf("CreateFeature reject: feature id %u", feature);
       return NGX_RESULT_NOT_SUPPORTED;
    }
 
-   NgxCreateScalars c;
-   uint32_t r = ngx_read_create(params, &c);
-   if (r != NGX_RESULT_OK)
-      return ngx_public_result(r);
+   NgxCreateScalars c = {};
+   NptFgCreateV1 fg_create = {};
+   uint32_t r = NGX_RESULT_OK;
+   if (feature == 1) {
+      r = ngx_read_create(params, &c);
+      if (r != NGX_RESULT_OK)
+         return ngx_public_result(r);
+   } else {
+      std::lock_guard<std::mutex> plock(params->mtx);
+      auto read = [&](const char *key, const char *fallback, uint32_t *out) {
+         NgxExactUint32Result result = ngx_param_try_get_exact_uint32(params, key, out);
+         if (result == NGX_UINT_ABSENT && fallback)
+            result = ngx_param_try_get_exact_uint32(params, fallback, out);
+         return result;
+      };
+      NgxExactUint32Result width = read("Width", "OutWidth", &fg_create.width);
+      NgxExactUint32Result height = read("Height", "OutHeight", &fg_create.height);
+      if (width == NGX_UINT_ABSENT)
+         width = read("DLSSG.Width", nullptr, &fg_create.width);
+      if (height == NGX_UINT_ABSENT)
+         height = read("DLSSG.Height", nullptr, &fg_create.height);
+      if (width != NGX_UINT_OK || height != NGX_UINT_OK ||
+          read("DLSSG.BackbufferFormat", nullptr, &fg_create.backbuffer_format) == NGX_UINT_INVALID ||
+          read("DLSS.Feature.Create.Flags", "DLSSG.CreateFlags", &fg_create.create_flags) == NGX_UINT_INVALID ||
+          !fg_create.width || fg_create.width > 16384 ||
+          !fg_create.height || fg_create.height > 16384)
+         return NGX_RESULT_INVALID_PARAMETER;
+      c.in_w = fg_create.width;
+      c.in_h = fg_create.height;
+      ngx_logf("CreateFeature(11) %ux%u format=%u flags=0x%x",
+               fg_create.width, fg_create.height, fg_create.backbuffer_format,
+               fg_create.create_flags);
+   }
 
    std::lock_guard<std::mutex> lock(g_mtx);
-   if (c.quality > 2 && g_sessions[api].extended != 1)
+   if (feature == 1 && c.quality > 2 && g_sessions[api].extended != 1)
       return NGX_RESULT_NOT_SUPPORTED;
    if (g_sessions[api].state != NGX_SESSION_LIVE) {
       ngx_logf("CreateFeature reject: no live session (state=%d)",
                g_sessions[api].state);
       return NGX_RESULT_FAIL;
    }
+   if (feature == 11 && g_sessions[api].fg != 1)
+      return NGX_RESULT_NOT_SUPPORTED;
    NptNgxBridgeV1 *b = ngx_get_bridge(api, list, api ? NPT_NGX_BRIDGE_KIND_D3D11_CONTEXT : NPT_SR_KIND_LIST, nullptr,
                                     "create list");
    if (!b)
@@ -1202,11 +1388,26 @@ ngx_CreateFeature(int api, void *list,
    create.quality = c.quality;
    create.flags = c.flags;
    uint64_t token = 0;
-   r = b->lpVtbl->Create(b, g_sessions[api].id, &create, &token);
+   if (feature == 11) {
+      NptNgxBridgeV2 *v2 = nullptr;
+      if (b->lpVtbl->QueryInterface(b, &NPT_SR_IID_NGX_BRIDGE_V2, (void **)&v2) != NPT_SR_S_OK || !v2)
+         r = NGX_RESULT_NOT_SUPPORTED;
+      else {
+         r = v2->lpVtbl->CreateFg((NptNgxBridgeV1 *)v2, g_sessions[api].id, &fg_create, &token);
+         v2->lpVtbl->Release((NptNgxBridgeV1 *)v2);
+      }
+   } else {
+      r = b->lpVtbl->Create(b, g_sessions[api].id, &create, &token);
+   }
    b->lpVtbl->Release(b);
-   ngx_logf("CreateFeature %ux%u -> %ux%u q=%d flags=0x%x -> 0x%x "
-            "token=%llu", c.in_w, c.in_h, c.out_w, c.out_h, c.quality,
-            c.flags, r, (unsigned long long)token);
+   if (feature == 11)
+      ngx_logf("CreateFeature(11) %ux%u fmt=%u flags=0x%x -> 0x%x token=%llu",
+               fg_create.width, fg_create.height, fg_create.backbuffer_format,
+               fg_create.create_flags, r, (unsigned long long)token);
+   else
+      ngx_logf("CreateFeature %ux%u -> %ux%u q=%d flags=0x%x -> 0x%x "
+               "token=%llu", c.in_w, c.in_h, c.out_w, c.out_h, c.quality,
+               c.flags, r, (unsigned long long)token);
    if (r != NGX_RESULT_OK)
       return ngx_public_result(r);
 
@@ -1216,12 +1417,199 @@ ngx_CreateFeature(int api, void *list,
       return NGX_RESULT_FAIL;
    }
    f->api = api;
+   f->feature_id = feature;
    f->session_gen = g_sessions[api].session_gen;
    f->token = token;
    f->in_w = c.in_w;
    f->in_h = c.in_h;
    *out_handle = &f->handle;
    return NGX_RESULT_OK;
+}
+
+static void
+ngx_fg_failure(const char *reason, const char *detail, uint32_t result)
+{
+   static std::atomic<unsigned> failures{0};
+   if (ngx_debug_enabled() && failures.fetch_add(1, std::memory_order_relaxed) < 16)
+      ngx_logf("EvaluateFeature(11) %s %s result=0x%x", reason, detail, result);
+}
+
+/* Called with the session lock held; snapshot parameters before COM calls. */
+static uint32_t
+ngx_eval_fg(void *list, NgxFeature *feature, NgxParameters *params)
+{
+   NptFgEvalIdsV1 e = {};
+   e.mvec_scale_x = e.mvec_scale_y = 1.0f;
+   void *resources[7] = {};
+   auto log_result = [&](uint32_t result) {
+      static std::atomic<unsigned> successes{0}, failures{0};
+      if (ngx_debug_enabled() &&
+          ((result == NGX_RESULT_OK && successes.fetch_add(1, std::memory_order_relaxed) < 8) ||
+           (result != NGX_RESULT_OK && failures.fetch_add(1, std::memory_order_relaxed) < 16))) {
+         unsigned resource_mask = 0;
+         for (unsigned i = 0; i < 7; ++i)
+            if (resources[i]) resource_mask |= 1u << i;
+         ngx_logf("EvaluateFeature(11) token=%llu flags=0x%x ui=%ux%u resources=0x%x result=0x%x",
+                  (unsigned long long)feature->token, e.present_flags, e.ui_subrect_w,
+                  e.ui_subrect_h, resource_mask, result);
+      }
+      return ngx_public_result(result);
+   };
+   const char *keys[7] = {"DLSSG.Backbuffer", "DLSSG.MVecs", "DLSSG.Depth",
+                          "DLSSG.OutputInterpolated", "DLSSG.OutputReal",
+                          "DLSSG.HUDLess", "DLSSG.BidirectionalDistortionField"};
+   const char *fallbacks[7] = {nullptr, "MotionVectors", "Depth", "Output",
+                               nullptr, nullptr, nullptr};
+   {
+      std::lock_guard<std::mutex> plock(params->mtx);
+      NgxParamValue v;
+      for (unsigned i = 0; i < 7; ++i) {
+         bool present = ngx_param_find(params, keys[i], &v);
+         if (!present && fallbacks[i])
+            present = ngx_param_find(params, fallbacks[i], &v);
+         if ((present && !ngx_param_convert(v, &resources[i])) ||
+             (i < 4 && (!present || !resources[i]))) {
+            ngx_fg_failure("missing/invalid resource", keys[i], NGX_RESULT_INVALID_PARAMETER);
+            return log_result(NGX_RESULT_INVALID_PARAMETER);
+         }
+         if (i >= 4 && resources[i])
+            e.present_flags |= 1u << (i - 4);
+      }
+      struct BoolField { const char *key, *fallback; int32_t *out; };
+      BoolField bools[] = {
+         {"DLSSG.Reset", "Reset", &e.reset},
+         {"DLSSG.DepthInverted", nullptr, &e.depth_inverted},
+         {"DLSSG.run_lowres_mvec_pass", nullptr, &e.run_lowres_mvec_pass},
+         {"DLSSG.BidirectionalDistortionFieldLowPrecision.IsLowPrecision", nullptr, &e.bidir_is_low_precision},
+      };
+      for (const auto &field : bools) {
+         bool present = ngx_param_find(params, field.key, &v);
+         if (!present && field.fallback)
+            present = ngx_param_find(params, field.fallback, &v);
+         int value = 0;
+         if (present && v.kind == NgxParamValue::KIND_INT) {
+            *field.out = v.i != 0;
+         } else {
+            if (present && !ngx_param_convert(v, &value))
+               return log_result(NGX_RESULT_INVALID_PARAMETER);
+            *field.out = value != 0;
+         }
+      }
+      uint32_t ui_w = 0, ui_h = 0;
+      NgxExactUint32Result ui_width = ngx_param_try_get_exact_uint32(params, "DLSSG.UISubrectWidth", &ui_w);
+      NgxExactUint32Result ui_height = ngx_param_try_get_exact_uint32(params, "DLSSG.UISubrectHeight", &ui_h);
+      if (ngx_param_try_get_exact_uint32(params, "DLSSG.EvalFlags", &e.eval_flags) == NGX_UINT_INVALID ||
+          ui_width == NGX_UINT_INVALID || ui_height == NGX_UINT_INVALID)
+         return log_result(NGX_RESULT_INVALID_PARAMETER);
+      if ((ui_w == 0) != (ui_h == 0) || ui_w > feature->in_w || ui_h > feature->in_h)
+         return log_result(NGX_RESULT_INVALID_PARAMETER);
+      if (ui_w && ui_h) {
+         e.ui_subrect_w = ui_w;
+         e.ui_subrect_h = ui_h;
+         e.present_flags |= NPT_NGX_FG_HAS_UI_SUBRECT;
+      }
+      struct SubrectField { const char *prefix; NptFgSubrectV1 *out; };
+      SubrectField rects[] = {{"Backbuffer", &e.backbuffer_subrect},
+         {"Depth", &e.depth_subrect}, {"MVecs", &e.mvecs_subrect},
+         {"BidirectionalDistortionField", &e.bidir_subrect}, {"HUDLess", &e.hudless_subrect}};
+      const char *suffixes[] = {"BaseX", "BaseY", "Width", "Height"};
+      for (const auto &rect : rects) {
+         uint32_t *values[] = {&rect.out->base_x, &rect.out->base_y,
+                               &rect.out->width, &rect.out->height};
+         for (unsigned i = 0; i < 4; ++i) {
+            std::string key = std::string("DLSSG.") + rect.prefix + "Subrect" + suffixes[i];
+            if (ngx_param_try_get_exact_uint32(params, key.c_str(), values[i]) == NGX_UINT_INVALID)
+               return log_result(NGX_RESULT_INVALID_PARAMETER);
+         }
+      }
+      for (const auto &rect : rects)
+         if (!rect.out->width || !rect.out->height)
+            *rect.out = {};
+      if (!resources[5]) e.hudless_subrect = {};
+      if (!resources[6]) e.bidir_subrect = {};
+      struct FloatField { const char *key; float *out; uint32_t presence; };
+      FloatField floats[] = {
+         {"DLSSG.CameraNear", &e.camera_near, 0}, {"DLSSG.CameraFar", &e.camera_far, 0},
+         {"DLSSG.CameraFOV", &e.camera_fov, 0}, {"DLSSG.CameraAspectRatio", &e.camera_aspect, 0},
+         {"DLSSG.MvecScaleX", &e.mvec_scale_x, 0}, {"DLSSG.MvecScaleY", &e.mvec_scale_y, 0},
+         {"DLSSG.JitterOffsetX", &e.jitter_x, 0}, {"DLSSG.JitterOffsetY", &e.jitter_y, 0},
+         {"DLSSG.BidirectionalDistortionFieldLowPrecision.Bias", &e.bidir_bias, NPT_NGX_FG_HAS_BIDIR_SCALARS},
+         {"DLSSG.BidirectionalDistortionFieldLowPrecision.Scale", &e.bidir_scale, NPT_NGX_FG_HAS_BIDIR_SCALARS},
+      };
+      for (const auto &field : floats) {
+         if (ngx_param_find(params, field.key, &v)) {
+            if (!ngx_param_convert(v, field.out) || !std::isfinite(*field.out))
+               return log_result(NGX_RESULT_INVALID_PARAMETER);
+            e.present_flags |= field.presence;
+         }
+      }
+      const char *vector_names[] = {"CameraRight", "CameraUp", "CameraFwd", "CameraPos"};
+      float *vectors[] = {e.camera_right, e.camera_up, e.camera_fwd, e.camera_pos};
+      for (unsigned i = 0; i < 4; ++i) {
+         for (unsigned j = 0; j < 3; ++j) {
+            std::string key = std::string("DLSSG.") + vector_names[i] + "XYZ"[j];
+            if (ngx_param_find(params, key.c_str(), &v)) {
+               if (!ngx_param_convert(v, &vectors[i][j]) || !std::isfinite(vectors[i][j]))
+                  return log_result(NGX_RESULT_INVALID_PARAMETER);
+               e.present_flags |= NPT_NGX_FG_HAS_CAMERA_VECTORS;
+            }
+         }
+      }
+      void *matrix = nullptr;
+      if (ngx_param_find(params, "DLSSG.CameraViewToClip", &v)) {
+         if (!ngx_param_convert(v, &matrix)) return log_result(NGX_RESULT_INVALID_PARAMETER);
+         if (matrix) {
+            memcpy(e.camera_view_to_clip, matrix, sizeof(e.camera_view_to_clip));
+            for (float value : e.camera_view_to_clip)
+               if (!std::isfinite(value)) return log_result(NGX_RESULT_INVALID_PARAMETER);
+            e.present_flags |= NPT_NGX_FG_HAS_CAMERA_MATRIX;
+         }
+      }
+   }
+   if (resources[4]) {
+      bool aliases_backbuffer = resources[4] == resources[0];
+      if (!aliases_backbuffer) {
+         void *backbuffer_identity = ngx_identity(resources[0]);
+         void *output_identity = ngx_identity(resources[4]);
+         aliases_backbuffer = backbuffer_identity && backbuffer_identity == output_identity;
+         if (backbuffer_identity) ngx_com_release(backbuffer_identity);
+         if (output_identity) ngx_com_release(output_identity);
+      }
+      if (aliases_backbuffer) {
+         resources[4] = nullptr;
+         e.present_flags &= ~NPT_NGX_FG_HAS_OUTPUT_REAL;
+      }
+   }
+   uint64_t *ids[] = {&e.backbuffer, &e.mvecs, &e.depth, &e.output_interpolated,
+                      &e.output_real, &e.hudless, &e.bidir_distortion};
+   NptNgxBridgeV1 *bridges[7] = {};
+   NptNgxBridgeV1 *list_bridge = ngx_get_bridge(0, list, NPT_SR_KIND_LIST, nullptr, "FG list");
+   if (!list_bridge) {
+      ngx_fg_failure("bridge/device mismatch", "list", NGX_RESULT_INVALID_PARAMETER);
+      return log_result(NGX_RESULT_INVALID_PARAMETER);
+   }
+   uint32_t result = NGX_RESULT_OK;
+   for (unsigned i = 0; i < 7; ++i) {
+      if (!resources[i]) continue;
+      bridges[i] = ngx_get_bridge(0, resources[i], NPT_SR_KIND_RESOURCE, ids[i], keys[i]);
+      if (!bridges[i] || !ngx_same_device(0, resources[i])) {
+         result = NGX_RESULT_INVALID_PARAMETER;
+         break;
+      }
+   }
+   if (result == NGX_RESULT_OK) {
+      NptNgxBridgeV2 *v2 = nullptr;
+      if (g_sessions[0].fg != 1 || list_bridge->lpVtbl->QueryInterface(list_bridge, &NPT_SR_IID_NGX_BRIDGE_V2, (void **)&v2) != NPT_SR_S_OK || !v2)
+         result = NGX_RESULT_NOT_SUPPORTED;
+      else {
+         result = v2->lpVtbl->EvalFg((NptNgxBridgeV1 *)v2, feature->token, &e);
+         v2->lpVtbl->Release((NptNgxBridgeV1 *)v2);
+      }
+   }
+   for (auto *bridge : bridges)
+      if (bridge) bridge->lpVtbl->Release(bridge);
+   list_bridge->lpVtbl->Release(list_bridge);
+   return log_result(result);
 }
 
 static uint32_t
@@ -1234,8 +1622,6 @@ ngx_eval(int api, void *list, const unsigned int *handle,
       return (r); \
    } while (0)
 
-   if (callback)
-      NGX_EVAL_REJECT(NGX_RESULT_NOT_SUPPORTED, "non-null callback");
    NgxParameters *params = static_cast<NgxParameters *>(params_v);
    if (!list || !handle || !params || params->vt != ngx_param_vtbl)
       NGX_EVAL_REJECT(NGX_RESULT_INVALID_PARAMETER,
@@ -1249,15 +1635,33 @@ ngx_eval(int api, void *list, const unsigned int *handle,
    if (!f || f->api != api || f->state != NGX_FEATURE_LIVE)
       NGX_EVAL_REJECT(NGX_RESULT_INVALID_PARAMETER,
                       "unknown/inactive feature handle");
+   if (callback && f->feature_id != 11)
+      NGX_EVAL_REJECT(NGX_RESULT_NOT_SUPPORTED, "non-null callback");
+   if (f->feature_id == 11) {
+      static std::atomic<unsigned> calls{0};
+      if (ngx_debug_enabled() && calls.fetch_add(1, std::memory_order_relaxed) < 8) {
+         ngx_logf("EvaluateFeature(11) call token=%llu", (unsigned long long)f->token);
+         ngx_dump_dlssg_params(params, "EvaluateFeature(11)");
+      }
+   }
    NptNgxBridgeV1 *kind_check = ngx_get_bridge(
       api, list, api ? NPT_NGX_BRIDGE_KIND_D3D11_CONTEXT : NPT_SR_KIND_LIST,
       nullptr, "eval context");
-   if (!kind_check)
+   if (!kind_check) {
+      if (f->feature_id == 11)
+         ngx_fg_failure("bridge/device mismatch", "list bridge", NGX_RESULT_INVALID_PARAMETER);
       NGX_EVAL_REJECT(NGX_RESULT_INVALID_PARAMETER, "invalid context kind");
+   }
    kind_check->lpVtbl->Release(kind_check);
-   if (!ngx_same_device(api, list))
+   if (!ngx_same_device(api, list)) {
+      if (f->feature_id == 11)
+         ngx_fg_failure("bridge/device mismatch", "list device", NGX_RESULT_INVALID_PARAMETER);
       NGX_EVAL_REJECT(NGX_RESULT_INVALID_PARAMETER,
                       "list not on session device");
+   }
+   if (f->feature_id == 11) {
+      return ngx_eval_fg(list, f, params);
+   }
 
    /* Snapshot every semantic field under one parameter lock so a Set
     * racing the Eval cannot mix values from different batches.  An
@@ -1512,7 +1916,11 @@ NVNGX_API uint32_t NVSDK_NGX_D3D11_Shutdown() { return ngx_shutdown(1); }
 NVNGX_API uint32_t NVSDK_NGX_D3D11_Shutdown1(ID3D11Device *d)
 { return ngx_Shutdown1(1, d); }
 NVNGX_API uint32_t NVSDK_NGX_D3D11_AllocateParameters(void **p)
-{ return NVSDK_NGX_D3D12_AllocateParameters(p); }
+{
+   if (!p) return NGX_RESULT_INVALID_PARAMETER;
+   *p = ngx_new_params();
+   return *p ? NGX_RESULT_OK : NGX_RESULT_FAIL;
+}
 NVNGX_API uint32_t NVSDK_NGX_D3D11_DestroyParameters(void *p)
 { return NVSDK_NGX_D3D12_DestroyParameters(p); }
 NVNGX_API uint32_t NVSDK_NGX_D3D11_GetParameters(void **p)

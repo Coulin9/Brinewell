@@ -27,6 +27,7 @@
 #include "neptune-protocol/npt_protocol_transport.h"
 
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -77,6 +78,8 @@ npt_ngx_bridge_qi(NptNgxBridgeV1 *base, const NptSrGuid *riid, void **out)
       return qi(b->owner, &NPT_IID_IUnknown, out);
    }
    if (memcmp(riid->bytes, NPT_SR_IID_NGX_BRIDGE_V1.bytes,
+              sizeof(riid->bytes)) == 0 ||
+       memcmp(riid->bytes, NPT_SR_IID_NGX_BRIDGE_V2.bytes,
               sizeof(riid->bytes)) == 0) {
       atomic_fetch_add_explicit(&b->ref, 1, memory_order_relaxed);
       *out = b;
@@ -273,7 +276,96 @@ npt_ngx_bridge_shutdown(NptNgxBridgeV1 *base)
    return npt_ngx_submit(b, &cmd, sizeof(cmd), cmd.header.cmd_type, NULL);
 }
 
-static const NptNgxBridgeV1Vtbl npt_ngx_bridge_vtbl = {
+/* Frame-generation failures are rare; cap diagnostics independently per operation. */
+static void
+npt_ngx_fg_failure(_Atomic unsigned *count, const char *operation,
+                   const char *reason, uint32_t result)
+{
+#if defined(_WIN32)
+   const char *debug = getenv("NPT_DEBUG");
+   if (debug && (strstr(debug, "ngx") || strstr(debug, "all")) &&
+       atomic_fetch_add_explicit(count, 1, memory_order_relaxed) < 16) {
+      char line[160];
+      snprintf(line, sizeof(line), "npt ngx: %s %s result=0x%x\n",
+               operation, reason, result);
+      OutputDebugStringA(line);
+   }
+#else
+   (void)count; (void)operation; (void)reason; (void)result;
+#endif
+}
+
+static _Atomic unsigned npt_ngx_create_fg_failures;
+static _Atomic unsigned npt_ngx_eval_fg_failures;
+
+static uint32_t NPT_SR_METHODCALLTYPE
+npt_ngx_bridge_create_fg(NptNgxBridgeV1 *base, uint64_t device_id,
+                         const NptFgCreateV1 *p, uint64_t *token)
+{
+   struct npt_ngx_bridge *b = (struct npt_ngx_bridge *)base;
+   if (b->kind != NPT_SR_KIND_LIST)
+      return NPT_NGX_RESULT_NOT_SUPPORTED;
+   if (!b->owner || !p || !token || !device_id) {
+      npt_ngx_fg_failure(&npt_ngx_create_fg_failures, "CreateFg", "validate", NPT_NGX_RESULT_INVALID_PARAMETER);
+      return NPT_NGX_RESULT_INVALID_PARAMETER;
+   }
+   *token = 0;
+   struct npt_cmd_ngx_create_fg cmd;
+   npt_ngx_encode_create_fg(&cmd, npt_com_self_id(b->owner), device_id,
+                            p->width, p->height, p->backbuffer_format,
+                            p->create_flags);
+   if (!npt_ngx_validate_create_fg(&cmd)) {
+      npt_ngx_fg_failure(&npt_ngx_create_fg_failures, "CreateFg", "validate", NPT_NGX_RESULT_INVALID_PARAMETER);
+      return NPT_NGX_RESULT_INVALID_PARAMETER;
+   }
+   uint64_t value = 0;
+   uint32_t r = npt_ngx_submit(b, &cmd, sizeof(cmd), cmd.header.cmd_type, &value);
+   if (r == NPT_NGX_RESULT_SUCCESS) {
+      if (!value)
+         r = NPT_NGX_RESULT_FAIL;
+      else
+         *token = value;
+   }
+   if (r != NPT_NGX_RESULT_SUCCESS)
+      npt_ngx_fg_failure(&npt_ngx_create_fg_failures, "CreateFg", "host", r);
+   return r;
+}
+
+static uint32_t NPT_SR_METHODCALLTYPE
+npt_ngx_bridge_eval_fg(NptNgxBridgeV1 *base, uint64_t token,
+                       const NptFgEvalIdsV1 *p)
+{
+   struct npt_ngx_bridge *b = (struct npt_ngx_bridge *)base;
+   if (b->kind != NPT_SR_KIND_LIST)
+      return NPT_NGX_RESULT_NOT_SUPPORTED;
+   if (!b->owner || !p || !token) {
+      npt_ngx_fg_failure(&npt_ngx_eval_fg_failures, "EvalFg", "validate", NPT_NGX_RESULT_INVALID_PARAMETER);
+      return NPT_NGX_RESULT_INVALID_PARAMETER;
+   }
+   if (!npt_d3d12_list_ngx_recording(b->owner)) {
+      npt_ngx_fg_failure(&npt_ngx_eval_fg_failures, "EvalFg", "not_recording", NPT_NGX_RESULT_INVALID_PARAMETER);
+      return NPT_NGX_RESULT_INVALID_PARAMETER;
+   }
+   /* The guest-local value object matches the wire payload after token. */
+   _Static_assert(sizeof(NptFgEvalIdsV1) ==
+                  sizeof(struct npt_cmd_ngx_eval_fg) -
+                     offsetof(struct npt_cmd_ngx_eval_fg, backbuffer),
+                  "FG bridge payload size");
+   struct npt_cmd_ngx_eval_fg cmd = {0};
+   memcpy(&cmd.backbuffer, p, sizeof(*p));
+   cmd.token = token;
+   npt_ngx_encode_eval_fg(&cmd, npt_com_self_id(b->owner), &cmd);
+   if (!npt_ngx_validate_eval_fg(&cmd)) {
+      npt_ngx_fg_failure(&npt_ngx_eval_fg_failures, "EvalFg", "validate", NPT_NGX_RESULT_INVALID_PARAMETER);
+      return NPT_NGX_RESULT_INVALID_PARAMETER;
+   }
+   uint32_t r = npt_ngx_submit(b, &cmd, sizeof(cmd), cmd.header.cmd_type, NULL);
+   if (r != NPT_NGX_RESULT_SUCCESS)
+      npt_ngx_fg_failure(&npt_ngx_eval_fg_failures, "EvalFg", "host", r);
+   return r;
+}
+
+static const NptNgxBridgeV2Vtbl npt_ngx_bridge_vtbl = {
    npt_ngx_bridge_qi,
    npt_ngx_bridge_addref,
    npt_ngx_bridge_release,
@@ -284,6 +376,8 @@ static const NptNgxBridgeV1Vtbl npt_ngx_bridge_vtbl = {
    npt_ngx_bridge_eval,
    npt_ngx_bridge_release_feature,
    npt_ngx_bridge_shutdown,
+   npt_ngx_bridge_create_fg,
+   npt_ngx_bridge_eval_fg,
 };
 
 HRESULT
@@ -294,7 +388,8 @@ npt_ngx_bridge_query_interface(void *self, const GUID *riid, void **out)
       return NPT_E_POINTER;
    *out = NULL;
    if (!com || !riid ||
-       memcmp(riid, NPT_SR_IID_NGX_BRIDGE_V1.bytes, sizeof(GUID)) != 0)
+       (memcmp(riid, NPT_SR_IID_NGX_BRIDGE_V1.bytes, sizeof(GUID)) != 0 &&
+        memcmp(riid, NPT_SR_IID_NGX_BRIDGE_V2.bytes, sizeof(GUID)) != 0))
       return NPT_E_NOINTERFACE;
    const struct npt_com_family *fam = com->family;
    if (!fam || !com->base.id || npt_com_id_is_guest_fab(com->base.id))
@@ -342,7 +437,7 @@ npt_ngx_bridge_query_interface(void *self, const GUID *riid, void **out)
    struct npt_ngx_bridge *b = calloc(1, sizeof(*b));
    if (!b)
       return NPT_E_OUTOFMEMORY;
-   b->base.lpVtbl = &npt_ngx_bridge_vtbl;
+   b->base.lpVtbl = (const NptNgxBridgeV1Vtbl *)&npt_ngx_bridge_vtbl;
    atomic_init(&b->ref, 1);
    b->owner = com;
    b->kind = kind;
