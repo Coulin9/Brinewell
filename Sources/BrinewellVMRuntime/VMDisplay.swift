@@ -135,6 +135,10 @@ final class VMDisplay: @unchecked Sendable {
     @MainActor private var gameHUDState = GamePerformanceState()
     @MainActor private var gameHUD: GamePerformanceHUD?
     @MainActor private var gameHUDTimer: Timer?
+    @MainActor private var fexState = FEXPrecompileState()
+    @MainActor private var fexOverlay: FEXPrecompileOverlayView?
+    @MainActor private var fexTimer: Timer?
+    @MainActor private var fexPlacement: [NSLayoutConstraint] = []
     @MainActor private var gameHUDLevel: GameHUDLevel = .off
     @MainActor private var gameHUDPosition: GameHUDPosition = .topRight
     @MainActor private var gameHUDPlacement: [NSLayoutConstraint] = []
@@ -424,6 +428,7 @@ final class VMDisplay: @unchecked Sendable {
         self.window = window
         setWorkContextWarning(workContextWarning)
         updateGameHUDVisibility()
+        updateFEXOverlay()
         if !reused {
             fitWindowToContent()
             window.center()
@@ -462,11 +467,61 @@ final class VMDisplay: @unchecked Sendable {
     @MainActor func stopInput() {
         hdrTimer?.invalidate(); hdrTimer = nil
         inputView?.stop()
+        fexState.reset()
+        updateFEXOverlay()
     }
 
     @MainActor func setFullScreen(_ enabled: Bool) throws {
         guard let window else { throw RuntimeError("VM window unavailable") }
         window.setFullScreen(enabled)
+    }
+
+    @MainActor func receiveFEXPrecompile(_ message: FEXPrecompileMessage) {
+        guard !retired else { return }
+        fexState.receive(message)
+        updateFEXOverlay()
+    }
+
+    @MainActor private func updateFEXOverlay() {
+        guard fexState.runId != nil, let content = inputView else {
+            fexTimer?.invalidate(); fexTimer = nil
+            NSLayoutConstraint.deactivate(fexPlacement); fexPlacement = []
+            fexOverlay?.removeFromSuperview(); fexOverlay = nil
+            return
+        }
+        if fexOverlay == nil {
+            let overlay = FEXPrecompileOverlayView(state: fexState)
+            content.addSubview(overlay)
+            fexOverlay = overlay
+            let width = overlay.widthAnchor.constraint(equalToConstant: 420)
+            width.priority = .defaultHigh
+            NSLayoutConstraint.activate([
+                width,
+                overlay.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+                overlay.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: 24),
+                overlay.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -24),
+            ])
+            placeFEXOverlay()
+            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.fexState.expire()
+                    self.updateFEXOverlay()
+                }
+            }
+            fexTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        fexOverlay?.update(fexState)
+    }
+
+    @MainActor private func placeFEXOverlay() {
+        NSLayoutConstraint.deactivate(fexPlacement)
+        fexPlacement = []
+        guard let overlay = fexOverlay, let content = inputView else { return }
+        let bottom = warningBanner?.topAnchor ?? content.bottomAnchor
+        fexPlacement = [overlay.bottomAnchor.constraint(equalTo: bottom, constant: warningBanner == nil ? -32 : -12)]
+        NSLayoutConstraint.activate(fexPlacement)
     }
 
     @MainActor func setGameHUD(level: GameHUDLevel, position: GameHUDPosition) {
@@ -544,7 +599,7 @@ final class VMDisplay: @unchecked Sendable {
 
     @MainActor func setWorkContextWarning(_ message: String?) {
         if message == workContextWarning && warningBanner != nil { return }
-        defer { placeGameHUD() }
+        defer { placeGameHUD(); placeFEXOverlay() }
         workContextWarning = message
         warningBanner?.removeFromSuperview()
         warningBanner = nil

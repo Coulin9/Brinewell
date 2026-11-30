@@ -205,6 +205,7 @@ final class VMPorts {
     private var onReady: (() -> Void)?
     private var onPointerFocus: ((String) -> Void)?
     private var onGameFrame: ((GameFrameSample) -> Void)?
+    private var onFEXPrecompile: ((FEXPrecompileMessage) -> Void)?
     private var onShutdown: (() -> Void)?
     private var onFrameDump: ((String) throws -> Void)?
     private var onFullScreen: ((Bool) throws -> Void)?
@@ -338,11 +339,13 @@ final class VMPorts {
                onFrameDump: @escaping (String) throws -> Void,
                onPointerFocus: @escaping (String) -> Void,
                onFullScreen: ((Bool) throws -> Void)? = nil,
-               onGameFrame: ((GameFrameSample) -> Void)? = nil) throws {
+               onGameFrame: ((GameFrameSample) -> Void)? = nil,
+               onFEXPrecompile: ((FEXPrecompileMessage) -> Void)? = nil) throws {
         self.onReady = onReady; self.onShutdown = onShutdown; self.onFrameDump = onFrameDump
         self.onPointerFocus = onPointerFocus
         self.onFullScreen = onFullScreen
         self.onGameFrame = onGameFrame
+        self.onFEXPrecompile = onFEXPrecompile
         let fifo = runDirectory.appendingPathComponent("control.fifo").path
         guard mkfifo(fifo, 0o600) == 0 else { throw Self.error("cannot create control.fifo") }
         ownsFIFO = true
@@ -430,6 +433,10 @@ final class VMPorts {
             // four-times-per-second log stream for every game swapchain.
             if line.hasPrefix("game-frame") {
                 if let sample = GameFrameSample(line: line) { onGameFrame?(sample) }
+                continue
+            }
+            if line.hasPrefix("fex-precompile ") {
+                if let message = FEXPrecompileMessage(line: line) { onFEXPrecompile?(message) }
                 continue
             }
             writeLog(progressLog, Array((line + "\n").utf8))

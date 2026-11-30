@@ -41,7 +41,7 @@ for path in sorted(paths):
 print(h.hexdigest())
 PY
 )"
-INPUT="$(input_digest "$NAME" tree "$DIGEST")"
+INPUT="$(input_digest "$NAME" tree "$DIGEST" recipe "$(sha256_file "$0")")"
 if component_should_reuse "$NAME" "$INPUT" "$OUTDIR/rootfs.tar"; then exit 0; fi
 
 if grep -RIl 'steamac\|Steamac\|STEAMAC' "$SRC" 2>/dev/null | head -1 | grep -q .; then
@@ -51,5 +51,8 @@ fi
 rm -rf "$OUTDIR"
 mkdir -p "$OUTDIR"
 cp -R "$SRC" "$OUTDIR/rootfs"
+# The guest integration tree contains no private credentials; normalize copied
+# permissions so a restrictive host umask cannot make guest files inaccessible.
+chmod -R a+rX "$OUTDIR/rootfs"
 tar -C "$OUTDIR/rootfs" -cf "$OUTDIR/rootfs.tar" .
 stamp_write "$NAME" "$INPUT" "$OUTDIR/rootfs.tar"

@@ -1,5 +1,12 @@
 /* English UI text is defined in Swift. These keys are messages from SteamOS. */
 
+/* FEX precompilation */
+"Precompiling FEX Code Cache" = "Precompiling FEX Code Cache";
+"Scanning modules…" = "Scanning modules…";
+"Proton Runtime" = "Proton Runtime";
+"Graphics Runtime" = "Graphics Runtime";
+"Game Modules" = "Game Modules";
+
 /* Graphics setup and Apple downloads */
 "SteamOS System Disk" = "SteamOS System Disk";
 "Graphics Setup" = "Graphics Setup";

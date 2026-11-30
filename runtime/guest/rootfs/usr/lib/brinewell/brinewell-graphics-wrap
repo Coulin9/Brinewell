@@ -23,6 +23,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import brinewell_graphics as graphics
+import brinewell_fex_precompile as fex_precompile
 
 PAYLOAD = graphics.PAYLOAD
 CONTAINER_PAYLOAD = graphics.CONTAINER_PAYLOAD
@@ -738,6 +739,36 @@ def _bwrap_setenvs(args, seen=None):
     return assignments, complete
 
 
+def _precompile_injection(mode, cmd, env, info, bwrap_env):
+    tool, verb_index = info
+    if (Path(cmd[0]).name != "FEXCompatTool"
+            or cmd[verb_index] not in ("run", "waitforexitandrun")
+            or verb_index + 1 >= len(cmd) or cmd[verb_index + 1].startswith("--")
+            or graphics.select_arch(tool, env, fex=True) != "x86_64"):
+        return []
+    effective = dict(env)
+    for key, value in bwrap_env:
+        if value is None:
+            effective.pop(key, None)
+        else:
+            effective[key] = value
+    try:
+        payload = _payload()[0] if mode in ("neptune", "mullion") else None
+        tiers = fex_precompile.prepare_launch(cmd[0], tool, payload, effective)
+    except (OSError, ValueError) as error:
+        _log(f"FEX precompilation skipped: {error}")
+        return []
+    if not tiers:
+        return []
+    options, destinations = [], []
+    for tier in tiers:
+        destination = f"/run/brinewell-fex-cache/{Path(tier).parent.name}"
+        options += ["--ro-bind", str(tier), destination]
+        destinations.append(destination)
+    return options + ["--setenv", "FEX_STATIC_CODECACHE", "1",
+                      "--setenv", "FEX_STATIC_CODECACHE_DIRS", ":".join(destinations)]
+
+
 def _injection(mode, cmd, env, bwrap_env=(), bwrap_complete=True):
     """Extra bwrap options for a recognized Proton game launch, else []."""
     info = graphics.proton_invocation(cmd, env)
@@ -869,8 +900,9 @@ def main(argv):
                     mode = graphics.effective_mode(
                         mode, app_id, exe_path=executable,
                         install_dir=os.environ.get("STEAM_COMPAT_INSTALL_PATH"))
-                bwrap_env, complete = _bwrap_setenvs(argv[:pv]) if mode == 'venus' else ((), True)
+                bwrap_env, complete = _bwrap_setenvs(argv[:pv])
                 extra = _injection(mode, command, os.environ, bwrap_env, complete)
+                extra += _precompile_injection(mode, command, os.environ, info, bwrap_env)
     args = argv[:2] + extra + argv[2:] if extra else argv
     os.execv(delegate, [delegate, *args])
 

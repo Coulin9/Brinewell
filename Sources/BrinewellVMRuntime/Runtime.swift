@@ -284,6 +284,8 @@ public final class Runtime {
                 try self.display.setFullScreen(enabled)
             }, onGameFrame: { [weak self] sample in
                 self?.display.receiveGameFrame(sample)
+            }, onFEXPrecompile: { [weak self] message in
+                self?.display.receiveFEXPrecompile(message)
             })
             // Desired mode is sent as soon as the guest control service is up.
             try ports.setGraphicsBackend(options.graphicsBackend)

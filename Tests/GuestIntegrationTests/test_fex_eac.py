@@ -145,7 +145,20 @@ class FexEacTests(unittest.TestCase):
         payload_config = json.loads((self.payload / "ConfigTemplate.json").read_text())
         self.assertEqual(config["ThunksDB"], {"Vulkan": "1", "GL": "1"})
         config.pop("ThunksDB")
+        self.assertEqual(config["Config"].pop("StaticCodeCache"), "1")
         self.assertEqual(config, payload_config)
+
+    def test_static_cache_template_and_existing_thunks_are_idempotent(self):
+        (self.payload / "ConfigTemplate.json").write_text(json.dumps({"Config": {"StaticCodeCache": "1"}}))
+        path = self.tool / "ConfigTemplate.json"
+        path.write_text(json.dumps({"Config": {}, "ThunksDB": {"GL": "0", "Vulkan": "0"}}))
+        fex_eac.apply()
+        config = json.loads(path.read_text())
+        self.assertEqual(config["Config"]["StaticCodeCache"], "1")
+        self.assertEqual(config["ThunksDB"], {"GL": "0", "Vulkan": "0"})
+        stat = path.stat()
+        fex_eac.apply()
+        self.assertEqual((path.stat().st_ino, path.stat().st_mtime_ns), (stat.st_ino, stat.st_mtime_ns))
 
     def test_second_apply_is_noop_for_installed_files(self):
         fex_eac.apply()

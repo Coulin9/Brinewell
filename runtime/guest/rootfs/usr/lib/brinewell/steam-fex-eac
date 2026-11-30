@@ -61,6 +61,7 @@ def installed_bytes(source, name, dst=None):
     data = (source / name).read_bytes()
     if name == Path("ConfigTemplate.json") and source == payload_dir():
         config = json.loads(data)
+        config.setdefault("Config", {}).setdefault("StaticCodeCache", "1")
         thunks = config.setdefault("ThunksDB", {})
         installed = dst if dst is not None else tool_dir() / name
         try:

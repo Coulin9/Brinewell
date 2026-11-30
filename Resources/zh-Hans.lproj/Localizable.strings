@@ -1,3 +1,10 @@
+/* FEX precompilation */
+"Precompiling FEX Code Cache" = "正在预编译 FEX 代码缓存";
+"Scanning modules…" = "正在扫描模块…";
+"Proton Runtime" = "Proton 运行库";
+"Graphics Runtime" = "图形运行库";
+"Game Modules" = "游戏模块";
+
 /* Graphics setup and Apple downloads */
 "SteamOS System Disk" = "SteamOS 系统盘";
 "Graphics Setup" = "图形环境配置";

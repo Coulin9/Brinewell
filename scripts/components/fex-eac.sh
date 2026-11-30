@@ -7,7 +7,16 @@ OUTDIR="$OUT/$NAME"
 SOURCE="$SRC/fex-eac"
 DOCKERFILE="$ROOT/runtime/uu/Dockerfile"
 read -r VERSION URL COMMIT < <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["fex_eac"]; print(d["version"], d["url"], d["commit"])' "$ROOT/deps.lock.json")
-INPUT="$(input_digest "$NAME" commit "$COMMIT" recipe "$(sha256_file "$0")" container "$(sha256_file "$DOCKERFILE")")"
+PATCH_DIR="$ROOT/runtime/fex-eac/patches"
+export LC_ALL=C
+shopt -s nullglob
+patches=("$PATCH_DIR"/*.patch)
+shopt -u nullglob
+patch_digest=none
+if (( ${#patches[@]} )); then
+    patch_digest="$(cd "$PATCH_DIR" && shasum -a 256 ./*.patch | shasum -a 256 | awk '{print $1}')"
+fi
+INPUT="$(input_digest "$NAME" commit "$COMMIT" recipe "$(sha256_file "$0")" container "$(sha256_file "$DOCKERFILE")" patches "$patch_digest")"
 if component_should_reuse "$NAME" "$INPUT" "$OUTDIR/root.tar"; then exit 0; fi
 require_builder
 if [[ ! -d "$SOURCE/.git" ]]; then git clone --no-checkout "$URL" "$SOURCE"; fi
@@ -23,6 +32,19 @@ git -C "$SOURCE" submodule update --init --recursive --depth 1
 IMAGE="brinewell-uu-builder:$(sha256_file "$DOCKERFILE" | cut -c1-12)"
 if ! builder image exists "$IMAGE"; then builder build -t "$IMAGE" -f "$DOCKERFILE" "$ROOT/runtime/uu"; fi
 mkdir -p "$OUTDIR"
+if (( ${#patches[@]} )); then
+    stage="$(mktemp -d "$OUTDIR/.patch-source.XXXXXX")"
+    trap 'rm -rf "$stage"' EXIT
+    cp -cR "$SOURCE" "$stage/src"
+    git -C "$stage/src" reset --hard "$COMMIT"
+    git -C "$stage/src" clean -fdx
+    git -C "$stage/src" submodule foreach --recursive 'git reset --hard'
+    git -C "$stage/src" submodule foreach --recursive 'git clean -fdx'
+    for patch in "${patches[@]}"; do
+        git -C "$stage/src" apply --no-index "$patch"
+    done
+    SOURCE="$stage/src"
+fi
 builder run --rm -v "$SOURCE:/src:ro" -v "$OUTDIR:/out" -e "FEX_EAC_TAG=$VERSION" -e "FEX_EAC_SHA=$COMMIT" "$IMAGE" bash -euc '
     cmake -G Ninja -S /src -B /tmp/fex-build \
         -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
@@ -31,7 +53,7 @@ builder run --rm -v "$SOURCE:/src:ro" -v "$OUTDIR:/out" -e "FEX_EAC_TAG=$VERSION
         -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
         -DBUILD_STEAM_SUPPORT=ON -DBUILD_TESTING=OFF -DBUILD_THUNKS=OFF \
         -DBUILD_FEXCONFIG=OFF -DENABLE_LTO=OFF -DENABLE_ASSERTIONS=OFF \
-        -DTUNE_CPU=apple-m1 -DOVERRIDE_VERSION="$FEX_EAC_TAG"
+        -DTUNE_CPU=apple-m1 -DOVERRIDE_VERSION="$FEX_EAC_TAG" -DOVERRIDE_HASH="$FEX_EAC_SHA"
     cmake --build /tmp/fex-build -j6
     rm -rf /tmp/stage
     DESTDIR=/tmp/stage cmake --install /tmp/fex-build --component Runtime
@@ -62,6 +84,10 @@ builder run --rm -v "$SOURCE:/src:ro" -v "$OUTDIR:/out" -e "FEX_EAC_TAG=$VERSION
         license=$(find "/src/External/$module" -maxdepth 1 -type f \( -iname "*licen[sc]e*" -o -iname "copying*" \) -print -quit)
         [[ -n "$license" && -s "$license" ]] || { echo "Missing license for $module" >&2; exit 1; }
         cp "$license" "$licenses/$module.txt"
+    done
+    for module in zydis zydis/dependencies/zycore; do
+        [[ -s "/src/External/$module/LICENSE" ]] || { echo "Missing license for $module" >&2; exit 1; }
+        cp "/src/External/$module/LICENSE" "$licenses/${module##*/}.txt"
     done
     cp /src/Source/Common/cpp-optparse/LICENSE "$licenses/cpp-optparse.txt"
     softfloat_header=/src/External/SoftFloat-3e/include/SoftFloat-3e/softfloat.h

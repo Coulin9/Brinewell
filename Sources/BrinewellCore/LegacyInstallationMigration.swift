@@ -91,7 +91,7 @@ public enum LegacyInstallationMigration {
                        legacyDefaults: legacyDefaults,
                        legacyDomain: legacyDefaultsDomain ?? Self.legacyDefaultsDomain)
         let cachesMoved = moveCachesIfNeeded(caches: caches)
-        var report = moveSupportIfNeeded(applicationSupport: applicationSupport)
+        let report = moveSupportIfNeeded(applicationSupport: applicationSupport)
         return Report(status: report.status, legacySupportURL: report.legacySupportURL,
                       supportURL: report.supportURL, movedData: report.movedData,
                       rewroteConfiguration: report.rewroteConfiguration,

@@ -1,0 +1,2540 @@
+diff --git a/FEXCore/Source/Interface/Config/Config.json.in b/FEXCore/Source/Interface/Config/Config.json.in
+index c15378996..c28b9d132 100644
+--- a/FEXCore/Source/Interface/Config/Config.json.in
++++ b/FEXCore/Source/Interface/Config/Config.json.in
+@@ -34,6 +34,14 @@
+           "Enable lazy loading of chunks in code caches"
+         ]
+       },
++      "StaticCodeCache": {
++        "Type": "bool",
++        "Default": "false",
++        "AffectsCodeGen": "false",
++        "Desc": [
++          "Enable static code caches"
++        ]
++      },
+       "EnableCodeCacheValidation": {
+         "Type": "bool",
+         "Default": "false",
+diff --git a/FEXCore/Source/Interface/Context/Context.h b/FEXCore/Source/Interface/Context/Context.h
+index 1e6aae7c5..eab59c16f 100644
+--- a/FEXCore/Source/Interface/Context/Context.h
++++ b/FEXCore/Source/Interface/Context/Context.h
+@@ -87,7 +87,8 @@ public:
+ 
+   fextl::unique_ptr<MappedCodeCacheFile> LoadCache(std::span<std::byte> CacheFile, const ExecutableFileInfo&, uint64_t FileStartVA) override;
+ 
+-  bool EnableLoadedSection(Core::InternalThreadState*, MappedCodeCacheFile&, const ExecutableFileSectionInfo&) override;
++  bool EnableLoadedSection(Core::InternalThreadState*, MappedCodeCacheFile&, const ExecutableFileSectionInfo&,
++                           size_t* InstalledBlocksOut = nullptr) override;
+ 
+   void FinalizeCodePages(MappedCodeCacheFile&, std::span<std::byte> CodeRange) override;
+ 
+@@ -126,7 +127,8 @@ public:
+    * @return Returns true on success
+    */
+   [[nodiscard]]
+-  bool ApplyCodeRelocations(uint64_t GuestDelta, std::span<std::byte> Code, std::span<const CPU::Relocation> Relocations, bool ForStorage);
++  bool ApplyCodeRelocations(uint64_t GuestDelta, std::span<std::byte> Code, std::span<const CPU::Relocation> Relocations, bool ForStorage,
++                            size_t BufferOriginOffset = 0);
+ 
+   // Same but on disk cache packed relocations
+   [[nodiscard]]
+@@ -136,7 +138,10 @@ public:
+ 
+ class ContextImpl final : public FEXCore::Context::Context, public CPU::SharedCodeBufferManager {
+ public:
++  bool IsValidationContext = false;
++  ~ContextImpl() override;
+   // Context base class implementation.
++  const FEXCore::HostFeatures& GetHostFeatures() const override { return HostFeatures; }
+   bool InitCore() override;
+ 
+   void ExecuteThread(FEXCore::Core::InternalThreadState* Thread) override;
+diff --git a/FEXCore/Source/Interface/Core/CodeCache.cpp b/FEXCore/Source/Interface/Core/CodeCache.cpp
+index 87a110c84..c775eaa78 100644
+--- a/FEXCore/Source/Interface/Core/CodeCache.cpp
++++ b/FEXCore/Source/Interface/Core/CodeCache.cpp
+@@ -16,6 +16,7 @@
+ #include <Interface/Core/OpcodeDispatcher.h>
+ #include <Interface/IR/PassManager.h>
+ 
++#include <FEXCore/Core/PEPoCStats.h>
+ #include <FEXCore/Core/Thunks.h>
+ #include <FEXCore/HLE/SourcecodeResolver.h>
+ #include <FEXCore/HLE/SyscallHandler.h>
+@@ -278,7 +279,8 @@ struct CodeCacheHeader {
+   // Version history:
+   // 1: Initial version
+   // 2: Padding code buffer data to enable direct mapping
+-  uint32_t FormatVersion = 2;
++  static constexpr uint32_t ExpectedFormatVersion = 2;
++  uint32_t FormatVersion = ExpectedFormatVersion;
+   uint8_t FEXVersion[20] = {};
+   uint32_t NumBlocks;
+   uint32_t NumCodePages;
+@@ -298,6 +300,15 @@ bool CodeCache::SaveData(Core::InternalThreadState& Thread, int fd, const Execut
+   auto CodeBuffer = CTX.GetLatest();
+   auto& LookupCache = *Thread.LookupCache->Shared;
+   auto Relocations = Thread.CPUBackend->TakeRelocations(SourceBinary.FileStartVA);
++  auto Write = [fd](const void* Data, size_t Size) {
++    return Size == 0 || ::write(fd, Data, Size) == static_cast<ssize_t>(Size);
++  };
++  auto PadToPage = [fd]() {
++    const auto Position = ::lseek(fd, 0, SEEK_CUR);
++    if (Position < 0) return false;
++    const auto AlignedSize = AlignUp(Position, Utils::FEX_PAGE_SIZE);
++    return ::ftruncate(fd, AlignedSize) == 0 && ::lseek(fd, AlignedSize, SEEK_SET) == static_cast<off_t>(AlignedSize);
++  };
+ 
+   // Write file header
+   CodeCacheHeader header {};
+@@ -308,7 +319,7 @@ bool CodeCache::SaveData(Core::InternalThreadState& Thread, int fd, const Execut
+   header.CodeBufferSize = FEXCore::AlignUp(CodeBuffer->AllocatedSpaceUsed(), Utils::FEX_PAGE_SIZE);
+   header.NumRelocations = Relocations.size();
+   header.SerializedBaseAddress = SerializedBaseAddress;
+-  ::write(fd, &header, sizeof(header));
++  if (!Write(&header, sizeof(header))) return false;
+ 
+   // Dump guest<->host block mappings
+   {
+@@ -327,29 +338,25 @@ bool CodeCache::SaveData(Core::InternalThreadState& Thread, int fd, const Execut
+       static_assert(sizeof(Host->CodePages[0]) == 8, "Breaking change in code cache data layout");
+ 
+       Guest -= SourceBinary.FileStartVA;
+-      ::write(fd, &Guest, sizeof(Guest));
++      if (!Write(&Guest, sizeof(Guest))) return false;
+       uint64_t HostCode = Host->HostCode - reinterpret_cast<uintptr_t>(CodeBuffer->GetBufferBase());
+-      ::write(fd, &HostCode, sizeof(HostCode));
++      if (!Write(&HostCode, sizeof(HostCode))) return false;
+       uint64_t NumCodePages = Host->CodePages.size();
+-      ::write(fd, &NumCodePages, sizeof(NumCodePages));
++      if (!Write(&NumCodePages, sizeof(NumCodePages))) return false;
+       LOGMAN_THROW_A_FMT(std::ranges::is_sorted(Host->CodePages), "Code pages aren't sorted");
+       for (auto CodePage : Host->CodePages) {
+         CodePage -= SourceBinary.FileStartVA;
+-        ::write(fd, &CodePage, sizeof(CodePage));
++        if (!Write(&CodePage, sizeof(CodePage))) return false;
+       }
+     }
+   }
+ 
+   // Dump relocations
+   static_assert(sizeof(Relocations[0]) == 48, "Breaking change in code cache data layout");
+-  ::write(fd, Relocations.data(), Relocations.size() * sizeof(Relocations[0]));
++  if (!Write(Relocations.data(), Relocations.size() * sizeof(Relocations[0]))) return false;
+ 
+   // Pad to next page in file so that the CodeBuffer can be mmap'ed into process on load
+-  {
+-    auto AlignedSize = AlignUp(lseek(fd, 0, SEEK_CUR), Utils::FEX_PAGE_SIZE);
+-    ::ftruncate(fd, AlignedSize);
+-    lseek(fd, AlignedSize, SEEK_SET);
+-  }
++  if (!PadToPage()) return false;
+ 
+   // Dump the host code (relocated for position-independent serialization)
+   std::span CodeBufferData(reinterpret_cast<std::byte*>(CodeBuffer->GetBufferBase()),
+@@ -358,24 +365,20 @@ bool CodeCache::SaveData(Core::InternalThreadState& Thread, int fd, const Execut
+     LOGMAN_THROW_A_FMT(false, "Failed to apply code relocations");
+     return false;
+   }
+-  ::write(fd, CodeBufferData.data(), CodeBufferData.size());
++  if (!Write(CodeBufferData.data(), CodeBufferData.size())) return false;
+   // Pad to next page in file for mmap
+-  {
+-    auto PaddedSize = AlignUp(lseek(fd, 0, SEEK_CUR), Utils::FEX_PAGE_SIZE);
+-    ::ftruncate(fd, PaddedSize);
+-    lseek(fd, PaddedSize, SEEK_SET);
+-  }
++  if (!PadToPage()) return false;
+ 
+   // Dump code pages
+   static_assert(OrderedContainer<decltype(LookupCache.CodePages)>, "Non-deterministic data source");
+   for (const auto& [PageIndex, Entrypoints] : LookupCache.CodePages) {
+     uint64_t PageAddr = (PageIndex << 12) - SourceBinary.FileStartVA;
+-    ::write(fd, &PageAddr, sizeof(PageAddr));
++    if (!Write(&PageAddr, sizeof(PageAddr))) return false;
+     uint64_t NumEntrypoints = Entrypoints.size();
+-    ::write(fd, &NumEntrypoints, sizeof(NumEntrypoints));
++    if (!Write(&NumEntrypoints, sizeof(NumEntrypoints))) return false;
+     for (uint64_t Entrypoint : Entrypoints) {
+       Entrypoint -= SourceBinary.FileStartVA;
+-      ::write(fd, &Entrypoint, sizeof(Entrypoint));
++      if (!Write(&Entrypoint, sizeof(Entrypoint))) return false;
+     }
+   }
+ 
+@@ -390,6 +393,7 @@ void CodeCache::Validate(const ExecutableFileSectionInfo& Section, fextl::set<ui
+ 
+   if (!ValidationCTX) {
+     ValidationCTX.reset(static_cast<ContextImpl*>(FEXCore::Context::Context::CreateNewContext(CTX.HostFeatures).release()));
++    ValidationCTX->IsValidationContext = true;
+     ValidationCTX->SetSignalDelegator(CTX.SignalDelegation);
+     ValidationCTX->SetSyscallHandler(CTX.SyscallHandler);
+     ValidationCTX->SetThunkHandler(CTX.ThunkHandler);
+@@ -616,12 +620,15 @@ bool CodeCache::ApplyPackedCodeRelocations(uint64_t GuestEntry, std::span<std::b
+ }
+ 
+ bool CodeCache::ApplyCodeRelocations(uint64_t GuestEntry, std::span<std::byte> Code,
+-                                     std::span<const FEXCore::CPU::Relocation> EntryRelocations, bool ForStorage) {
++                                     std::span<const FEXCore::CPU::Relocation> EntryRelocations, bool ForStorage,
++                                     size_t BufferOriginOffset) {
+   CPU::Arm64Emitter Emitter(&CTX, Code.data(), Code.size_bytes());
+   for (size_t j = 0; j < EntryRelocations.size(); ++j) {
+     const FEXCore::CPU::Relocation& Reloc = EntryRelocations[j];
+-    LOGMAN_THROW_A_FMT(Reloc.Header.Offset < Code.size_bytes(), "Invalid relocation offset");
+-    Emitter.SetCursorOffset(Reloc.Header.Offset);
++    LOGMAN_THROW_A_FMT(Reloc.Header.Offset >= BufferOriginOffset && Code.size_bytes() >= 4 &&
++                         Reloc.Header.Offset - BufferOriginOffset <= Code.size_bytes() - 4,
++                       "Invalid relocation offset");
++    Emitter.SetCursorOffset(Reloc.Header.Offset - BufferOriginOffset);
+ 
+     switch (Reloc.Header.Type) {
+     case FEXCore::CPU::RelocationTypes::RELOC_NAMED_SYMBOL_LITERAL: {
+@@ -652,17 +659,24 @@ bool CodeCache::ApplyCodeRelocations(uint64_t GuestEntry, std::span<std::byte> C
+ 
+ fextl::unique_ptr<MappedCodeCacheFile>
+ CodeCache::LoadCache(std::span<std::byte> CacheFile, const ExecutableFileInfo& FileInfo, uint64_t FileStartVA) {
+-  if (!EnableCodeCaching) {
++  if (!EnableCodeCaching && !FEXCore::PEPoCStats::StaticCacheEnabled()) {
+     return nullptr;
+   }
+ 
+   FEXCORE_PROFILE_SCOPED("LoadCache");
+ 
+-  // Read file header
++  // Validate all variable-length records before retaining pointers into the file.
++  auto Corrupt = []() -> fextl::unique_ptr<MappedCodeCacheFile> {
++    LogMan::Msg::EFmt("Invalid or truncated code cache");
++    return nullptr;
++  };
++  if (CacheFile.size_bytes() < sizeof(CodeCacheHeader)) {
++    return Corrupt();
++  }
+   CodeCacheHeader header {};
+   ::memcpy(&header, CacheFile.data(), sizeof(header));
+ 
+-  if (!std::ranges::equal(header.Magic, header.ExpectedMagic)) {
++  if (!std::ranges::equal(header.Magic, header.ExpectedMagic) || header.FormatVersion != header.ExpectedFormatVersion) {
+     LogMan::Msg::EFmt("Invalid cache file header");
+     return nullptr;
+   }
+@@ -682,22 +696,68 @@ CodeCache::LoadCache(std::span<std::byte> CacheFile, const ExecutableFileInfo& F
+   // Skip over BlockEntry data since it won't be used until EnableLoadedSection
+   // TODO: Store direct offset to relocations in the header
+   auto* BlockListStart = CacheFile.data() + sizeof(header);
+-  auto* Cursor = BlockListStart;
++  size_t Offset = sizeof(header);
++  auto Consume = [&](size_t Count) {
++    if (Count > CacheFile.size_bytes() - Offset) return false;
++    Offset += Count;
++    return true;
++  };
++  uint64_t PreviousGuest = 0;
+   for (uint32_t i = 0; i < header.NumBlocks; ++i) {
+-    Cursor += sizeof(uint64_t); // guest address
+-    Cursor += sizeof(uint64_t); // host code address
+-    uint64_t NumGuestCodePages;
+-    ::memcpy(&NumGuestCodePages, Cursor, sizeof(NumGuestCodePages));
+-    Cursor += sizeof(NumGuestCodePages);
+-    Cursor += NumGuestCodePages * sizeof(uint64_t);
++    if (!Consume(3 * sizeof(uint64_t))) return Corrupt();
++    uint64_t Guest, Host, NumGuestCodePages;
++    ::memcpy(&Guest, CacheFile.data() + Offset - 3 * sizeof(uint64_t), sizeof(Guest));
++    ::memcpy(&Host, CacheFile.data() + Offset - 2 * sizeof(uint64_t), sizeof(Host));
++    ::memcpy(&NumGuestCodePages, CacheFile.data() + Offset - sizeof(uint64_t), sizeof(NumGuestCodePages));
++    if ((i && Guest <= PreviousGuest) || Host >= header.CodeBufferSize ||
++        NumGuestCodePages > (CacheFile.size_bytes() - Offset) / sizeof(uint64_t)) return Corrupt();
++    PreviousGuest = Guest;
++    if (!Consume(NumGuestCodePages * sizeof(uint64_t))) return Corrupt();
+   }
+ 
+-  auto Relocations = std::span {reinterpret_cast<const FEXCore::CPU::Relocation*>(Cursor), header.NumRelocations};
+-  Cursor += Relocations.size_bytes();
++  if (header.NumRelocations > (CacheFile.size_bytes() - Offset) / sizeof(FEXCore::CPU::Relocation)) return Corrupt();
++  auto Relocations = std::span {reinterpret_cast<const FEXCore::CPU::Relocation*>(CacheFile.data() + Offset), header.NumRelocations};
++  if (!Consume(Relocations.size_bytes())) return Corrupt();
++  if (!header.CodeBufferSize || header.CodeBufferSize % Utils::FEX_PAGE_SIZE) return Corrupt();
++  for (size_t i = 0; i < Relocations.size(); ++i) {
++    const auto& Reloc = Relocations[i];
++    size_t Width;
++    switch (Reloc.Header.Type) {
++    case CPU::RelocationTypes::RELOC_NAMED_SYMBOL_LITERAL:
++      if (Reloc.NamedSymbolLiteral.Symbol != CPU::RelocNamedSymbolLiteral::NamedSymbol::SYMBOL_LITERAL_EXITFUNCTION_LINKER) return Corrupt();
++      [[fallthrough]];
++    case CPU::RelocationTypes::RELOC_GUEST_RIP_LITERAL:
++      Width = 8;
++      break;
++    case CPU::RelocationTypes::RELOC_NAMED_THUNK_MOVE:
++      if (Reloc.NamedThunkMove.RegisterIndex > 31) return Corrupt();
++      Width = 16;
++      break;
++    case CPU::RelocationTypes::RELOC_GUEST_RIP_MOVE:
++      if (Reloc.GuestRIP.RegisterIndex > 31) return Corrupt();
++      Width = 16;
++      break;
++    default:
++      return Corrupt();
++    }
++    if (Reloc.Header.Offset % 4 || Width > header.CodeBufferSize || Reloc.Header.Offset > header.CodeBufferSize - Width ||
++        (i && Relocations[i - 1].Header.Offset > Reloc.Header.Offset)) return Corrupt();
++  }
+ 
+-  // Pad to next page to get the code buffer data
+-  Cursor = reinterpret_cast<std::byte*>(AlignUp(reinterpret_cast<uintptr_t>(Cursor), Utils::FEX_PAGE_SIZE));
++  // Code data is page aligned relative to the mapped file address.
++  const auto Address = reinterpret_cast<uintptr_t>(CacheFile.data() + Offset);
++  const auto Padding = (Utils::FEX_PAGE_SIZE - Address % Utils::FEX_PAGE_SIZE) % Utils::FEX_PAGE_SIZE;
++  if (!Consume(Padding)) return Corrupt();
++  auto* Cursor = CacheFile.data() + Offset;
++  if (!Consume(header.CodeBufferSize)) return Corrupt();
+   auto CodeDataInFile = std::span {Cursor, header.CodeBufferSize};
++  for (uint32_t i = 0; i < header.NumCodePages; ++i) {
++    if (!Consume(2 * sizeof(uint64_t))) return Corrupt();
++    uint64_t NumEntrypoints;
++    ::memcpy(&NumEntrypoints, CacheFile.data() + Offset - sizeof(uint64_t), sizeof(NumEntrypoints));
++    if (NumEntrypoints > (CacheFile.size_bytes() - Offset) / sizeof(uint64_t) ||
++        !Consume(NumEntrypoints * sizeof(uint64_t))) return Corrupt();
++  }
+ 
+ #ifndef _WIN32
+   // Allocate target memory for post-relocation code. This is PROT_NONE until
+@@ -742,8 +802,10 @@ CodeCache::LoadCache(std::span<std::byte> CacheFile, const ExecutableFileInfo& F
+                                        std::move(PageRelocationRanges), fextl::vector<bool>(NumPages), FileStartVA});
+ }
+ 
+-bool CodeCache::EnableLoadedSection(Core::InternalThreadState* Thread, MappedCodeCacheFile& Code, const ExecutableFileSectionInfo& BinarySection) {
+-  if (!EnableCodeCaching) {
++bool CodeCache::EnableLoadedSection(Core::InternalThreadState* Thread, MappedCodeCacheFile& Code, const ExecutableFileSectionInfo& BinarySection,
++                                    size_t* InstalledBlocksOut) {
++  if (InstalledBlocksOut) *InstalledBlocksOut = 0;
++  if (!EnableCodeCaching && !FEXCore::PEPoCStats::StaticCacheEnabled()) {
+     return true;
+   }
+ 
+@@ -792,6 +854,17 @@ bool CodeCache::EnableLoadedSection(Core::InternalThreadState* Thread, MappedCod
+     LogMan::Msg::IFmt("            lazy mapping: base={:#14x} -> host={}; cache_source={}", BinarySection.FileStartVA,
+                       fmt::ptr(Code.CodeBuffer.data()), fmt::ptr(Code.MappedFile.data()));
+   }
++#ifndef _WIN32
++  const char* StaticEager = std::getenv("FEX_STATIC_CODECACHE_EAGER");
++  const bool StaticLazy = FEXCore::PEPoCStats::StaticCacheEnabled() && !(StaticEager && std::string_view(StaticEager) == "1");
++  if ((!EnableLazyCodeCaching && !StaticLazy) || EnableCodeCacheValidation) {
++#else
++  // TODO: Implement lazy mapping on Windows
++  if (true) {
++#endif
++    FinalizeCodePages(Code, Code.CodeBuffer);
++  }
++
+   // Register blocks to LookupCache.
+   // The host addresses will point into the protected code buffer, so that FEX
+   // can lazily apply relocations on first execution of each page.
+@@ -809,6 +882,7 @@ bool CodeCache::EnableLoadedSection(Core::InternalThreadState* Thread, MappedCod
+                          Code.CodeBuffer.size_bytes());
+       auto HostCode = &Code.CodeBuffer[Block.HostCode];
+       LookupCache.AddBlockMapping(Guest + BinarySection.FileStartVA, std::move(Block.CodePages), HostCode, WriteLock);
++      if (InstalledBlocksOut) ++*InstalledBlocksOut;
+     }
+ 
+     // Guest code pages
+@@ -837,16 +911,6 @@ bool CodeCache::EnableLoadedSection(Core::InternalThreadState* Thread, MappedCod
+     }
+   }
+ 
+-#ifndef _WIN32
+-  if (!EnableLazyCodeCaching || EnableCodeCacheValidation) {
+-#else
+-  // TODO: Implement lazy mapping on Windows
+-  if (true) {
+-#endif
+-    auto Range = SelectCodeRangeToFinalize(Code, 0, Code.CodeBuffer.size_bytes() / Utils::FEX_PAGE_SIZE);
+-    FinalizeCodePages(Code, Range);
+-  }
+-
+   if (EnableCodeCacheValidation) {
+     fextl::set<uint64_t> GuestBlocks, HostBlocks;
+     for (auto& [Guest, Host] : BlockList) {
+@@ -932,6 +996,13 @@ std::span<std::byte> AbstractCodeCache::SelectCodeRangeToFinalize(MappedCodeCach
+ namespace FEXCore::Context {
+ 
+ void CodeCache::FinalizeCodePages(MappedCodeCacheFile& Code, std::span<std::byte> CodeRange) {
++  std::lock_guard Lock {Code.FinalizationMutex};
++  const size_t RequestedStart = (CodeRange.data() - Code.CodeBuffer.data()) / Utils::FEX_PAGE_SIZE;
++  const size_t RequestedEnd = RequestedStart + CodeRange.size_bytes() / Utils::FEX_PAGE_SIZE;
++  CodeRange = SelectCodeRangeToFinalize(Code, RequestedStart, RequestedEnd);
++  if (CodeRange.empty()) {
++    return;
++  }
+   const size_t StartOffset = CodeRange.data() - Code.CodeBuffer.data();
+   const auto StartPage = StartOffset / Utils::FEX_PAGE_SIZE;
+   const auto EndPage = StartPage + CodeRange.size_bytes() / Utils::FEX_PAGE_SIZE;
+@@ -970,8 +1041,10 @@ void CodeCache::FinalizeCodePages(MappedCodeCacheFile& Code, std::span<std::byte
+   auto StagingSpan = std::span {Staging, Size};
+   for (size_t i = StartPage; i < EndPage; ++i) {
+     auto PageRelocations = SpanPageRelocations(Code, i);
+-    (void)ApplyCodeRelocations(Code.GuestBase, StagingSpan, PageRelocations, false);
+-    Code.LoadedPages[i] = true;
++    if (!ApplyCodeRelocations(Code.GuestBase, StagingSpan, PageRelocations, false, StartOffset)) {
++      Allocator::VirtualFree(Staging, Size);
++      ERROR_AND_DIE_FMT("Failed to apply code cache relocations");
++    }
+   }
+ 
+   // Atomically make the finalized code data visible by remapping the staging
+@@ -994,11 +1067,13 @@ void CodeCache::FinalizeCodePages(MappedCodeCacheFile& Code, std::span<std::byte
+   for (size_t i = StartPage; i < EndPage; ++i) {
+     auto PageRelocations = SpanPageRelocations(Code, i);
+     (void)ApplyCodeRelocations(Code.GuestBase, Code.CodeBuffer, PageRelocations, false);
+-    Code.LoadedPages[i] = true;
+   }
+ #endif
+ 
+   ARMEmitter::Emitter::ClearICache(CodeRange.data(), Size);
++  for (size_t i = StartPage; i < EndPage; ++i) {
++    Code.LoadedPages[i] = true;
++  }
+ }
+ 
+ } // namespace FEXCore::Context
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+index ca6209607..52a1614cd 100644
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -37,6 +37,7 @@ $end_info$
+ 
+ #include <FEXCore/Config/Config.h>
+ #include <FEXCore/Core/Context.h>
++#include <FEXCore/Core/PEPoCStats.h>
+ #include <FEXCore/Core/CoreState.h>
+ #include <FEXCore/Core/SignalDelegator.h>
+ #include <FEXCore/Core/Thunks.h>
+@@ -359,7 +360,7 @@ void ContextImpl::SetFlagsFromCompactedEFLAGS(FEXCore::Core::InternalThreadState
+ }
+ 
+ bool ContextImpl::InitCore() {
+-  if (CodeCache.IsGeneratingCache || FEXCore::Config::Get_ENABLECODECACHINGWIP()) {
++  if (CodeCache.IsGeneratingCache || FEXCore::Config::Get_ENABLECODECACHINGWIP() || FEXCore::PEPoCStats::StaticCacheEnabled()) {
+     // Start with a larger code buffer to avoid resizes that would discard code
+     StartMaximalCodeBuffer();
+   }
+@@ -860,7 +861,13 @@ ContextImpl::CompileCodeResult ContextImpl::CompileCode(FEXCore::Core::InternalT
+   };
+ }
+ 
++ContextImpl::~ContextImpl() {
++  FEXCore::PEPoCStats::FlushOnce(0);
++}
++
+ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_t GuestRIP, uint64_t MaxInst) {
++  const bool StatsEnabled = FEXCore::PEPoCStats::Enabled();
++  if (StatsEnabled) ++FEXCore::PEPoCStats::Get().CompileCalls;
+   if constexpr (BLOCK_DEBUGGING) {
+     // Block debugging logic is hand-written and needs to be handled with care.
+     // Force MaxInst to only be one in this case.
+@@ -924,6 +931,7 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+ 
+         Thread->FrontendDecoder->ValidateDisownedOrFree();
+         Thread->OpDispatcher->ValidateDisownedOrFree();
++        if (StatsEnabled) FEXCore::PEPoCStats::RecordHit(GuestRIP);
+         return CachedHostCode;
+       }
+     }
+@@ -933,7 +941,12 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+   // Accumulate a JIT count now, as even if another thread raced us, it should count as a compile.
+   FEXCORE_PROFILE_INSTANT_INCREMENT(Thread, AccumulatedJITCount, 1);
+ 
++  const auto JITStart = StatsEnabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
+   auto [CompiledCode, DebugData, StartAddr, Length, NeedsAddGuestCodeRanges] = CompileCode(Thread, GuestRIP, MaxInst);
++  if (StatsEnabled) {
++    auto NS = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - JITStart).count();
++    FEXCore::PEPoCStats::RecordJIT(GuestRIP, NS);
++  }
+   auto CodePtr = CompiledCode.EntryPoints[GuestRIP];
+   if (CodePtr == nullptr) {
+     return 0;
+diff --git a/FEXCore/Source/Interface/Core/JIT/Arm64Relocations.cpp b/FEXCore/Source/Interface/Core/JIT/Arm64Relocations.cpp
+index bb00718c4..109c7ffc9 100644
+--- a/FEXCore/Source/Interface/Core/JIT/Arm64Relocations.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/Arm64Relocations.cpp
+@@ -10,6 +10,8 @@ $end_info$
+ 
+ #include <FEXCore/Core/Thunks.h>
+ 
++#include <algorithm>
++
+ namespace FEXCore::CPU {
+ uint64_t GetNamedSymbolLiteral(FEXCore::Context::ContextImpl& CTX, FEXCore::CPU::RelocNamedSymbolLiteral::NamedSymbol Op) {
+   switch (Op) {
+@@ -147,6 +149,7 @@ fextl::vector<FEXCore::CPU::Relocation> Arm64JITCore::TakeRelocations(uint64_t G
+     }
+   }
+ 
++  std::ranges::sort(Relocations, {}, [](const FEXCore::CPU::Relocation& R) { return R.Header.Offset; });
+   return std::move(Relocations);
+ }
+ 
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+index bb0d111d8..9f5a44a7d 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -1159,6 +1159,11 @@ CPUBackend::CompiledCode Arm64JITCore::CompileCode(uint64_t Entry, uint64_t Size
+     }
+     CodeBegin += Delta;
+     CodeData.HostCodeOffset = CodeData.BlockBegin - CurrentCodeBuffer->GetBufferBase();
++    if (CTX->GetCodeCache().IsGeneratingCache || CTX->IsValidationContext) {
++      for (size_t i = PrevNumAllocations; i < Relocations.size(); ++i) {
++        Relocations[i].Header.Offset += CodeData.HostCodeOffset;
++      }
++    }
+ 
+     // Copy over CodeBuffer contents
+     memcpy(AllocatedInfo.BufferAllocationOffset, TempCodeBuffer, CodeData.Size);
+diff --git a/FEXCore/include/FEXCore/Core/CodeCache.h b/FEXCore/include/FEXCore/Core/CodeCache.h
+index a09c574fe..c2d7da592 100644
+--- a/FEXCore/include/FEXCore/Core/CodeCache.h
++++ b/FEXCore/include/FEXCore/Core/CodeCache.h
+@@ -220,6 +220,7 @@ struct MappedCodeCacheFile {
+   fextl::vector<bool> LoadedPages;
+ 
+   uint64_t GuestBase {}; // Guest base address for relocation application
++  std::mutex FinalizationMutex;
+ 
+   // Helper member to prevent moving/copying without disallowing aggregate-construction
+   std::atomic<int> disallow_copy_or_move;
+@@ -262,7 +263,8 @@ public:
+    *
+    * Also runs extended cache validation if enabled.
+    */
+-  virtual bool EnableLoadedSection(Core::InternalThreadState*, MappedCodeCacheFile&, const ExecutableFileSectionInfo&) = 0;
++  virtual bool EnableLoadedSection(Core::InternalThreadState*, MappedCodeCacheFile&, const ExecutableFileSectionInfo&,
++                                   size_t* InstalledBlocksOut = nullptr) = 0;
+ 
+   /**
+    * Extend the given code range so that it can be safely finalized.
+diff --git a/FEXCore/include/FEXCore/Core/Context.h b/FEXCore/include/FEXCore/Core/Context.h
+index 5e5469736..731b5756c 100644
+--- a/FEXCore/include/FEXCore/Core/Context.h
++++ b/FEXCore/include/FEXCore/Core/Context.h
+@@ -49,6 +49,7 @@ using ExitHandler = std::function<void(Core::InternalThreadState* Thread)>;
+ class Context {
+ public:
+   virtual ~Context() = default;
++  FEX_DEFAULT_VISIBILITY virtual const FEXCore::HostFeatures& GetHostFeatures() const = 0;
+   /**
+    * @brief [[threadsafe]] Create a new FEXCore context object
+    *
+diff --git a/FEXCore/include/FEXCore/Core/PEPoCStats.h b/FEXCore/include/FEXCore/Core/PEPoCStats.h
+new file mode 100644
+index 000000000..f5d8daa60
+--- /dev/null
++++ b/FEXCore/include/FEXCore/Core/PEPoCStats.h
+@@ -0,0 +1,119 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++
++#include <FEXCore/Config/Config.h>
++
++#include <algorithm>
++#include <atomic>
++#include <cstdint>
++#include <cstdlib>
++#include <fstream>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <string_view>
++#include <vector>
++#include <unistd.h>
++#include <pthread.h>
++
++namespace FEXCore::PEPoCStats {
++struct Module {
++  uint64_t RuntimeBase {}, SizeOfImage {}, PreferredBase {}, FileId {}, InstalledBlocks {};
++  uint32_t TimeDateStamp {}, Checksum {}, SectionsEnabled {}, BlocksCount {};
++  std::string Name, Trigger, RejectReason, Format {"pe"};
++  bool Active {true}, CacheLoaded {};
++  std::atomic<uint64_t> JITCompiles {}, JITNS {}, DiskHits {};
++  std::vector<uint32_t> MissedRVAs;
++};
++struct Registry {
++  const std::string Path = [] { const char* P = std::getenv("FEX_POC_STATS_FILE"); return P ? P : ""; }();
++  std::atomic<bool> Flushed {};
++  std::atomic<pid_t> Pid {getpid()};
++  std::atomic<uint64_t> CompileCalls {}, DiskHits {}, JITCompiles {}, JITNS {}, LazyPagesFinalized {};
++  std::mutex Mutex;
++  std::vector<std::shared_ptr<Module>> Modules;
++};
++inline Registry& Get() {
++  static auto* R = [] {
++    auto* RegistryInstance = new Registry;
++    static Registry* ForkRegistry = RegistryInstance;
++    pthread_atfork(
++      [] { ForkRegistry->Mutex.lock(); },
++      [] { ForkRegistry->Mutex.unlock(); },
++      [] { ForkRegistry->Flushed.store(false); ForkRegistry->Mutex.unlock(); });
++    return RegistryInstance;
++  }();
++  if (getpid() != R->Pid.load()) {
++    std::lock_guard Lock(R->Mutex);
++    if (getpid() != R->Pid.load()) {
++      R->Flushed.store(false);
++      R->Pid.store(getpid());
++    }
++  }
++  return *R;
++}
++static bool PECacheEnabled() { const char* P = std::getenv("FEX_POC_PE_CODECACHE"); return P && std::string_view(P) == "1"; }
++inline bool StaticCacheEnabled() {
++  const char* P = std::getenv("FEX_STATIC_CODECACHE");
++  return FEXCore::Config::Get_STATICCODECACHE() || (P && std::string_view(P) == "1") || PECacheEnabled();
++}
++inline bool Enabled() { return !Get().Path.empty(); }
++inline void RecordLazyPages(uint64_t Count) { if (Enabled()) Get().LazyPagesFinalized += Count; }
++inline void RecordHit(uint64_t RIP) {
++  auto& R = Get(); ++R.DiskHits;
++  std::lock_guard Lock(R.Mutex);
++  for (auto& M : R.Modules) if (M->Active && RIP >= M->RuntimeBase && RIP - M->RuntimeBase < M->SizeOfImage) { ++M->DiskHits; break; }
++}
++inline void RecordJIT(uint64_t RIP, uint64_t NS) {
++  auto& R = Get(); ++R.JITCompiles; R.JITNS += NS;
++  std::lock_guard Lock(R.Mutex);
++  for (auto& M : R.Modules) if (M->Active && RIP >= M->RuntimeBase && RIP - M->RuntimeBase < M->SizeOfImage) {
++    ++M->JITCompiles; M->JITNS += NS;
++    auto RVA = static_cast<uint32_t>(RIP - M->RuntimeBase);
++    if (M->MissedRVAs.size() < 32 && std::find(M->MissedRVAs.begin(), M->MissedRVAs.end(), RVA) == M->MissedRVAs.end()) M->MissedRVAs.push_back(RVA);
++    break;
++  }
++}
++inline std::string Quote(const std::string& S) {
++  static constexpr char Hex[] = "0123456789abcdef";
++  std::string Out = "\"";
++  for (unsigned char C : S) {
++    if (C == '"' || C == '\\') { Out += '\\'; Out += C; }
++    else if (C < 32 || C >= 127) { Out += "\\u00"; Out += Hex[C >> 4]; Out += Hex[C & 15]; }
++    else Out += C;
++  }
++  return Out + '"';
++}
++inline void FlushOnce(int Status) {
++  auto& R = Get();
++  if (R.Path.empty() || R.Flushed.exchange(true)) return;
++  std::ifstream Cmd("/proc/self/cmdline", std::ios::binary);
++  std::string Command((std::istreambuf_iterator<char>(Cmd)), {});
++  std::replace(Command.begin(), Command.end(), '\0', ' ');
++  const auto Final = R.Path + "." + std::to_string(getpid()) + ".json";
++  const auto Tmp = Final + ".tmp";
++  std::ofstream Out(Tmp, std::ios::trunc);
++  if (!Out) return;
++  std::lock_guard Lock(R.Mutex);
++  Out << "{\"pid\":" << getpid() << ",\"exit_status\":" << Status << ",\"cmdline\":" << Quote(Command)
++      << ",\"pe_codecache_enabled\":" << (PECacheEnabled() ? "true" : "false")
++      << ",\"static_codecache_enabled\":" << (StaticCacheEnabled() ? "true" : "false")
++      << ",\"lazy_pages_finalized\":" << R.LazyPagesFinalized.load()
++      << ",\"total_compile_block_calls\":" << R.CompileCalls.load() << ",\"total_disk_cache_hits\":" << R.DiskHits.load()
++      << ",\"total_jit_compiles\":" << R.JITCompiles.load() << ",\"total_jit_ns\":" << R.JITNS.load() << ",\"modules\":[";
++  bool First = true;
++  for (auto& M : R.Modules) {
++    if (!First) Out << ','; First = false;
++    Out << "{\"format\":" << Quote(M->Format) << ",\"runtime_base\":" << M->RuntimeBase << ",\"size_of_image\":" << M->SizeOfImage << ",\"preferred_base\":" << M->PreferredBase
++        << ",\"time_date_stamp\":" << M->TimeDateStamp << ",\"checksum\":" << M->Checksum << ",\"module_name\":" << Quote(M->Name)
++        << ",\"file_id\":" << M->FileId << ",\"mapping_trigger\":" << Quote(M->Trigger) << ",\"active\":" << (M->Active ? "true" : "false")
++        << ",\"cache_loaded\":" << (M->CacheLoaded ? "true" : "false") << ",\"sections_enabled\":" << M->SectionsEnabled
++        << ",\"fxcc_blocks_count\":" << M->BlocksCount << ",\"installed_blocks\":" << M->InstalledBlocks << ",\"reject_reason\":" << Quote(M->RejectReason)
++        << ",\"jit_compiles\":" << M->JITCompiles.load() << ",\"jit_ns\":" << M->JITNS.load() << ",\"disk_cache_hits\":" << M->DiskHits.load() << ",\"sample_missed_rvas\":[";
++    bool FirstRVA = true; for (auto RVA : M->MissedRVAs) { if (!FirstRVA) Out << ','; FirstRVA = false; Out << RVA; }
++    Out << "]}";
++  }
++  Out << "]}"; Out.close();
++  if (Out) std::rename(Tmp.c_str(), Final.c_str());
++}
++}
+diff --git a/Source/Common/CMakeLists.txt b/Source/Common/CMakeLists.txt
+index d05e07d3a..3e49e2ef3 100644
+--- a/Source/Common/CMakeLists.txt
++++ b/Source/Common/CMakeLists.txt
+@@ -7,6 +7,7 @@ set(SRCS
+   ArgumentLoader.cpp
+   HostFeatures.cpp
+   JSONPool.cpp
++  PECodeCacheUtils.cpp
+   SHMStats.cpp
+   VolatileMetadata.cpp)
+ 
+@@ -19,7 +20,7 @@ if (NOT MINGW)
+ endif()
+ 
+ add_library(${NAME} STATIC ${SRCS})
+-target_link_libraries(${NAME} FEXCore_Base cpp-optparse tiny-json::tiny-json FEXHeaderUtils range-v3::range-v3)
++target_link_libraries(${NAME} FEXCore_Base cpp-optparse tiny-json::tiny-json FEXHeaderUtils range-v3::range-v3 xxHash::xxhash)
+ target_include_directories(${NAME} PRIVATE ${CMAKE_BINARY_DIR}/generated)
+ 
+ set_target_properties(${NAME} PROPERTIES
+diff --git a/Source/Common/PECodeCacheUtils.cpp b/Source/Common/PECodeCacheUtils.cpp
+new file mode 100644
+index 000000000..03b8193e1
+--- /dev/null
++++ b/Source/Common/PECodeCacheUtils.cpp
+@@ -0,0 +1,272 @@
++// SPDX-License-Identifier: MIT
++#include "PECodeCacheUtils.h"
++#include <xxhash.h>
++#include <git_version.h>
++#include <FEXCore/Config/Config.h>
++#include <FEXCore/Core/HostFeatures.h>
++#include <algorithm>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <limits>
++
++namespace FEX::PECodeCache {
++namespace {
++template<typename T> bool Read(std::span<const uint8_t> Data, size_t Offset, T& Value) {
++  if (Offset > Data.size() || sizeof(T) > Data.size() - Offset) return false;
++  std::memcpy(&Value, Data.data() + Offset, sizeof(T));
++  return true;
++}
++bool Fits(uint64_t Offset, uint64_t Size, uint64_t Limit) { return Offset <= Limit && Size <= Limit - Offset; }
++const Section* FindSection(const Image& Img, uint32_t RVA, uint32_t Size) {
++  for (const auto& S : Img.Sections) {
++    if (RVA >= S.RVA && Fits(RVA - S.RVA, Size, S.Size)) return &S;
++  }
++  return nullptr;
++}
++template<typename T> void Append(std::vector<uint8_t>& Bytes, T Value) {
++  for (size_t I = 0; I < sizeof(T); ++I) Bytes.push_back(static_cast<uint8_t>(Value >> (I * 8)));
++}
++uint64_t FileId(const Image& Img) {
++  std::vector<uint8_t> Data(Img.Name.begin(), Img.Name.end());
++  Data.push_back(0);
++  Append(Data, Img.PreferredBase); Append(Data, Img.SizeOfImage); Append(Data, Img.TimeDateStamp); Append(Data, Img.Checksum); Append(Data, Img.FileAlignment);
++  for (const auto& S : Img.Sections) if (S.Executable()) {
++    Append(Data, S.RVA); Append(Data, S.Size); Append(Data, S.CanonicalHash);
++  }
++  return XXH3_64bits(Data.data(), Data.size());
++}
++}
++
++uint64_t ELFHash(std::span<const uint8_t> Bytes) { return XXH3_64bits(Bytes.data(), Bytes.size()); }
++uint64_t ELFFileId(const ELFManifest& M) {
++  std::vector<uint8_t> Data(M.Name.begin(), M.Name.end()); Data.push_back(0);
++  Append(Data, M.Type); Append(Data, M.MinVAddr); Append(Data, M.TotalSpan);
++  for (const auto& S : M.Segments) { Append(Data, S.RVA); Append(Data, S.FileSize); Append(Data, S.MemSize); Append(Data, S.CanonicalHash); }
++  return ELFHash(Data);
++}
++bool WriteELFManifest(const std::string& Path, const ELFManifest& M) {
++  std::vector<uint8_t> Data {'F','E','X','E','L','F','1',0};
++  Append(Data, M.FileId); Append(Data, M.TotalSpan); Append(Data, M.Fingerprint); Append(Data, M.Type); Append(Data, M.MinVAddr);
++  Append(Data, uint32_t(M.Name.size())); Append(Data, uint32_t(M.Segments.size())); Append(Data, uint32_t(M.Relocations.size()));
++  Data.insert(Data.end(), M.Name.begin(), M.Name.end());
++  for (const auto& S : M.Segments) { Append(Data, S.RVA); Append(Data, S.FileSize); Append(Data, S.MemSize); Append(Data, S.CanonicalHash); }
++  for (const auto& R : M.Relocations) { Append(Data, R.RVA); Append(Data, uint32_t(R.Type)); }
++  std::ofstream Out(Path, std::ios::binary); Out.write(reinterpret_cast<const char*>(Data.data()), Data.size()); Out.close(); return bool(Out);
++}
++
++bool ReadELFManifest(const std::string& Path, ELFManifest& Out) {
++  std::ifstream In(Path, std::ios::binary | std::ios::ate);
++  if (!In) return false;
++  const auto Size = In.tellg();
++  if (Size < 0 || Size > 64 * 1024 * 1024) return false;
++  std::vector<uint8_t> Data(static_cast<size_t>(Size));
++  In.seekg(0);
++  if (!In.read(reinterpret_cast<char*>(Data.data()), Data.size())) return false;
++  constexpr uint8_t Magic[] {'F','E','X','E','L','F','1',0};
++  if (Data.size() < sizeof(Magic) || std::memcmp(Data.data(), Magic, sizeof(Magic))) return false;
++  size_t Pos = sizeof(Magic);
++  auto ReadLE = [&]<typename T>(T& Value) {
++    if (Pos > Data.size() || sizeof(T) > Data.size() - Pos) return false;
++    Value = 0;
++    for (size_t I = 0; I < sizeof(T); ++I) Value |= T(Data[Pos++]) << (I * 8);
++    return true;
++  };
++  ELFManifest M;
++  uint32_t NameSize, SegmentCount, RelocationCount;
++  if (!ReadLE(M.FileId) || !ReadLE(M.TotalSpan) || !ReadLE(M.Fingerprint) || !ReadLE(M.Type) || !ReadLE(M.MinVAddr) ||
++      !ReadLE(NameSize) || !ReadLE(SegmentCount) || !ReadLE(RelocationCount) ||
++      (M.Type != 2 && M.Type != 3) || !M.TotalSpan || M.TotalSpan > 512U * 1024 * 1024 ||
++      M.MinVAddr > UINT64_MAX - M.TotalSpan || !NameSize || NameSize > 255 || !SegmentCount || SegmentCount > 65535 ||
++      RelocationCount > M.TotalSpan / 4 || !Fits(Pos, NameSize, Data.size())) return false;
++  M.Name.assign(reinterpret_cast<const char*>(Data.data() + Pos), NameSize);
++  Pos += NameSize;
++  if (M.Name.find_first_of("/\\\\ \t\n\r") != std::string::npos || M.Name.find('\0') != std::string::npos ||
++      uint64_t(SegmentCount) * 20 + uint64_t(RelocationCount) * 8 != Data.size() - Pos) return false;
++  for (uint32_t I = 0; I < SegmentCount; ++I) {
++    ELFSegment S;
++    if (!ReadLE(S.RVA) || !ReadLE(S.FileSize) || !ReadLE(S.MemSize) || !ReadLE(S.CanonicalHash) ||
++        !S.MemSize || S.FileSize > S.MemSize || !Fits(S.RVA, S.MemSize, M.TotalSpan)) return false;
++    for (const auto& Previous : M.Segments) {
++      if (S.RVA < uint64_t(Previous.RVA) + Previous.MemSize && Previous.RVA < uint64_t(S.RVA) + S.MemSize) return false;
++    }
++    M.Segments.push_back(S);
++  }
++  for (uint32_t I = 0; I < RelocationCount; ++I) {
++    uint32_t RVA, Type;
++    if (!ReadLE(RVA) || !ReadLE(Type) || Type > 1 || !Fits(RVA, Type == 0 ? 4 : 8, M.TotalSpan)) return false;
++    if (!M.Relocations.empty()) {
++      const auto& Previous = M.Relocations.back();
++      if (uint64_t(Previous.RVA) + (Previous.Type == FEXCore::GuestRelocationType::Rel32 ? 4 : 8) > RVA) return false;
++    }
++    M.Relocations.push_back({RVA, static_cast<FEXCore::GuestRelocationType>(Type)});
++  }
++  if (ELFFileId(M) != M.FileId) return false;
++  Out = std::move(M);
++  return true;
++}
++
++std::string GitHashHex() {
++  constexpr char Hex[] = "0123456789abcdef";
++  std::string Result;
++  for (auto Byte : GIT_HASH) { Result += Hex[Byte >> 4]; Result += Hex[Byte & 15]; }
++  return Result;
++}
++
++uint64_t ComputeCodegenFingerprint(const FEXCore::HostFeatures& Host) {
++  std::vector<uint8_t> Data(GIT_HASH.begin(), GIT_HASH.end());
++  constexpr std::string_view Schema = "brinewell-static-cc-v3";
++  Data.insert(Data.end(), Schema.begin(), Schema.end());
++  const auto SerializedConfig = FEXCore::Config::SerializeForCache();
++  Data.insert(Data.end(), SerializedConfig.begin(), SerializedConfig.end());
++  Append(Data, uint64_t(FEXCore::Config::Get_IS64BIT_MODE()));
++  Append(Data, uint64_t(FEXCore::Config::Get_ENABLECPUIDFAULTING()));
++  const auto Features = Host.HashForCaching();
++  Append(Data, Features.HostFeaturesHash);
++  Append(Data, uint32_t(Features.HostType));
++  for (uint64_t Value : {uint64_t(FEXCore::Config::Get_MULTIBLOCK()), uint64_t(FEXCore::Config::Get_TSOENABLED()),
++       uint64_t(FEXCore::Config::Get_VECTORTSOENABLED()), uint64_t(FEXCore::Config::Get_MEMCPYSETTSOENABLED()),
++       uint64_t(FEXCore::Config::Get_HALFBARRIERTSOENABLED()), uint64_t(FEXCore::Config::Get_SMCCHECKS()),
++       uint64_t(FEXCore::Config::Get_MAXINST()), uint64_t(FEXCore::Config::Get_X87REDUCEDPRECISION()),
++       uint64_t(Host.SupportsTSOImm9), uint64_t(Host.SupportsRCPC), uint64_t(Host.SupportsAVX),
++       uint64_t(Host.SupportsSVE128), uint64_t(Host.SupportsSVE256), uint64_t(Host.SupportsAFP), uint64_t(Host.SupportsCRC)}) Append(Data, Value);
++  return XXH3_64bits(Data.data(), Data.size());
++}
++
++bool Parse(std::span<const uint8_t> File, const std::string& Filename, Image& Result, std::string& Error) {
++  Image Img;
++  auto Fail = [&](const char* Message) { Error = Message; return false; };
++  uint16_t MZ, Machine, Count, OptionalSize, Magic;
++  uint32_t PEOffset, Signature, NumberDirs;
++  if (!Read(File, 0, MZ) || MZ != 0x5a4d || !Read(File, 0x3c, PEOffset) ||
++      !Read(File, PEOffset, Signature) || Signature != 0x4550 ||
++      !Read(File, uint64_t(PEOffset) + 4, Machine) || Machine != 0x8664 ||
++      !Read(File, uint64_t(PEOffset) + 6, Count) || !Count || Count > 96 ||
++      !Read(File, uint64_t(PEOffset) + 8, Img.TimeDateStamp) ||
++      !Read(File, uint64_t(PEOffset) + 20, OptionalSize)) return Fail("invalid PE header");
++  const uint64_t Opt = uint64_t(PEOffset) + 24;
++  if (OptionalSize < 112 || !Fits(Opt, OptionalSize, File.size()) || !Read(File, Opt, Magic) || Magic != 0x20b ||
++      !Read(File, Opt + 16, Img.EntryPoint) || !Read(File, Opt + 24, Img.PreferredBase) ||
++      !Read(File, Opt + 32, Img.SectionAlignment) || !Img.SectionAlignment || !Read(File, Opt + 36, Img.FileAlignment) || !Img.FileAlignment ||
++      !Read(File, Opt + 56, Img.SizeOfImage) || !Img.SizeOfImage || Img.SizeOfImage > 512U * 1024 * 1024 ||
++      !Read(File, Opt + 60, Img.SizeOfHeaders) || !Img.SizeOfHeaders || Img.SizeOfHeaders > Img.SizeOfImage ||
++      Img.SizeOfHeaders > File.size() || !Read(File, Opt + 64, Img.Checksum) || !Read(File, Opt + 108, NumberDirs))
++    return Fail("invalid PE32+ optional header");
++  if (NumberDirs > (OptionalSize - 112) / 8) return Fail("directory table exceeds optional header");
++  for (size_t I = 0; I < std::min<size_t>(NumberDirs, Img.Directories.size()); ++I) {
++    auto& D = Img.Directories[I];
++    Read(File, Opt + 112 + I * 8, D.RVA); Read(File, Opt + 116 + I * 8, D.Size);
++    // The certificate directory uses file offsets, not RVAs.
++    if (I != 4 && ((D.RVA == 0) != (D.Size == 0) || !Fits(D.RVA, D.Size, Img.SizeOfImage))) return Fail("invalid data directory");
++    if (I == 4 && !Fits(D.RVA, D.Size, File.size())) return Fail("invalid certificate directory");
++  }
++  const uint64_t Table = Opt + OptionalSize;
++  if (!Fits(Table, uint64_t(Count) * 40, Img.SizeOfHeaders) || !Fits(Table, uint64_t(Count) * 40, File.size())) return Fail("invalid section table");
++  Img.Bytes.resize(Img.SizeOfImage);
++  std::memcpy(Img.Bytes.data(), File.data(), Img.SizeOfHeaders);
++  for (uint16_t I = 0; I < Count; ++I) {
++    const auto P = Table + uint64_t(I) * 40;
++    Section S; uint32_t VirtualSize;
++    Read(File, P + 8, VirtualSize); Read(File, P + 12, S.RVA); Read(File, P + 16, S.RawSize);
++    Read(File, P + 20, S.RawOffset); Read(File, P + 36, S.Characteristics);
++    S.Size = VirtualSize ? VirtualSize : S.RawSize;
++    if (!Fits(S.RVA, S.Size, Img.SizeOfImage) || !Fits(S.RawOffset, S.RawSize, File.size()) ||
++        (S.Size && S.RVA < Img.SizeOfHeaders)) return Fail("invalid section bounds");
++    for (const auto& Prev : Img.Sections) if (S.Size && Prev.Size && S.RVA < uint64_t(Prev.RVA) + Prev.Size && Prev.RVA < uint64_t(S.RVA) + S.Size)
++      return Fail("overlapping virtual sections");
++    const auto Copy = std::min(S.Size, S.RawSize);
++    if (Copy) std::memcpy(Img.Bytes.data() + S.RVA, File.data() + S.RawOffset, Copy);
++    Img.Sections.push_back(S);
++  }
++  auto& RelDir = Img.Directories[5];
++  uint64_t Pos = RelDir.RVA, End = Pos + RelDir.Size;
++  while (Pos < End) {
++    uint32_t Page, BlockSize;
++    if (!Read(std::span<const uint8_t>(Img.Bytes), Pos, Page) || !Read(std::span<const uint8_t>(Img.Bytes), Pos + 4, BlockSize) ||
++        BlockSize < 8 || (BlockSize & 1) || !Fits(Pos, BlockSize, End)) return Fail("invalid relocation block");
++    for (uint64_t P = Pos + 8; P < Pos + BlockSize; P += 2) {
++      uint16_t Entry; Read(std::span<const uint8_t>(Img.Bytes), P, Entry);
++      const uint32_t Type = Entry >> 12; if (!Type) continue;
++      const uint64_t Site = uint64_t(Page) + (Entry & 0xfff);
++      if (Site >= Img.SizeOfImage) return Fail("relocation outside image");
++      const auto* Sec = FindSection(Img, Site, 1);
++      if (Type != 3 && Type != 10) {
++        if (Sec && Sec->Executable()) return Fail("unsupported executable relocation");
++        continue;
++      }
++      const uint32_t Width = Type == 3 ? 4 : 8;
++      if (!Fits(Site, Width, Img.SizeOfImage) || (Sec && !FindSection(Img, Site, Width))) return Fail("invalid relocation site");
++      for (const auto& S : Img.Sections) {
++        if (S.Executable() && Site < uint64_t(S.RVA) + S.Size && S.RVA < Site + Width &&
++            (Site < S.RVA || Site + Width > uint64_t(S.RVA) + S.Size)) return Fail("relocation crosses executable section");
++      }
++      Img.Relocations.push_back({static_cast<uint32_t>(Site), Type == 3 ? FEXCore::GuestRelocationType::Rel32 : FEXCore::GuestRelocationType::Rel64});
++    }
++    Pos += BlockSize;
++  }
++  std::sort(Img.Relocations.begin(), Img.Relocations.end(), [](const auto& A, const auto& B) { return A.RVA < B.RVA; });
++  for (size_t I = 1; I < Img.Relocations.size(); ++I) {
++    const auto& Prev = Img.Relocations[I - 1];
++    if (uint64_t(Prev.RVA) + (Prev.Type == FEXCore::GuestRelocationType::Rel32 ? 4 : 8) > Img.Relocations[I].RVA)
++      return Fail("overlapping relocations");
++  }
++  for (auto& S : Img.Sections) if (S.Executable()) S.CanonicalHash = XXH3_64bits(Img.Bytes.data() + S.RVA, S.Size);
++  Img.Name = std::filesystem::path(Filename).filename().string();
++  if (Img.Name.empty() || Img.Name.find_first_of("/\\ \t\n\r") != std::string::npos) return Fail("invalid filename");
++  for (auto& C : Img.Name) if (C >= 'A' && C <= 'Z') C += 'a' - 'A';
++  Img.FileId = FileId(Img);
++  Result = std::move(Img);
++  return true;
++}
++
++bool VerifyRuntimePESectionBytes(const Image& Img, const Section& Sec, std::span<const uint8_t> Bytes, uint64_t RuntimeBase) {
++  if (!Sec.Executable() || Bytes.size() != Sec.Size) return false;
++  std::vector<uint8_t> Copy(Bytes.begin(), Bytes.end());
++  const uint64_t Delta = RuntimeBase - Img.PreferredBase;
++  for (const auto& Rel : Img.Relocations) {
++    const uint32_t Width = Rel.Type == FEXCore::GuestRelocationType::Rel32 ? 4 : Rel.Type == FEXCore::GuestRelocationType::Rel64 ? 8 : 0;
++    if (!Width) return false;
++    if (Rel.RVA >= Sec.RVA && Rel.RVA - Sec.RVA < Sec.Size) {
++      const auto Offset = Rel.RVA - Sec.RVA;
++      if (!Fits(Offset, Width, Copy.size())) return false;
++      if (Width == 4) { uint32_t V; std::memcpy(&V, Copy.data() + Offset, 4); V -= uint32_t(Delta); std::memcpy(Copy.data() + Offset, &V, 4); }
++      else { uint64_t V; std::memcpy(&V, Copy.data() + Offset, 8); V -= Delta; std::memcpy(Copy.data() + Offset, &V, 8); }
++    }
++  }
++  return XXH3_64bits(Copy.data(), Copy.size()) == Sec.CanonicalHash;
++}
++
++bool WriteManifest(const std::string& Path, const Image& Img) {
++  std::ofstream Out(Path, std::ios::trunc);
++  if (!Out) return false;
++  Out << "FEXPE3\n" << Img.Fingerprint << ' ' << Img.FileId << ' ' << Img.Name << ' ' << Img.PreferredBase << ' ' << Img.SizeOfImage << ' '
++      << Img.TimeDateStamp << ' ' << Img.Checksum << ' ' << Img.SectionAlignment << ' ' << Img.FileAlignment << '\n'
++      << Img.Config.Multiblock << ' ' << Img.Config.TSOEnabled << ' ' << Img.Config.X87ReducedPrecision << ' '
++      << Img.Config.SMCChecks << ' ' << Img.Config.MaxInst << '\n';
++  size_t Count = 0; for (const auto& S : Img.Sections) Count += S.Executable();
++  Out << Count << ' ' << Img.Relocations.size() << '\n';
++  for (const auto& S : Img.Sections) if (S.Executable()) Out << S.RVA << ' ' << S.Size << ' ' << S.Characteristics << ' ' << S.CanonicalHash << '\n';
++  for (const auto& R : Img.Relocations) Out << R.RVA << ' ' << static_cast<uint32_t>(R.Type) << '\n';
++  Out.flush(); return Out.good();
++}
++
++bool ReadManifest(const std::string& Path, Image& Result, std::string& Error) {
++  std::ifstream In(Path); Image Img; std::string Magic; size_t N, M;
++  auto Fail = [&] { Error = "invalid PE manifest"; return false; };
++  if (!(In >> Magic) || Magic != "FEXPE3" || !(In >> Img.Fingerprint >> Img.FileId >> Img.Name >> Img.PreferredBase >> Img.SizeOfImage >> Img.TimeDateStamp >> Img.Checksum >> Img.SectionAlignment >> Img.FileAlignment
++      >> Img.Config.Multiblock >> Img.Config.TSOEnabled >> Img.Config.X87ReducedPrecision >> Img.Config.SMCChecks >> Img.Config.MaxInst >> N >> M) ||
++      Img.Name.empty() || Img.Name.find_first_of("/\\") != std::string::npos || !Img.SectionAlignment || !Img.FileAlignment || !Img.SizeOfImage || Img.SizeOfImage > 512U * 1024 * 1024 || N > 96 || M > Img.SizeOfImage / 4) return Fail();
++  for (size_t I = 0; I < N; ++I) {
++    Section S; if (!(In >> S.RVA >> S.Size >> S.Characteristics >> S.CanonicalHash) || !S.Executable() || !S.Size || !Fits(S.RVA, S.Size, Img.SizeOfImage)) return Fail();
++    for (const auto& Prev : Img.Sections) if (S.RVA < uint64_t(Prev.RVA) + Prev.Size && Prev.RVA < uint64_t(S.RVA) + S.Size) return Fail();
++    Img.Sections.push_back(S);
++  }
++  for (size_t I = 0; I < M; ++I) {
++    uint32_t RVA, Type; if (!(In >> RVA >> Type) || Type > 1 || !Fits(RVA, Type == 0 ? 4 : 8, Img.SizeOfImage)) return Fail();
++    if (!Img.Relocations.empty()) { const auto& Prev = Img.Relocations.back(); if (uint64_t(Prev.RVA) + (Prev.Type == FEXCore::GuestRelocationType::Rel32 ? 4 : 8) > RVA) return Fail(); }
++    Img.Relocations.push_back({RVA, static_cast<FEXCore::GuestRelocationType>(Type)});
++  }
++  std::string Extra; if (In >> Extra || FileId(Img) != Img.FileId) return Fail();
++  Result = std::move(Img); return true;
++}
++}
+diff --git a/Source/Common/PECodeCacheUtils.h b/Source/Common/PECodeCacheUtils.h
+new file mode 100644
+index 000000000..e40c19b7d
+--- /dev/null
++++ b/Source/Common/PECodeCacheUtils.h
+@@ -0,0 +1,54 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++
++#include <FEXCore/Core/CodeCache.h>
++#include <array>
++#include <cstdint>
++#include <span>
++#include <string>
++#include <vector>
++
++namespace FEXCore { struct HostFeatures; }
++
++namespace FEX::PECodeCache {
++uint64_t ComputeCodegenFingerprint(const FEXCore::HostFeatures& Host);
++std::string GitHashHex();
++struct Directory { uint32_t RVA {}, Size {}; };
++struct Section {
++  uint32_t RVA {}, Size {}, RawOffset {}, RawSize {}, Characteristics {};
++  uint64_t CanonicalHash {};
++  bool Executable() const { return Characteristics & 0x20000000U; }
++  bool Writable() const { return Characteristics & 0x80000000U; }
++};
++struct Relocation { uint32_t RVA {}; FEXCore::GuestRelocationType Type {}; };
++struct LegacyFingerprint { uint64_t Multiblock {}, TSOEnabled {}, X87ReducedPrecision {}, SMCChecks {}, MaxInst {}; };
++struct Image {
++  uint64_t FileId {}, PreferredBase {}, Fingerprint {};
++  uint32_t SizeOfImage {}, SizeOfHeaders {}, TimeDateStamp {}, Checksum {}, EntryPoint {}, SectionAlignment {}, FileAlignment {};
++  std::string Name;
++  LegacyFingerprint Config;
++  std::array<Directory, 16> Directories {};
++  std::vector<Section> Sections;
++  std::vector<Relocation> Relocations;
++  std::vector<uint8_t> Bytes; // Materialized at PreferredBase, never executable.
++};
++
++struct ELFSegment { uint32_t RVA {}, FileSize {}, MemSize {}; uint64_t CanonicalHash {}; };
++struct ELFManifest {
++  uint64_t FileId {}, Fingerprint {}, TotalSpan {};
++  uint16_t Type {};
++  uint64_t MinVAddr {};
++  std::string Name;
++  std::vector<ELFSegment> Segments;
++  std::vector<Relocation> Relocations;
++};
++uint64_t ELFHash(std::span<const uint8_t> Bytes);
++uint64_t ELFFileId(const ELFManifest& Manifest);
++bool WriteELFManifest(const std::string& Path, const ELFManifest& Manifest);
++bool ReadELFManifest(const std::string& Path, ELFManifest& Out);
++
++bool Parse(std::span<const uint8_t> File, const std::string& Filename, Image& Result, std::string& Error);
++bool VerifyRuntimePESectionBytes(const Image& Manifest, const Section& Sec, std::span<const uint8_t> Bytes, uint64_t RuntimeBase);
++bool WriteManifest(const std::string& Path, const Image& Manifest);
++bool ReadManifest(const std::string& Path, Image& Manifest, std::string& Error);
++}
+diff --git a/Source/Steam/ConfigTemplate.json b/Source/Steam/ConfigTemplate.json
+index 99890d353..3602ad39e 100644
+--- a/Source/Steam/ConfigTemplate.json
++++ b/Source/Steam/ConfigTemplate.json
+@@ -1,6 +1,7 @@
+ {
+     "Config": {
+         "DiskCache": "1",
++        "StaticCodeCache": "1",
+         "X87ReducedPrecision": "1",
+         "RootFS": "@FEX_ROOTFS_PATH@/",
+         "ThunkHostLibs": "@FEX_COMPAT_TOOL@/usr/lib/aarch64-linux-gnu/fex-emu/HostThunks",
+diff --git a/Source/Tools/FEXOfflineCompiler/CMakeLists.txt b/Source/Tools/FEXOfflineCompiler/CMakeLists.txt
+index 5ce74795d..2e26503ed 100644
+--- a/Source/Tools/FEXOfflineCompiler/CMakeLists.txt
++++ b/Source/Tools/FEXOfflineCompiler/CMakeLists.txt
+@@ -22,6 +22,16 @@ if (MINGW)
+   )
+   target_link_libraries(FEXOfflineCompiler PRIVATE CommonWindows ntdll_ex)
+ else()
++  if (NOT TARGET Zydis AND NOT TARGET Zydis::Zydis)
++    set(ZYDIS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
++    set(ZYDIS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
++    add_subdirectory(${CMAKE_SOURCE_DIR}/External/zydis ${CMAKE_BINARY_DIR}/offline-zydis EXCLUDE_FROM_ALL)
++  endif()
++  if (TARGET Zydis::Zydis)
++    target_link_libraries(FEXOfflineCompiler PRIVATE Zydis::Zydis)
++  else()
++    target_link_libraries(FEXOfflineCompiler PRIVATE Zydis)
++  endif()
+   target_link_libraries(FEXOfflineCompiler PRIVATE ${PTHREAD_LIB} LinuxEmulation)
+ endif()
+ 
+diff --git a/Source/Tools/FEXOfflineCompiler/Main.cpp b/Source/Tools/FEXOfflineCompiler/Main.cpp
+index 484aeb8c7..af8ad3dd0 100644
+--- a/Source/Tools/FEXOfflineCompiler/Main.cpp
++++ b/Source/Tools/FEXOfflineCompiler/Main.cpp
+@@ -6,6 +6,10 @@
+ #ifndef _WIN32
+ #include <PortabilityInfo.h>
+ #include <Thunks.h>
++#include <Common/PECodeCacheUtils.h>
++#include <Zydis/Zydis.h>
++#include <deque>
++#include <set>
+ #endif
+ 
+ #include <FEXCore/Config/Config.h>
+@@ -80,12 +84,23 @@ public:
+ #else
+   FEXCore::ExecutableFileInfo FileInfo;
+   std::map<uint64_t, uint64_t> FileRanges;
++  const FEX::PECodeCache::Image* PEImage {};
++  bool ExactExecutableSections {};
+ #endif
+   uintptr_t VAFileStart = 0;
+ 
+   // These are no-ops implementations of the SyscallHandler API
+   std::optional<FEXCore::ExecutableFileSectionInfo> LookupExecutableFileSection(FEXCore::Core::InternalThreadState*, uint64_t Address) override {
+ #ifndef _WIN32
++    if (PEImage) {
++      for (const auto& Sec : PEImage->Sections) {
++        if (!Sec.Executable()) continue;
++        const uint64_t End = ExactExecutableSections ? uint64_t(Sec.RVA) + Sec.Size : std::min<uint64_t>(PEImage->SizeOfImage, (uint64_t(Sec.RVA) + Sec.Size + 4095) & ~uint64_t(4095));
++        if (Address >= VAFileStart + Sec.RVA && Address < VAFileStart + End)
++          return FEXCore::ExecutableFileSectionInfo {FileInfo, VAFileStart, VAFileStart + Sec.RVA, VAFileStart + End};
++      }
++      return std::nullopt;
++    }
+     auto It = FileRanges.upper_bound(Address - VAFileStart);
+     LOGMAN_THROW_A_FMT(It != FileRanges.begin(), "Could not find associated file mapping");
+     --It;
+@@ -98,6 +113,13 @@ public:
+ 
+   FEXCore::HLE::ExecutableRangeInfo QueryGuestExecutableRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Address) override {
+ #ifndef _WIN32
++    if (PEImage) {
++      for (const auto& Sec : PEImage->Sections) {
++        if (Sec.Executable() && Address >= VAFileStart + Sec.RVA && Address - VAFileStart - Sec.RVA < Sec.Size)
++          return {VAFileStart + Sec.RVA, Sec.Size, Sec.Writable()};
++      }
++      return {0, 0, false};
++    }
+     return {0, UINT64_MAX, true};
+ #else
+     return InvalidationTracker.QueryExecutableRange(Address);
+@@ -135,11 +157,11 @@ public:
+ 
+ #ifndef _WIN32
+ static void MsgHandler(LogMan::DebugLevels Level, const char* Message) {
+-  fmt::print("[{}] {}\n", LogMan::DebugLevelStr(Level), Message);
++  fmt::print(stderr, "[{}] {}\n", LogMan::DebugLevelStr(Level), Message);
+ }
+ 
+ static void AssertHandler(const char* Message) {
+-  fmt::print("[A] {}\n", Message);
++  fmt::print(stderr, "[A] {}\n", Message);
+ }
+ #endif
+ 
+@@ -839,7 +861,11 @@ static int ProcessAll() {
+   return 0;
+ }
+ 
+-int main(int argc, char** argv) {
++#ifndef _WIN32
++#include "PEStatic.inl"
++#endif
++
++int main(int argc, char** argv, char** envp) {
+ #ifndef _WIN32
+   LogMan::Throw::InstallHandler(AssertHandler);
+   LogMan::Msg::InstallHandler(MsgHandler);
+@@ -853,6 +879,17 @@ int main(int argc, char** argv) {
+     Args[0] = CommandName.c_str();
+   }
+ 
++#ifndef _WIN32
++  if (argc >= 2 && argv[1] == std::string_view {"compile-static"}) {
++    return CompileStatic(argc - 1, Args.data(), envp);
++  }
++  if (argc >= 2 && argv[1] == std::string_view {"print-fingerprint"}) {
++    return PrintFingerprint(argc - 1, Args.data(), envp);
++  }
++  if (argc >= 2 && argv[1] == std::string_view {"compile-pe-static"}) {
++    return CompilePEStatic(argc - 1, Args.data(), envp);
++  }
++#endif
+   if (argc >= 2 && argv[1] == std::string_view {"generate"}) {
+     return GenerateCache(argc - 1, Args.data());
+   } else if (argc >= 2 && argv[1] == std::string_view {"process-all"}) {
+diff --git a/Source/Tools/FEXOfflineCompiler/PEStatic.inl b/Source/Tools/FEXOfflineCompiler/PEStatic.inl
+new file mode 100644
+index 000000000..229923745
+--- /dev/null
++++ b/Source/Tools/FEXOfflineCompiler/PEStatic.inl
+@@ -0,0 +1,443 @@
++// SPDX-License-Identifier: MIT
++// Included after the common offline-compiler helpers in Main.cpp.
++namespace {
++using namespace FEX::PECodeCache;
++
++template<typename T> bool PERead(const Image& Img, uint64_t RVA, T& Value) {
++  if (RVA > Img.SizeOfImage || sizeof(T) > Img.SizeOfImage - RVA) return false;
++  std::memcpy(&Value, Img.Bytes.data() + RVA, sizeof(T));
++  return true;
++}
++const Section* ExecSection(const Image& Img, uint64_t RVA, uint64_t Size = 1) {
++  for (const auto& Sec : Img.Sections)
++    if (Sec.Executable() && RVA >= Sec.RVA && RVA - Sec.RVA <= Sec.Size && Size <= Sec.Size - (RVA - Sec.RVA)) return &Sec;
++  return nullptr;
++}
++struct PESeeds {
++  std::set<uint32_t> AEP, Exports, TLS, PData, Calls;
++  std::vector<std::pair<uint32_t, uint32_t>> Ranges;
++};
++bool ExtractSeeds(const Image& Img, uint64_t Base, PESeeds& Seeds, std::string& Error) {
++  auto Fail = [&](const char* Message) { Error = Message; return false; };
++  if (Img.EntryPoint && ExecSection(Img, Img.EntryPoint)) Seeds.AEP.insert(Img.EntryPoint);
++  const auto& Exports = Img.Directories[0];
++  if (Exports.Size) {
++    uint32_t Count, Functions;
++    if (Exports.Size < 40 || !PERead(Img, Exports.RVA + 20, Count) || !PERead(Img, Exports.RVA + 28, Functions) ||
++        uint64_t(Functions) + uint64_t(Count) * 4 > Img.SizeOfImage) return Fail("invalid export directory");
++    for (uint32_t I = 0; I < Count; ++I) {
++      uint32_t RVA; PERead(Img, uint64_t(Functions) + I * 4, RVA);
++      if (RVA && !(RVA >= Exports.RVA && uint64_t(RVA) < uint64_t(Exports.RVA) + Exports.Size) && ExecSection(Img, RVA)) Seeds.Exports.insert(RVA);
++    }
++  }
++  const auto& TLS = Img.Directories[9];
++  if (TLS.Size) {
++    uint64_t Callbacks;
++    if (TLS.Size < 40 || uint64_t(TLS.RVA) + 32 > Img.SizeOfImage) return Fail("invalid TLS directory");
++    std::memcpy(&Callbacks, reinterpret_cast<const uint8_t*>(Base) + TLS.RVA + 24, sizeof(Callbacks));
++    if (Callbacks) {
++      if (Callbacks < Base || Callbacks - Base >= Img.SizeOfImage) return Fail("invalid TLS callback array");
++      const auto Array = Callbacks - Base;
++      bool Terminated = false;
++      for (uint32_t I = 0; I < 256; ++I) {
++        uint64_t Callback;
++        if (Array + uint64_t(I) * 8 + sizeof(Callback) > Img.SizeOfImage) return Fail("invalid TLS callback array");
++        std::memcpy(&Callback, reinterpret_cast<const uint8_t*>(Base) + Array + I * 8, sizeof(Callback));
++        if (!Callback) { Terminated = true; break; }
++        if (Callback >= Base && Callback - Base < Img.SizeOfImage && ExecSection(Img, Callback - Base)) Seeds.TLS.insert(Callback - Base);
++      }
++      if (!Terminated) return Fail("unterminated TLS callbacks");
++    }
++  }
++  const auto& Exception = Img.Directories[3];
++  if (Exception.Size) {
++    if (Exception.Size % 12) return Fail("invalid exception directory");
++    for (uint64_t P = Exception.RVA; P < uint64_t(Exception.RVA) + Exception.Size; P += 12) {
++      uint32_t Begin, End, Unwind;
++      if (!PERead(Img, P, Begin) || !PERead(Img, P + 4, End) || !PERead(Img, P + 8, Unwind)) return Fail("invalid runtime function");
++      if (Begin >= End || !ExecSection(Img, Begin, uint64_t(End) - Begin)) continue;
++      Seeds.Ranges.emplace_back(Begin, End);
++      if (Unwind & 1) continue;
++      uint8_t Flags;
++      if (!PERead(Img, Unwind, Flags)) return Fail("invalid unwind information");
++      if (!((Flags >> 3) & 4)) Seeds.PData.insert(Begin);
++    }
++  }
++  ZydisDecoder Decoder;
++  if (!ZYAN_SUCCESS(ZydisDecoderInit(&Decoder, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64))) return Fail("cannot initialize Zydis");
++  auto Covered = [&](uint32_t RVA) { for (const auto& R : Seeds.Ranges) if (RVA >= R.first && RVA < R.second) return true; return false; };
++  auto Decode = [&](uint32_t Begin, uint32_t End, size_t Budget) {
++    std::deque<uint32_t> Work {Begin}; std::set<uint32_t> Visited;
++    while (!Work.empty() && Visited.size() < Budget) {
++      uint32_t PC = Work.front(); Work.pop_front();
++      while (PC >= Begin && PC < End && Visited.size() < Budget && Visited.insert(PC).second) {
++        ZydisDecodedInstruction Inst; ZydisDecodedOperand Ops[ZYDIS_MAX_OPERAND_COUNT];
++        if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&Decoder, Img.Bytes.data() + PC, End - PC, &Inst, Ops))) break;
++        const uint32_t Next = PC + Inst.length;
++        const auto Cat = Inst.meta.category;
++        const bool Jump = Cat == ZYDIS_CATEGORY_UNCOND_BR;
++        const bool Cond = Cat == ZYDIS_CATEGORY_COND_BR;
++        const bool Call = Cat == ZYDIS_CATEGORY_CALL;
++        if ((Jump || Cond || Call) && Inst.operand_count_visible && Ops[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && Ops[0].imm.is_relative) {
++          const int64_t Target = int64_t(Next) + Ops[0].imm.value.s;
++          if (Target >= 0 && Target < Img.SizeOfImage) {
++            if ((Call || (Jump && (Target < Begin || Target >= End))) && ExecSection(Img, Target)) Seeds.Calls.insert(Target);
++            if ((Jump || Cond) && Target >= Begin && Target < End) Work.push_back(Target);
++          }
++        }
++        if (Jump || Cat == ZYDIS_CATEGORY_RET || Inst.mnemonic == ZYDIS_MNEMONIC_INT3 || Inst.mnemonic == ZYDIS_MNEMONIC_UD2) break;
++        PC = Next;
++      }
++    }
++  };
++  for (const auto& R : Seeds.Ranges) Decode(R.first, R.second, R.second - R.first);
++  std::set<uint32_t> Initial = Seeds.AEP; Initial.insert(Seeds.Exports.begin(), Seeds.Exports.end()); Initial.insert(Seeds.TLS.begin(), Seeds.TLS.end());
++  for (auto RVA : Initial) if (!Covered(RVA)) { auto* Sec = ExecSection(Img, RVA); Decode(RVA, Sec->RVA + Sec->Size, 64); }
++  const auto Leaves = Seeds.Calls;
++  for (auto RVA : Leaves) if (!Covered(RVA)) { auto* Sec = ExecSection(Img, RVA); Decode(RVA, Sec->RVA + Sec->Size, 64); }
++  return true;
++}
++
++int PrintFingerprint(int argc, const char** argv, char** envp) {
++  optparse::OptionParser Parser {};
++  Parser.add_option("--program-name").set_default("");
++  auto Options = Parser.parse_args(argc, argv);
++  if (!Parser.args().empty()) return 1;
++  FEXCore::Config::Shutdown();
++  FEX::Config::LoadConfig(fextl::string(Options.get("program_name")), envp, FEX::ReadPortabilityInformation());
++  FEXCore::Config::Set(FEXCore::Config::CONFIG_IS64BIT_MODE, "1");
++  fmt::print("{{\"fex_git_hash\":\"{}\",\"fingerprint\":\"{:016x}\"}}\n", GitHashHex(), ComputeCodegenFingerprint(FEX::FetchHostFeatures()));
++  return 0;
++}
++
++int ExitNotApplicable(const char* Reason) {
++  fmt::print("{{\"status\":\"not_applicable\",\"reason\":\"{}\"}}\n", Reason);
++  return 2;
++}
++
++int CompilePEStatic(int argc, const char** argv, char** envp) {
++  optparse::OptionParser Parser {};
++  Parser.add_option("--outdir").set_default("");
++  Parser.add_option("--emit-codemap").set_default("");
++  Parser.add_option("--emit-seeds-json").set_default("");
++  Parser.add_option("--program-name").set_default("");
++  auto Options = Parser.parse_args(argc, argv);
++  if (Parser.args().size() != 1) { Parser.print_usage(); return 1; }
++  std::string Input = Parser.args()[0].c_str();
++  std::ifstream Stream(Input, std::ios::binary);
++  if (!Stream) { fmt::print(stderr, "Cannot open {}\n", Input); return 1; }
++  std::vector<uint8_t> Data((std::istreambuf_iterator<char>(Stream)), {});
++  Image Img; std::string Error;
++  if (!Parse(Data, Input, Img, Error)) return ExitNotApplicable("invalid_or_unsupported_pe");
++  if (std::none_of(Img.Sections.begin(), Img.Sections.end(), [](const auto& S) { return S.Executable() && S.Size; })) return ExitNotApplicable("no_executable_sections");
++  const auto Program = fextl::string(Options.get("program_name"));
++  FEXCore::Config::Shutdown();
++  FEX::Config::LoadConfig(Program, envp, FEX::ReadPortabilityInformation());
++  FEXCore::Config::Set(FEXCore::Config::CONFIG_IS64BIT_MODE, "1");
++  FEXCore::Config::Set(FEXCore::Config::CONFIG_DISKCACHE, "0");
++  FEXCore::Config::Set(FEXCore::Config::CONFIG_STATICCODECACHE, "0");
++  FEXCore::Config::Set(FEXCore::Config::CONFIG_PROFILESTATS, "0");
++  FEX_CONFIG_OPT(Multiblock, MULTIBLOCK); FEX_CONFIG_OPT(TSOEnabled, TSOENABLED);
++  FEX_CONFIG_OPT(ReducedPrecision, X87REDUCEDPRECISION); FEX_CONFIG_OPT(SMCChecks, SMCCHECKS); FEX_CONFIG_OPT(MaxInst, MAXINST);
++  Img.Config = {uint64_t(Multiblock()), uint64_t(TSOEnabled()), uint64_t(ReducedPrecision()), uint64_t(SMCChecks()), uint64_t(MaxInst())};
++  Img.Fingerprint = ComputeCodegenFingerprint(FEX::FetchHostFeatures());
++  void* Mapping = mmap(nullptr, Img.SizeOfImage, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++  if (Mapping == MAP_FAILED) { perror("mmap"); return 1; }
++  if (reinterpret_cast<uint64_t>(Mapping) == Img.PreferredBase) {
++    void* Other = mmap(nullptr, Img.SizeOfImage, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    munmap(Mapping, Img.SizeOfImage); Mapping = Other;
++    if (Mapping == MAP_FAILED) { perror("second mmap"); return 1; }
++  }
++  struct Unmapper { void* Ptr; size_t Size; ~Unmapper() { munmap(Ptr, Size); } } Unmap {Mapping, Img.SizeOfImage};
++  const uint64_t Base = reinterpret_cast<uint64_t>(Mapping), Delta = Base - Img.PreferredBase;
++  if (Delta && !Img.Directories[5].Size) return ExitNotApplicable("missing_base_relocations");
++  std::memcpy(Mapping, Img.Bytes.data(), Img.SizeOfImage);
++  for (const auto& R : Img.Relocations) {
++    auto* P = static_cast<uint8_t*>(Mapping) + R.RVA;
++    if (R.Type == FEXCore::GuestRelocationType::Rel32) { uint32_t V; std::memcpy(&V, P, 4); V += uint32_t(Delta); std::memcpy(P, &V, 4); }
++    else { uint64_t V; std::memcpy(&V, P, 8); V += Delta; std::memcpy(P, &V, 8); }
++  }
++  PESeeds Seeds;
++  if (!ExtractSeeds(Img, Base, Seeds, Error)) { fmt::print(stderr, "Invalid PE metadata: {}\n", Error); return 1; }
++  std::set<uint32_t> All = Seeds.AEP;
++  for (const auto* S : {&Seeds.Exports, &Seeds.TLS, &Seeds.PData, &Seeds.Calls}) All.insert(S->begin(), S->end());
++  auto CTX = FEXCore::Context::Context::CreateNewContext(FEX::FetchHostFeatures());
++  CTX->GetCodeCache().InitiateCacheGeneration();
++  auto Syscalls = std::make_unique<AOTSyscallHandler>(*CTX);
++  Syscalls->VAFileStart = Base; Syscalls->PEImage = &Img;
++  Syscalls->FileInfo.FileId = Img.FileId; Syscalls->FileInfo.Filename = Img.Name.c_str(); Syscalls->FileInfo.MappedSize = Img.SizeOfImage;
++  for (const auto& R : Img.Relocations) Syscalls->FileInfo.Relocations[R.RVA] = R.Type;
++  auto Signals = std::make_unique<FEX::DummyHandlers::DummySignalDelegator>();
++  auto Thunks = FEX::HLE::CreateThunkHandler();
++  CTX->SetSignalDelegator(Signals.get()); CTX->SetSyscallHandler(Syscalls.get()); CTX->SetThunkHandler(Thunks.get());
++  if (!CTX->InitCore()) { fmt::print(stderr, "Failed to initialize FEX core\n"); return 1; }
++  Thread = SetupCompileThread(*CTX, true);
++  fextl::set<uintptr_t> Compiled;
++  for (auto RVA : All) if (CTX->CheckIfBlockIsCacheable(*Thread, Base + RVA, MaxInst)) {
++    CTX->CompileRIP(Thread, Base + RVA); Compiled.insert(RVA);
++  }
++  if (Compiled.empty()) return ExitNotApplicable("no_compiled_seeds");
++  std::string OutDir(static_cast<const char*>(Options.get("outdir"))); if (OutDir.empty()) OutDir = FEX::Config::GetCacheDirectory().c_str();
++  std::filesystem::create_directories(std::filesystem::path(OutDir) / "cache");
++  std::filesystem::create_directories(std::filesystem::path(OutDir) / "pe-manifest");
++  const auto Id = fmt::format("{:016x}", Img.FileId);
++  const auto CachePath = (std::filesystem::path(OutDir) / "cache" / (Img.Name + "-" + Id + "-0000000000000000")).string();
++  const auto ManifestPath = (std::filesystem::path(OutDir) / "pe-manifest" / (Id + ".manifest")).string();
++  const auto Tmp = CachePath + ".tmp." + std::to_string(getpid());
++  int FD = open(Tmp.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0644);
++  if (FD < 0) { perror("open cache"); return 1; }
++  bool Saved = CTX->GetCodeCache().SaveData(*Thread, FD, {Syscalls->FileInfo, Base, Base, Base + Img.SizeOfImage}, 0);
++  if (fsync(FD)) Saved = false;
++  if (close(FD)) Saved = false;
++  std::ifstream Cache(Tmp, std::ios::binary);
++  char Magic[4] {}; uint32_t Blocks {};
++  Cache.read(Magic, sizeof(Magic)); Cache.seekg(28); Cache.read(reinterpret_cast<char*>(&Blocks), sizeof(Blocks));
++  if (!Cache || std::memcmp(Magic, "FXCC", 4) || !Blocks) Saved = false;
++  Cache.close();
++  if (!Saved || rename(Tmp.c_str(), CachePath.c_str())) { fmt::print(stderr, "Failed to save nonempty cache\n"); return 1; }
++  const auto ManifestTmp = ManifestPath + ".tmp." + std::to_string(getpid());
++  if (!WriteManifest(ManifestTmp, Img)) { fmt::print(stderr, "Failed to write manifest\n"); return 1; }
++  int ManifestFD = open(ManifestTmp.c_str(), O_RDONLY);
++  if (ManifestFD < 0) return 1;
++  bool ManifestSaved = fsync(ManifestFD) == 0;
++  if (close(ManifestFD)) ManifestSaved = false;
++  if (!ManifestSaved || rename(ManifestTmp.c_str(), ManifestPath.c_str())) { fmt::print(stderr, "Failed to write manifest\n"); return 1; }
++  const std::string CodeMap(static_cast<const char*>(Options.get("emit_codemap")));
++  if (!CodeMap.empty()) WriteNewCodeMap(Syscalls->FileInfo, CodeMap, Compiled, std::nullopt, {});
++  const std::string SeedsPath(static_cast<const char*>(Options.get("emit_seeds_json")));
++  if (!SeedsPath.empty()) {
++    std::ofstream Out(SeedsPath);
++    if (!Out) { fmt::print(stderr, "Cannot open seed output {}\n", SeedsPath); return 1; }
++    Out << "{\"seeds\":[";
++    bool First = true;
++    for (auto RVA : All) { if (!First) Out << ','; First = false; Out << RVA; }
++    Out << "],\"relocations\":[";
++    First = true;
++    for (const auto& R : Img.Relocations) {
++      if (!First) Out << ',';
++      First = false;
++      Out << "{\"rva\":" << R.RVA << ",\"width\":" << (R.Type == FEXCore::GuestRelocationType::Rel32 ? 4 : 8) << '}';
++    }
++    Out << "],\"runtime_sections_verified\":";
++    bool Verified = true;
++    for (const auto& Sec : Img.Sections) if (Sec.Executable()) {
++      const auto* Bytes = static_cast<const uint8_t*>(Mapping) + Sec.RVA;
++      Verified &= VerifyRuntimePESectionBytes(Img, Sec, {Bytes, Sec.Size}, Base);
++    }
++    Out << (Verified ? "true" : "false") << "}\n";
++    Out.close();
++    if (!Out || !Verified) { fmt::print(stderr, "Failed to write or verify seed output\n"); return 1; }
++  }
++  fmt::print("{{\"status\":\"compiled\",\"format\":\"pe\",\"seeds_total\":{},\"compiled_seeds\":{},\"fxcc_blocks\":{},\"cache_size_bytes\":{},\"file_id\":\"{}\",\"cache_relpath\":\"cache/{}-{}-0000000000000000\",\"manifest_relpath\":\"pe-manifest/{}.manifest\",\"fingerprint\":\"{:016x}\"}}\n",
++             All.size(), Compiled.size(), Blocks, std::filesystem::file_size(CachePath), Id, Img.Name, Id, Id, Img.Fingerprint);
++  return 0;
++}
++
++int CompileELFStatic(int argc, const char** argv, char** envp) {
++  optparse::OptionParser Parser {}; Parser.add_option("--outdir").set_default(""); Parser.add_option("--program-name").set_default("");
++  auto Options = Parser.parse_args(argc, argv); if (Parser.args().size() != 1) return 1;
++  std::string Path = Parser.args()[0].c_str(); std::ifstream In(Path, std::ios::binary);
++  std::vector<uint8_t> File((std::istreambuf_iterator<char>(In)), {});
++  auto Fits = [](uint64_t P, uint64_t N, uint64_t Limit) { return P <= Limit && N <= Limit - P; };
++  auto Read = [&](uint64_t P, auto& V) { if (!Fits(P, sizeof(V), File.size())) return false; std::memcpy(&V, File.data()+P, sizeof(V)); return true; };
++  Elf64_Ehdr H {};
++  if (!Read(0,H) || std::memcmp(H.e_ident, ELFMAG, SELFMAG) || H.e_ident[EI_CLASS] != ELFCLASS64 || H.e_ident[EI_DATA] != ELFDATA2LSB || H.e_machine != EM_X86_64 || (H.e_type != ET_DYN && H.e_type != ET_EXEC) || H.e_phentsize != sizeof(Elf64_Phdr) || !Fits(H.e_phoff, uint64_t(H.e_phnum)*sizeof(Elf64_Phdr), File.size())) return ExitNotApplicable("unsupported_elf");
++  std::vector<Elf64_Phdr> Loads, Dynamics; Elf64_Phdr EH {}; uint64_t Min = UINT64_MAX, Max = 0; bool RX = false;
++  for (unsigned I=0; I<H.e_phnum; ++I) {
++    Elf64_Phdr P {}; Read(H.e_phoff + uint64_t(I)*sizeof(P), P); if (P.p_type == PT_GNU_EH_FRAME) EH = P; if (P.p_type == PT_DYNAMIC) Dynamics.push_back(P); if (P.p_type != PT_LOAD) continue;
++    if ((P.p_flags & (PF_W|PF_X)) == (PF_W|PF_X)) return ExitNotApplicable("no_rx_segment");
++    if (P.p_filesz > P.p_memsz || !Fits(P.p_offset,P.p_filesz,File.size()) || P.p_vaddr > UINT64_MAX-P.p_memsz) return ExitNotApplicable("unsupported_elf");
++    RX |= (P.p_flags & PF_X) && P.p_memsz; Min = std::min(Min,P.p_vaddr); Max = std::max(Max,P.p_vaddr+P.p_memsz); Loads.push_back(P);
++  }
++  if (!RX) return ExitNotApplicable("no_rx_segment");
++  if (Max > UINT64_MAX-4095) return ExitNotApplicable("unsupported_elf"); Min &= ~uint64_t(4095); Max = (Max+4095)&~uint64_t(4095);
++  if (Max <= Min || Max-Min > 512*1024*1024) return ExitNotApplicable("unsupported_elf");
++  if (H.e_type == ET_EXEC && Min) return ExitNotApplicable("et_exec_fixed");
++  ELFManifest M; M.Name = std::filesystem::path(Path).filename().string(); std::transform(M.Name.begin(), M.Name.end(), M.Name.begin(), [](unsigned char C) { return std::tolower(C); });
++  M.Type=H.e_type; M.MinVAddr=Min; M.TotalSpan=Max-Min;
++  Image Img; Img.SizeOfImage=M.TotalSpan; Img.Name=M.Name;
++  for (const auto& P : Loads) if (P.p_flags & PF_X) {
++    ELFSegment S {uint32_t(P.p_vaddr-Min), uint32_t(P.p_filesz), uint32_t(P.p_memsz), ELFHash({File.data()+P.p_offset, size_t(P.p_filesz)})}; M.Segments.push_back(S);
++    Img.Sections.push_back({S.RVA,S.MemSize,0,S.FileSize,0x20000000U,S.CanonicalHash});
++  }
++  M.FileId=ELFFileId(M); Img.FileId=M.FileId;
++  void* Mapping=mmap(nullptr,M.TotalSpan,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); if (Mapping==MAP_FAILED) return 1;
++  struct Guard { void* P; size_t N; ~Guard(){munmap(P,N);} } G {Mapping,size_t(M.TotalSpan)};
++  auto* Bytes=static_cast<uint8_t*>(Mapping); uint64_t Base=reinterpret_cast<uint64_t>(Mapping);
++  for (const auto& P : Loads) std::memcpy(Bytes+P.p_vaddr-Min,File.data()+P.p_offset,P.p_filesz);
++  std::vector<Elf64_Shdr> Sections;
++  if (H.e_shnum) {
++    if (H.e_shentsize != sizeof(Elf64_Shdr) || !Fits(H.e_shoff,uint64_t(H.e_shnum)*sizeof(Elf64_Shdr),File.size())) return ExitNotApplicable("unsupported_elf");
++    for (unsigned I=0; I<H.e_shnum; ++I) { Elf64_Shdr S {}; Read(H.e_shoff+uint64_t(I)*sizeof(S),S); if (S.sh_type != SHT_NOBITS && !Fits(S.sh_offset,S.sh_size,File.size())) return ExitNotApplicable("unsupported_elf"); Sections.push_back(S); }
++  }
++  std::set<uint32_t> Seeds; std::vector<std::pair<uint32_t,uint32_t>> Ranges;
++  auto Seed = [&](uint64_t VA) { if (VA>=Min && VA-Min<Img.SizeOfImage && ExecSection(Img,VA-Min)) Seeds.insert(VA-Min); };
++  if (H.e_entry) Seed(H.e_entry);
++  auto Loaded = [&](uint64_t VA, uint64_t Size) {
++    for (const auto& P : Loads) if (VA >= P.p_vaddr && Fits(VA-P.p_vaddr,Size,P.p_memsz)) return true;
++    return false;
++  };
++  auto TextWrite = [&](uint64_t VA) {
++    for (const auto& P : Loads) if ((P.p_flags & PF_X) && VA < P.p_vaddr + P.p_memsz &&
++        (VA >= P.p_vaddr || P.p_vaddr - VA < 8)) return true;
++    return false;
++  };
++  std::vector<Elf64_Rela> Relas;
++  for (const auto& S : Sections) if (S.sh_type==SHT_RELA || S.sh_type==SHT_REL) {
++    size_t Size=S.sh_type==SHT_RELA?sizeof(Elf64_Rela):sizeof(Elf64_Rel);
++    if (S.sh_entsize!=Size || S.sh_size%Size) return ExitNotApplicable("unsupported_elf");
++    for (uint64_t Off=0; Off<S.sh_size; Off+=Size) {
++      Elf64_Rela R {}; std::memcpy(&R,File.data()+S.sh_offset+Off,Size);
++      if (TextWrite(R.r_offset)) return ExitNotApplicable("text_relocation");
++      if (S.sh_type==SHT_RELA) Relas.push_back(R);
++    }
++  }
++  uint64_t Init=0, InitArray=0, InitArraySize=0;
++  for (const auto& D : Dynamics) {
++    if (!D.p_filesz || D.p_filesz % sizeof(Elf64_Dyn) || !Loaded(D.p_vaddr,D.p_filesz)) return ExitNotApplicable("unsupported_elf");
++    uint64_t Rela=0, RelaSize=0, RelaEnt=sizeof(Elf64_Rela), Jmp=0, JmpSize=0, PltRel=0, Rel=0, RelSize=0;
++    bool End=false, HasRelaEnt=false;
++    for (uint64_t O=0; O<D.p_filesz; O+=sizeof(Elf64_Dyn)) {
++      Elf64_Dyn E {}; std::memcpy(&E,Bytes+D.p_vaddr-Min+O,sizeof(E));
++      if (E.d_tag==DT_NULL) { End=true; break; }
++      switch (E.d_tag) {
++      case DT_RELA: Rela=E.d_un.d_ptr; break; case DT_RELASZ: RelaSize=E.d_un.d_val; break;
++      case DT_RELAENT: RelaEnt=E.d_un.d_val; HasRelaEnt=true; break;
++      case DT_JMPREL: Jmp=E.d_un.d_ptr; break; case DT_PLTRELSZ: JmpSize=E.d_un.d_val; break;
++      case DT_PLTREL: PltRel=E.d_un.d_val; break; case DT_REL: Rel=E.d_un.d_ptr; break;
++      case DT_RELSZ: RelSize=E.d_un.d_val; break; case DT_TEXTREL: return ExitNotApplicable("text_relocation");
++      case DT_INIT: Init=E.d_un.d_ptr; break; case DT_INIT_ARRAY: InitArray=E.d_un.d_ptr; break;
++      case DT_INIT_ARRAYSZ: InitArraySize=E.d_un.d_val; break; default: break;
++      }
++    }
++    if (!End || (HasRelaEnt && RelaEnt!=sizeof(Elf64_Rela))) return ExitNotApplicable("unsupported_elf");
++    auto ReadRelas = [&](uint64_t VA, uint64_t Size) {
++      if (!Size) return true;
++      if (!VA || Size%sizeof(Elf64_Rela) || !Loaded(VA,Size)) return false;
++      for (uint64_t O=0; O<Size; O+=sizeof(Elf64_Rela)) { Elf64_Rela R {}; std::memcpy(&R,Bytes+VA-Min+O,sizeof(R)); Relas.push_back(R); }
++      return true;
++    };
++    if (!ReadRelas(Rela,RelaSize) || (JmpSize && PltRel!=DT_RELA) || !ReadRelas(Jmp,JmpSize)) return ExitNotApplicable("unsupported_elf");
++    if (Rel || RelSize) return ExitNotApplicable("unsupported_elf");
++  }
++  std::set<std::pair<uint64_t,std::pair<uint32_t,int64_t>>> Seen;
++  for (const auto& R : Relas) {
++    if (TextWrite(R.r_offset)) return ExitNotApplicable("text_relocation");
++    if (!Seen.emplace(R.r_offset,std::make_pair(uint32_t(ELF64_R_TYPE(R.r_info)),R.r_addend)).second) continue;
++    if (ELF64_R_TYPE(R.r_info)==R_X86_64_RELATIVE) {
++      if (!Loaded(R.r_offset,8)) return ExitNotApplicable("unsupported_elf");
++      uint64_t V=Base+R.r_addend-Min; std::memcpy(Bytes+R.r_offset-Min,&V,8);
++      M.Relocations.push_back({uint32_t(R.r_offset-Min),FEXCore::GuestRelocationType::Rel64});
++    }
++  }
++  if (Init) Seed(Init);
++  if (InitArraySize) {
++    if (!InitArray || InitArraySize%8 || !Loaded(InitArray,InitArraySize)) return ExitNotApplicable("unsupported_elf");
++    for (uint64_t O=0; O<InitArraySize; O+=8) { uint64_t V; std::memcpy(&V,Bytes+InitArray-Min+O,8); if (V>=Base && V-Base<Img.SizeOfImage) Seed(V-Base+Min); else Seed(V); }
++  }
++  for (const auto& S : Sections) {
++    if (S.sh_type==SHT_INIT_ARRAY && S.sh_addr>=Min && Fits(S.sh_addr-Min,S.sh_size,Img.SizeOfImage)) for (uint64_t O=0; O+8<=S.sh_size; O+=8) { uint64_t V; std::memcpy(&V,Bytes+S.sh_addr-Min+O,8); if (V>=Base && V-Base<Img.SizeOfImage) Seed(V-Base+Min); else Seed(V); }
++    if (S.sh_type!=SHT_DYNSYM && S.sh_type!=SHT_SYMTAB) continue;
++    if (S.sh_entsize!=sizeof(Elf64_Sym) || S.sh_size%sizeof(Elf64_Sym)) return ExitNotApplicable("unsupported_elf");
++    for (uint64_t O=0; O<S.sh_size; O+=sizeof(Elf64_Sym)) { Elf64_Sym Sym {}; Read(S.sh_offset+O,Sym); if (ELF64_ST_TYPE(Sym.st_info)!=STT_FUNC || Sym.st_shndx==SHN_UNDEF || !Sym.st_value || Sym.st_value<Min) continue; auto RVA=Sym.st_value-Min; if (!ExecSection(Img,RVA)) continue; Seed(Sym.st_value); if (Sym.st_size && ExecSection(Img,RVA,Sym.st_size)) Ranges.emplace_back(RVA,RVA+Sym.st_size); }
++  }
++  if (H.e_shstrndx<Sections.size()) { const auto& Names=Sections[H.e_shstrndx]; if (Names.sh_type != SHT_STRTAB || !Fits(Names.sh_offset,Names.sh_size,File.size())) return ExitNotApplicable("unsupported_elf"); for (const auto& S:Sections) if (S.sh_name<Names.sh_size) { const char* N=reinterpret_cast<const char*>(File.data()+Names.sh_offset+S.sh_name); if (std::memchr(N,0,Names.sh_size-S.sh_name) && std::strcmp(N,".init")==0) Seed(S.sh_addr); } }
++  // Decode the common .eh_frame_hdr table and follow its FDEs. Unsupported
++  // encodings retain the header's initial-location seed.
++  if (EH.p_filesz>=12 && Loaded(EH.p_vaddr,EH.p_filesz)) {
++    const uint8_t* P=Bytes+EH.p_vaddr-Min;
++    if (P[0]==1 && P[1]==0x1b && P[2]==3 && P[3]==0x3b) {
++      uint32_t Count; std::memcpy(&Count,P+8,4);
++      if (Count <= (EH.p_filesz-12)/8) for (uint32_t I=0; I<Count; ++I) {
++        int32_t StartDelta, FDEDelta; std::memcpy(&StartDelta,P+12+uint64_t(I)*8,4); std::memcpy(&FDEDelta,P+16+uint64_t(I)*8,4);
++        uint64_t HeaderStart=EH.p_vaddr+int64_t(StartDelta); Seed(HeaderStart);
++        uint64_t FDE=EH.p_vaddr+int64_t(FDEDelta);
++        auto Get = [&](uint64_t VA, void* Out, size_t N) { if (!Loaded(VA,N)) return false; std::memcpy(Out,Bytes+VA-Min,N); return true; };
++        uint32_t Len=0, CIEOffset=0;
++        if (!Get(FDE,&Len,4) || !Len || Len==0xffffffff || Len<4 || FDE>UINT64_MAX-4 || !Loaded(FDE+4,Len) || !Get(FDE+4,&CIEOffset,4) || !CIEOffset || CIEOffset>FDE+4) continue;
++        uint64_t CIE=FDE+4-CIEOffset; uint32_t CLen=0, CId=1;
++        if (!Get(CIE,&CLen,4) || !CLen || CLen==0xffffffff || CLen<5 || CIE>UINT64_MAX-4 || !Loaded(CIE+4,CLen) || !Get(CIE+4,&CId,4) || CId) continue;
++        uint64_t Cur=CIE+8, End=CIE+4+CLen; uint8_t Version=0;
++        if (Cur>=End || !Get(Cur++,&Version,1) || (Version!=1 && Version!=3)) continue;
++        std::string Aug; uint8_t Ch=0; bool Term=false;
++        while (Cur<End) { Get(Cur++,&Ch,1); if (!Ch) { Term=true; break; } Aug.push_back(char(Ch)); }
++        if (!Term || Aug.empty() || Aug[0]!='z') continue;
++        auto ULEB = [&](uint64_t& Pos, uint64_t Limit, uint64_t& Value) {
++          Value=0; unsigned Shift=0;
++          while (Pos<Limit && Shift<64) { uint8_t B; if (!Get(Pos++,&B,1) || (Shift==63 && (B&0x7e))) return false; Value|=uint64_t(B&0x7f)<<Shift; if (!(B&0x80)) return true; Shift+=7; }
++          return false;
++        };
++        uint64_t Tmp=0;
++        if (!ULEB(Cur,End,Tmp) || !ULEB(Cur,End,Tmp)) continue; // alignment factors
++        if (Version==1) { if (Cur>=End) continue; ++Cur; } else if (!ULEB(Cur,End,Tmp)) continue;
++        uint64_t AugLen=0; if (!ULEB(Cur,End,AugLen) || AugLen>End-Cur) continue;
++        uint64_t AugEnd=Cur+AugLen; uint8_t Encoding=0xff; bool Supported=true;
++        for (size_t J=1; J<Aug.size() && Supported; ++J) {
++          if (Aug[J]=='R' || Aug[J]=='L') { if (Cur>=AugEnd) { Supported=false; break; } Get(Cur++,&Ch,1); if (Aug[J]=='R') Encoding=Ch; }
++          else if (Aug[J]=='P') { // Personality pointer; skip only fixed-width encodings.
++            if (Cur>=AugEnd) { Supported=false; break; } Get(Cur++,&Ch,1);
++            unsigned Width=(Ch&15)==0 ? 8 : (Ch&15)==2 || (Ch&15)==10 ? 2 : (Ch&15)==3 || (Ch&15)==11 ? 4 : (Ch&15)==4 || (Ch&15)==12 ? 8 : 0;
++            if (!Width || Width>AugEnd-Cur) Supported=false; else Cur+=Width;
++          } else Supported=false;
++        }
++        if (!Supported || Encoding==0xff || (Encoding&0x80)) continue;
++        auto Encoded = [&](uint64_t& Pos, uint64_t Limit, uint8_t Enc, uint64_t& Value) {
++          uint64_t At=Pos, Raw=0; int64_t Signed=0; unsigned Width=0; bool Sign=false;
++          switch (Enc&15) { case 0: Width=8; break; case 2: Width=2; break; case 3: Width=4; break; case 4: Width=8; break; case 10: Width=2; Sign=true; break; case 11: Width=4; Sign=true; break; case 12: Width=8; Sign=true; break; default: return false; }
++          if (Pos>Limit || Width>Limit-Pos || !Get(Pos,&Raw,Width)) return false; Pos+=Width;
++          if (Sign) { if (Width==2) Signed=int16_t(Raw); else if (Width==4) Signed=int32_t(Raw); else Signed=int64_t(Raw); Raw=uint64_t(Signed); }
++          if ((Enc&0x70)==0x10) Raw+=At; else if ((Enc&0x70)==0x30) Raw+=EH.p_vaddr; else if (Enc&0x70) return false;
++          Value=Raw; return true;
++        };
++        Cur=FDE+8; End=FDE+4+Len; uint64_t Begin=0, Range=0;
++        if (!Encoded(Cur,End,Encoding,Begin) || !Encoded(Cur,End,Encoding&15,Range) || !Range || Begin<Min || Range>UINT64_MAX-Begin) continue;
++        uint64_t RVA=Begin-Min;
++        if (RVA<Img.SizeOfImage && Range<=Img.SizeOfImage-RVA && ExecSection(Img,RVA,Range)) { Seed(Begin); Ranges.emplace_back(uint32_t(RVA),uint32_t(RVA+Range)); }
++      }
++    }
++  }
++  std::sort(M.Relocations.begin(), M.Relocations.end(), [](const auto& A, const auto& B) { return A.RVA < B.RVA; });
++  for (size_t I = 1; I < M.Relocations.size(); ++I) {
++    if (uint64_t(M.Relocations[I - 1].RVA) + 8 > M.Relocations[I].RVA) return ExitNotApplicable("unsupported_elf");
++  }
++  Img.Bytes.assign(Bytes,Bytes+Img.SizeOfImage);
++  ZydisDecoder Decoder; if (!ZYAN_SUCCESS(ZydisDecoderInit(&Decoder,ZYDIS_MACHINE_MODE_LONG_64,ZYDIS_STACK_WIDTH_64))) return 1;
++  std::set<uint32_t> Calls;
++  auto Decode = [&](uint32_t Begin,uint32_t End,size_t Budget) { std::deque<uint32_t> Work {Begin}; std::set<uint32_t> Visited; while (!Work.empty() && Visited.size()<Budget) { auto PC=Work.front(); Work.pop_front(); while (PC>=Begin && PC<End && Visited.size()<Budget && Visited.insert(PC).second) { ZydisDecodedInstruction Inst; ZydisDecodedOperand Ops[ZYDIS_MAX_OPERAND_COUNT]; if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&Decoder,Bytes+PC,End-PC,&Inst,Ops))) break; uint32_t Next=PC+Inst.length; auto Cat=Inst.meta.category; bool J=Cat==ZYDIS_CATEGORY_UNCOND_BR, C=Cat==ZYDIS_CATEGORY_COND_BR, Call=Cat==ZYDIS_CATEGORY_CALL; if ((J||C||Call) && Inst.operand_count_visible && Ops[0].type==ZYDIS_OPERAND_TYPE_IMMEDIATE && Ops[0].imm.is_relative) { int64_t T=int64_t(Next)+Ops[0].imm.value.s; if (T>=0 && T<Img.SizeOfImage) { if ((Call || (J && (T<Begin || T>=End))) && ExecSection(Img,T)) Calls.insert(T); if ((J||C) && T>=Begin && T<End) Work.push_back(T); } } if (J || Cat==ZYDIS_CATEGORY_RET || Inst.mnemonic==ZYDIS_MNEMONIC_INT3 || Inst.mnemonic==ZYDIS_MNEMONIC_UD2) break; PC=Next; } } };
++  auto Covered=[&](uint32_t V){ for (auto R:Ranges) if (V>=R.first && V<R.second) return true; return false; };
++  for (auto R:Ranges) Decode(R.first,R.second,R.second-R.first);
++  for (auto V:Seeds) if (!Covered(V)) { auto S=ExecSection(Img,V); Decode(V,S->RVA+S->Size,64); }
++  auto Leaves=Calls; for (auto V:Leaves) if (!Covered(V)) { auto S=ExecSection(Img,V); Decode(V,S->RVA+S->Size,64); } Seeds.insert(Calls.begin(),Calls.end());
++  FEXCore::Config::Shutdown(); FEX::Config::LoadConfig(fextl::string(Options.get("program_name")),envp,FEX::ReadPortabilityInformation());
++  FEXCore::Config::Set(FEXCore::Config::CONFIG_IS64BIT_MODE,"1");
++  FEXCore::Config::Set(FEXCore::Config::CONFIG_DISKCACHE, "0");
++  FEXCore::Config::Set(FEXCore::Config::CONFIG_STATICCODECACHE, "0");
++  FEXCore::Config::Set(FEXCore::Config::CONFIG_PROFILESTATS, "0");
++  FEX_CONFIG_OPT(MaxInst, MAXINST); M.Fingerprint=ComputeCodegenFingerprint(FEX::FetchHostFeatures());
++  auto CTX=FEXCore::Context::Context::CreateNewContext(FEX::FetchHostFeatures()); CTX->GetCodeCache().InitiateCacheGeneration();
++  auto Syscalls=std::make_unique<AOTSyscallHandler>(*CTX); Syscalls->VAFileStart=Base; Syscalls->PEImage=&Img; Syscalls->ExactExecutableSections=true; Syscalls->FileInfo.FileId=M.FileId; Syscalls->FileInfo.Filename=Img.Name.c_str(); Syscalls->FileInfo.MappedSize=Img.SizeOfImage; for (auto R:M.Relocations) Syscalls->FileInfo.Relocations[R.RVA]=R.Type;
++  auto Signals=std::make_unique<FEX::DummyHandlers::DummySignalDelegator>(); auto Thunks=FEX::HLE::CreateThunkHandler(); CTX->SetSignalDelegator(Signals.get()); CTX->SetSyscallHandler(Syscalls.get()); CTX->SetThunkHandler(Thunks.get()); if (!CTX->InitCore()) return 1;
++  Thread=SetupCompileThread(*CTX,true); fextl::set<uintptr_t> Compiled; for (auto V:Seeds) if (CTX->CheckIfBlockIsCacheable(*Thread,Base+V,MaxInst)) { CTX->CompileRIP(Thread,Base+V); Compiled.insert(V); } if (Compiled.empty()) return ExitNotApplicable("no_compiled_seeds");
++  std::string OutDir(static_cast<const char*>(Options.get("outdir"))); if (OutDir.empty()) OutDir=FEX::Config::GetCacheDirectory().c_str(); std::filesystem::create_directories(std::filesystem::path(OutDir)/"cache"); std::filesystem::create_directories(std::filesystem::path(OutDir)/"elf-manifest");
++  auto Id=fmt::format("{:016x}",M.FileId); auto Cache=(std::filesystem::path(OutDir)/"cache"/(M.Name+"-"+Id+"-0000000000000000")).string(); auto Manifest=(std::filesystem::path(OutDir)/"elf-manifest"/(Id+".manifest")).string(); auto Tmp=Cache+".tmp."+std::to_string(getpid());
++  int FD=open(Tmp.c_str(),O_CREAT|O_TRUNC|O_WRONLY,0644); if (FD<0) return 1; bool Saved=CTX->GetCodeCache().SaveData(*Thread,FD,{Syscalls->FileInfo,Base,Base,Base+Img.SizeOfImage},0); if (fsync(FD)) Saved=false; if (close(FD)) Saved=false;
++  std::ifstream CacheIn(Tmp,std::ios::binary); char Magic[4] {}; uint32_t Blocks {}; CacheIn.read(Magic,4); CacheIn.seekg(28); CacheIn.read(reinterpret_cast<char*>(&Blocks),4); if (!CacheIn || std::memcmp(Magic,"FXCC",4) || !Blocks) Saved=false; CacheIn.close(); if (!Saved || rename(Tmp.c_str(),Cache.c_str())) return 1;
++  auto MT=Manifest+".tmp."+std::to_string(getpid()); if (!WriteELFManifest(MT,M)) return 1; ELFManifest VerifyM; if (!ReadELFManifest(MT,VerifyM)) { fmt::print(stderr,"Failed to verify ELF manifest\n"); return 1; } FD=open(MT.c_str(),O_RDONLY); if (FD<0) return 1; Saved=fsync(FD)==0; if (close(FD)) Saved=false; if (!Saved || rename(MT.c_str(),Manifest.c_str())) return 1;
++  fmt::print("{{\"status\":\"compiled\",\"format\":\"elf\",\"seeds_total\":{},\"compiled_seeds\":{},\"fxcc_blocks\":{},\"cache_size_bytes\":{},\"file_id\":\"{}\",\"cache_relpath\":\"cache/{}-{}-0000000000000000\",\"manifest_relpath\":\"elf-manifest/{}.manifest\",\"fingerprint\":\"{:016x}\"}}\n",Seeds.size(),Compiled.size(),Blocks,std::filesystem::file_size(Cache),Id,M.Name,Id,Id,M.Fingerprint); return 0;
++}
++
++int CompileStatic(int argc, const char** argv, char** envp) {
++  optparse::OptionParser Parser {};
++  Parser.add_option("--outdir").set_default("");
++  Parser.add_option("--program-name").set_default("");
++  Parser.parse_args(argc, argv);
++  if (Parser.args().size() != 1) return 1;
++  std::ifstream Input(Parser.args()[0].c_str(), std::ios::binary);
++  if (!Input) { fmt::print(stderr, "Cannot open input\n"); return 1; }
++  Elf64_Ehdr Header {};
++  Input.read(reinterpret_cast<char*>(&Header), sizeof(Header));
++  if (Header.e_ident[0] == 'M' && Header.e_ident[1] == 'Z') return CompilePEStatic(argc, argv, envp);
++  if (std::memcmp(Header.e_ident, ELFMAG, SELFMAG)) return ExitNotApplicable("unsupported_format");
++  return CompileELFStatic(argc, argv, envp);
++}
++}
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
+index 712e44209..5ba22057f 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
+@@ -1170,6 +1170,9 @@ SignalDelegator::SignalDelegator(FEXCore::Context::Context* _CTX, const std::str
+ #ifdef ARCHITECTURE_arm64
+   // Register SIGBUS signal handler.
+   const auto SigbusHandler = [](FEXCore::Core::InternalThreadState* Thread, int Signal, void* _info, void* ucontext) -> bool {
++    if (FaultSafeUserMemAccess::TryHandleSafeFault(Signal, *reinterpret_cast<siginfo_t*>(_info), ucontext)) {
++      return true;
++    }
+     const auto PC = ArchHelpers::Context::GetPc(ucontext);
+     if (!Thread->CTX->IsAddressInCodeBuffer(Thread, PC)) {
+       // Wasn't a sigbus in JIT code
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+index 8ab501791..aa6ac5bde 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+@@ -1015,6 +1015,7 @@ uint64_t UnimplementedSyscallSafe(FEXCore::Core::CpuStateFrame* Frame, uint64_t
+ }
+ 
+ void SyscallHandler::LockBeforeFork(FEXCore::Core::InternalThreadState* Thread) {
++  StaticCodeCacheMutex.lock();
+   while (true) {
+     TM.LockBeforeFork();
+     Thread->CTX->LockBeforeFork(Thread);
+@@ -1049,6 +1050,7 @@ void SyscallHandler::UnlockAfterFork(FEXCore::Core::InternalThreadState* LiveThr
+ 
+   // Clear all the other threads that are being tracked
+   TM.UnlockAfterFork(LiveThread, Child);
++  StaticCodeCacheMutex.unlock();
+ }
+ 
+ void SyscallHandler::RegisterTLSState(FEX::HLE::ThreadStateObject* Thread) {
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
+index 5673ad7e1..09a41c3ba 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
+@@ -338,6 +338,8 @@ public:
+   constexpr static size_t MAX_LDT_ENTRIES = 8192;
+   constexpr static size_t LDT_ENTRY_SIZE = sizeof(FEXCore::Core::CPUState::gdt_segment);
+ 
++  // Outermost lock for static cache registries, publication, and mapping changes.
++  std::mutex StaticCodeCacheMutex;
+   VMATracking::VMATracking VMATracking;
+ 
+   const uint64_t CodeCacheConfigId = 0; // TODO: Make unique to active configuration
+@@ -670,8 +672,9 @@ namespace FaultSafeUserMemAccess {
+   bool IsFaultLocation(uint64_t PC);
+ 
+   static inline bool TryHandleSafeFault(int Signal, const siginfo_t& SigInfo, void* UContext) {
+-    if (Signal == SIGSEGV && (SigInfo.si_code == SEGV_MAPERR || SigInfo.si_code == SEGV_ACCERR) &&
+-        FaultSafeUserMemAccess::IsFaultLocation(ArchHelpers::Context::GetPc(UContext))) {
++    const bool SafeFault = (Signal == SIGSEGV && (SigInfo.si_code == SEGV_MAPERR || SigInfo.si_code == SEGV_ACCERR)) ||
++                           (Signal == SIGBUS && (SigInfo.si_code == BUS_ADRERR || SigInfo.si_code == BUS_OBJERR));
++    if (SafeFault && FaultSafeUserMemAccess::IsFaultLocation(ArchHelpers::Context::GetPc(UContext))) {
+       // Return from the subroutine, returning EFAULT.
+       ArchHelpers::Context::SetArmReg(UContext, 0, EFAULT);
+       ArchHelpers::Context::SetPc(UContext, ArchHelpers::Context::GetArmReg(UContext, 30));
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
+index 1ff5d36ec..3fe536c06 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
+@@ -18,6 +18,7 @@ $end_info$
+ #include "LinuxSyscalls/Utils/Threads.h"
+ 
+ #include <FEXCore/Core/Context.h>
++#include <FEXCore/Core/PEPoCStats.h>
+ #include <FEXCore/Core/X86Enums.h>
+ #include <FEXCore/Debug/InternalThreadState.h>
+ #include <FEXCore/IR/IR.h>
+@@ -611,6 +612,7 @@ void RegisterThread(FEX::HLE::SyscallHandler* Handler) {
+     FEX::HLE::_SyscallHandler->TM.CleanupForExit();
+     FEX::HLE::SigTrace::CleanupForExit();
+ 
++    FEXCore::PEPoCStats::FlushOnce(status);
+     syscall(SYSCALL_DEF(exit_group), status);
+     // This will never be reached
+     std::terminate();
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+index 6d1b97af2..c7d25809b 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+@@ -8,7 +8,11 @@ $end_info$
+ */
+ 
+ #include <Common/Config.h>
++#include <Common/HostFeatures.h>
+ #include "Common/FDUtils.h"
++#include "Common/PECodeCacheUtils.h"
++#include <mutex>
++#include <map>
+ #include "Common/FEXServerClient.h"
+ #include "Common/FileMappingBaseAddress.h"
+ 
+@@ -23,6 +27,8 @@ $end_info$
+ #include "LinuxSyscalls/SignalDelegator.h"
+ 
+ #include <FEXCore/Debug/InternalThreadState.h>
++#include <FEXCore/Core/PEPoCStats.h>
++#include <FEXCore/Utils/FaultSafeRead.h>
+ #include <FEXCore/Utils/LogManager.h>
+ #include <FEXCore/Utils/MathUtils.h>
+ #include <FEXCore/Utils/SignalScopeGuards.h>
+@@ -31,15 +37,37 @@ $end_info$
+ #include <Linux/Utils/ELFParser.h>
+ 
+ namespace FEX::HLE {
++struct StaticHostCacheNode {
++  uintptr_t Begin;
++  uintptr_t End;
++  FEXCore::MappedCodeCacheFile* Cache;
++  StaticHostCacheNode* Next;
++};
++static std::atomic<StaticHostCacheNode*> StaticHostCaches {};
++static_assert(std::atomic<StaticHostCacheNode*>::is_always_lock_free);
++
++static void RegisterStaticHostCache(FEXCore::MappedCodeCacheFile& Cache) {
++  const auto Begin = reinterpret_cast<uintptr_t>(Cache.CodeBuffer.data());
++  auto* Node = new StaticHostCacheNode {Begin, Begin + Cache.CodeBuffer.size_bytes(), &Cache, nullptr};
++  Node->Next = StaticHostCaches.load(std::memory_order_relaxed);
++  while (!StaticHostCaches.compare_exchange_weak(Node->Next, Node, std::memory_order_release, std::memory_order_relaxed)) {}
++}
++
++static FEXCore::MappedCodeCacheFile* FindStaticHostCache(uintptr_t Address) {
++  for (auto* Node = StaticHostCaches.load(std::memory_order_acquire); Node; Node = Node->Next) {
++    if (Address >= Node->Begin && Address < Node->End) return Node->Cache;
++  }
++  return nullptr;
++}
++
+ static void HandleSegfaultForCodeCacheFinalization(FEXCore::Core::InternalThreadState& Thread, FEXCore::MappedCodeCacheFile& Code,
+                                                    uintptr_t FaultAddress) {
+   FEXCORE_PROFILE_SCOPED("Load code cache page");
+   size_t PageIdx = (reinterpret_cast<std::byte*>(FaultAddress) - Code.CodeBuffer.data()) / FEXCore::Utils::FEX_PAGE_SIZE;
+ 
+-  auto RangeToFinalize = Thread.CTX->GetCodeCache().SelectCodeRangeToFinalize(Code, PageIdx, PageIdx + 1);
+-  if (!RangeToFinalize.empty()) {
+-    Thread.CTX->GetCodeCache().FinalizeCodePages(Code, RangeToFinalize);
+-  }
++  auto Page = Code.CodeBuffer.subspan(PageIdx * FEXCore::Utils::FEX_PAGE_SIZE, FEXCore::Utils::FEX_PAGE_SIZE);
++  Thread.CTX->GetCodeCache().FinalizeCodePages(Code, Page);
++  FEXCore::PEPoCStats::RecordLazyPages(Page.size() / FEXCore::Utils::FEX_PAGE_SIZE);
+ }
+ 
+ // Invalidates the translated code of one guest page that is being written and makes it writable again (the page is
+@@ -116,6 +144,7 @@ bool SyscallHandler::HandleSegfault(FEXCore::Core::InternalThreadState* Thread,
+     if (Entry == VMATracking.VMAs.end()) {
+       // Not a guest page; check mapped code cache pages
+       auto* Code = VMATracking.FindMappedCodeCacheByHostAddress(FaultAddress);
++      if (!Code) Code = FindStaticHostCache(FaultAddress);
+       if (!Code) {
+         // Untracked address; not handled here
+         return false;
+@@ -291,10 +320,14 @@ static FEXCore::ExecutableFileSectionInfo BuildSectionInfo(const VMATracking::Ma
+   return FEXCore::ExecutableFileSectionInfo {*Resource.MappedFile, Resource.FirstVMA->Base, Base, Base + Size};
+ }
+ 
++static std::optional<FEXCore::ExecutableFileSectionInfo> LookupPEExecutableFileSection(uint64_t GuestAddr);
++static std::optional<FEXCore::ExecutableFileSectionInfo> LookupELFExecutableFileSection(uint64_t GuestAddr);
++
+ std::optional<FEXCore::ExecutableFileSectionInfo>
+ SyscallHandler::LookupExecutableFileSection(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestAddr) {
++  if (auto Section = LookupPEExecutableFileSection(GuestAddr)) return Section;
++  if (auto Section = LookupELFExecutableFileSection(GuestAddr)) return Section;
+   auto lk = FEXCore::GuardSignalDeferringSection<std::shared_lock>(VMATracking.Mutex, Thread);
+-
+   auto EntryIt = VMATracking.FindVMAEntry(GuestAddr);
+   if (EntryIt == VMATracking.VMAs.end() || !EntryIt->second.Resource || !EntryIt->second.Resource->MappedFile) {
+     return std::nullopt;
+@@ -389,6 +422,585 @@ LoadCodeCache(FEXCore::Core::InternalThreadState& Thread, VMATracking::VMATracki
+   return Result;
+ }
+ 
++// Nodes and their referenced entries live for the lifetime of the process.
++struct StaticSectionNode {
++  uintptr_t FileStartVA, BeginVA, EndVA;
++  const FEXCore::ExecutableFileInfo* FileInfo;
++  std::atomic<bool>* EntryActive;
++  StaticSectionNode* Next;
++};
++static std::atomic<StaticSectionNode*> PESections {};
++static std::atomic<StaticSectionNode*> ELFSections {};
++static_assert(std::atomic<StaticSectionNode*>::is_always_lock_free);
++static_assert(std::atomic<bool>::is_always_lock_free);
++
++static void RegisterStaticSection(std::atomic<StaticSectionNode*>& Sections, uintptr_t FileStartVA, uintptr_t BeginVA,
++                                  uintptr_t EndVA, const FEXCore::ExecutableFileInfo* FileInfo, std::atomic<bool>* Active) {
++  auto* Node = new StaticSectionNode {FileStartVA, BeginVA, EndVA, FileInfo, Active, nullptr};
++  Node->Next = Sections.load(std::memory_order_relaxed);
++  while (!Sections.compare_exchange_weak(Node->Next, Node, std::memory_order_release, std::memory_order_relaxed)) {}
++}
++
++static std::optional<FEXCore::ExecutableFileSectionInfo> LookupStaticSection(std::atomic<StaticSectionNode*>& Sections,
++                                                                              uint64_t GuestAddr) {
++  for (auto* Node = Sections.load(std::memory_order_acquire); Node; Node = Node->Next) {
++    if (GuestAddr >= Node->BeginVA && GuestAddr < Node->EndVA && Node->EntryActive->load(std::memory_order_acquire)) {
++      return FEXCore::ExecutableFileSectionInfo {*Node->FileInfo, Node->FileStartVA, Node->BeginVA, Node->EndVA};
++    }
++  }
++  return std::nullopt;
++}
++
++struct PERuntimeEntry {
++  uintptr_t Base;
++  uint64_t Size;
++  uint64_t Generation {};
++  std::atomic<bool> Active {true};
++  std::vector<uint32_t> Enabled;
++  std::vector<std::pair<uint32_t, uint64_t>> ExecutableSections;
++  uint32_t HeaderSize {};
++  std::unique_ptr<FEXCore::ExecutableFileInfo> FileInfo;
++  fextl::unique_ptr<FEXCore::MappedCodeCacheFile> Cache;
++  std::shared_ptr<FEXCore::PEPoCStats::Module> Stats;
++};
++
++// Entries, cache mappings, and file info outlive all code-cache lookup pointers.
++static auto& PERuntimeEntries() { static auto* E = new std::vector<std::shared_ptr<PERuntimeEntry>>; return *E; }
++
++static std::optional<FEXCore::ExecutableFileSectionInfo> LookupPEExecutableFileSection(uint64_t GuestAddr) {
++  return LookupStaticSection(PESections, GuestAddr);
++}
++
++static std::vector<std::string> StaticCacheRoots() {
++  std::vector<std::string> Roots;
++  if (const char* Dirs = std::getenv("FEX_STATIC_CODECACHE_DIRS")) {
++    std::string_view List {Dirs};
++    while (!List.empty()) {
++      auto Separator = List.find(':');
++      auto Root = List.substr(0, Separator);
++      if (!Root.empty()) Roots.emplace_back(Root);
++      if (Separator == std::string_view::npos) break;
++      List.remove_prefix(Separator + 1);
++    }
++  }
++  std::string DefaultRoot = FEX::Config::GetCacheDirectory().c_str();
++  if (!DefaultRoot.empty() && std::find(Roots.begin(), Roots.end(), DefaultRoot) == Roots.end()) Roots.push_back(DefaultRoot);
++  return Roots;
++}
++
++struct StaticBackingFile {
++  std::byte* Data;
++  size_t Size;
++};
++
++static std::optional<StaticBackingFile> GetStaticBackingFile(const std::string& Root, uint64_t FileId, const std::string& Name) {
++  using Key = std::pair<std::string, uint64_t>;
++  std::map<Key, StaticBackingFile>* Files;
++  const Key KeyValue {Root, FileId};
++  {
++    std::lock_guard Lock(_SyscallHandler->StaticCodeCacheMutex);
++    static auto* Registry = new std::map<Key, StaticBackingFile>;
++    Files = Registry;
++    if (auto It = Files->find(KeyValue); It != Files->end()) return It->second;
++  }
++  auto Path = (std::filesystem::path(Root) / "cache" / fmt::format("{}-{:016x}-0000000000000000", Name, FileId)).string();
++  int FD = open(Path.c_str(), O_RDONLY);
++  if (FD == -1) return std::nullopt;
++  struct stat Stat {};
++  if (fstat(FD, &Stat) || Stat.st_size <= 0) { close(FD); return std::nullopt; }
++  auto Size = static_cast<size_t>(Stat.st_size);
++  auto* Data = static_cast<std::byte*>(FEXCore::Allocator::mmap(nullptr, Size, PROT_READ, MAP_PRIVATE, FD, 0));
++  close(FD);
++  if (!Data || Data == MAP_FAILED) return std::nullopt;
++  std::lock_guard Lock(_SyscallHandler->StaticCodeCacheMutex);
++  auto [It, Inserted] = Files->emplace(KeyValue, StaticBackingFile {Data, Size});
++  if (!Inserted) FEXCore::Allocator::munmap(Data, Size);
++  return It->second;
++}
++
++static void LoadPESections(FEXCore::Core::InternalThreadState* Thread, VMATracking::VMATracking& Tracking,
++                           const std::shared_ptr<PERuntimeEntry>& Entry, uint32_t Timestamp, uint32_t Checksum, uint32_t FileAlignment,
++                           uintptr_t Addr, uint64_t Length) {
++  if (!(FEXCore::PEPoCStats::StaticCacheEnabled() || FEXCore::Config::Get_ENABLECODECACHINGWIP())) return;
++  std::unique_lock ManifestLock(_SyscallHandler->StaticCodeCacheMutex);
++  static const auto Manifests = [] {
++    std::vector<std::pair<std::string, FEX::PECodeCache::Image>> Result;
++    for (const auto& Root : StaticCacheRoots()) {
++      std::error_code Error;
++      auto Dir = std::filesystem::path(Root) / "pe-manifest";
++      for (std::filesystem::directory_iterator It(Dir, Error), End; !Error && It != End; It.increment(Error)) {
++        if (It->path().extension() != ".manifest") continue;
++        FEX::PECodeCache::Image Image;
++        std::string Reason;
++        if (FEX::PECodeCache::ReadManifest(It->path().string(), Image, Reason)) Result.emplace_back(Root, std::move(Image));
++      }
++    }
++    return Result;
++  }();
++  ManifestLock.unlock();
++  const uint64_t RuntimeFingerprint = FEX::PECodeCache::ComputeCodegenFingerprint(Thread->CTX->GetHostFeatures());
++  for (const auto& [Root, Manifest] : Manifests) {
++    if (Manifest.TimeDateStamp != Timestamp || Manifest.SizeOfImage != Entry->Size || Manifest.Checksum != Checksum ||
++        Manifest.FileAlignment != FileAlignment || Manifest.Fingerprint != RuntimeFingerprint ||
++        Manifest.Config.Multiblock != uint64_t(FEXCore::Config::Get_MULTIBLOCK()) ||
++        Manifest.Config.TSOEnabled != uint64_t(FEXCore::Config::Get_TSOENABLED()) ||
++        Manifest.Config.X87ReducedPrecision != uint64_t(FEXCore::Config::Get_X87REDUCEDPRECISION()) ||
++        Manifest.Config.SMCChecks != uint64_t(FEXCore::Config::Get_SMCCHECKS()) ||
++        Manifest.Config.MaxInst != uint64_t(FEXCore::Config::Get_MAXINST())) continue;
++    for (const auto& Sec : Manifest.Sections) {
++      const auto Start = Entry->Base + Sec.RVA;
++      if (!Sec.Executable() || Start >= Addr + Length || Addr >= Start + Sec.Size) continue;
++      uint64_t Generation;
++      {
++        std::lock_guard Lock(_SyscallHandler->StaticCodeCacheMutex);
++        if (!Entry->Active) return;
++        if (Entry->Cache && Entry->FileInfo->FileId != Manifest.FileId) continue;
++        if (std::find(Entry->Enabled.begin(), Entry->Enabled.end(), Sec.RVA) != Entry->Enabled.end()) continue;
++        Generation = Entry->Generation;
++      }
++      std::vector<uint8_t> Bytes(Sec.Size);
++      {
++        auto Lock = FEXCore::GuardSignalDeferringSection<std::shared_lock>(Tracking.Mutex, Thread);
++        auto Current = Start;
++        const auto End = Start + Sec.Size;
++        while (Current < End) {
++          auto VMA = Tracking.FindVMAEntry(Current);
++          if (VMA == Tracking.VMAs.end() || !VMA->second.Prot.Readable || !VMA->second.Prot.Executable || VMA->second.Prot.Writable) break;
++          auto Next = std::min<uintptr_t>(End, VMA->first + VMA->second.Length);
++          if (Next <= Current) break;
++          Current = Next;
++        }
++        if (Current != End || !FEXCore::Utils::FaultSafeRead::Copy(Bytes.data(), reinterpret_cast<const void*>(Start), Sec.Size)) continue;
++      }
++      if (!FEX::PECodeCache::VerifyRuntimePESectionBytes(Manifest, Sec, Bytes, Entry->Base)) continue;
++      auto Backing = GetStaticBackingFile(Root, Manifest.FileId, Manifest.Name);
++      if (!Backing) continue;
++      std::lock_guard Lock(_SyscallHandler->StaticCodeCacheMutex);
++      if (!Entry->Active || Entry->Generation != Generation) continue;
++      if (Entry->Cache && Entry->FileInfo->FileId != Manifest.FileId) continue;
++      if (std::find(Entry->Enabled.begin(), Entry->Enabled.end(), Sec.RVA) != Entry->Enabled.end()) continue;
++      if (!Entry->Cache) {
++        auto Info = std::make_unique<FEXCore::ExecutableFileInfo>();
++        Info->FileId = Manifest.FileId;
++        Info->Filename = Manifest.Name.c_str();
++        Info->MappedSize = Manifest.SizeOfImage;
++        for (const auto& Rel : Manifest.Relocations) Info->Relocations[Rel.RVA] = Rel.Type;
++        auto Cache = Thread->CTX->GetCodeCache().LoadCache(std::span {Backing->Data, Backing->Size}, *Info, Entry->Base);
++        if (!Cache) continue;
++        Entry->FileInfo = std::move(Info);
++        Entry->Cache = std::move(Cache);
++        for (const auto& [RVA, Size] : Entry->ExecutableSections) {
++          RegisterStaticSection(PESections, Entry->Base, Entry->Base + RVA, Entry->Base + RVA + Size,
++                                Entry->FileInfo.get(), &Entry->Active);
++        }
++        {
++          auto VMALock = FEXCore::GuardSignalDeferringSection(Tracking.Mutex, Thread);
++          Thread->CTX->GetCodeCache().RegisterMappedCodeBuffer(*Entry->Cache);
++          RegisterStaticHostCache(*Entry->Cache);
++        }
++      }
++      size_t InstalledBlocks = 0;
++      Thread->CTX->GetCodeCache().EnableLoadedSection(Thread, *Entry->Cache,
++        FEXCore::ExecutableFileSectionInfo {*Entry->FileInfo, Entry->Base, Start, Start + Sec.Size}, &InstalledBlocks);
++      Entry->Enabled.push_back(Sec.RVA);
++      if (Entry->Stats) {
++        std::lock_guard StatsLock(FEXCore::PEPoCStats::Get().Mutex);
++        Entry->Stats->Name = Manifest.Name;
++        Entry->Stats->FileId = Manifest.FileId;
++        Entry->Stats->CacheLoaded = true;
++        ++Entry->Stats->SectionsEnabled;
++        Entry->Stats->BlocksCount = Entry->Cache->NumBlocks;
++        Entry->Stats->InstalledBlocks += InstalledBlocks;
++      }
++    }
++  }
++}
++
++// Record PE modules only after checking every byte of the header against tracked readable VMAs.
++static void RecordExecutablePEMapping(FEXCore::Core::InternalThreadState* Thread, VMATracking::VMATracking& Tracking,
++                                      uintptr_t Addr, uint64_t Length, const char* Trigger) {
++  if (!Thread || (!FEXCore::PEPoCStats::Enabled() && !FEXCore::PEPoCStats::StaticCacheEnabled() && !FEXCore::Config::Get_ENABLECODECACHINGWIP()) ||
++      !Length || Length > UINTPTR_MAX - Addr) return;
++  std::unique_lock RuntimeGuard(_SyscallHandler->StaticCodeCacheMutex);
++  auto lk = FEXCore::GuardSignalDeferringSection<std::shared_lock>(Tracking.Mutex, Thread);
++  auto Entry = Tracking.FindVMAEntry(Addr);
++  if (Entry != Tracking.VMAs.end() && Entry->second.Resource && Entry->second.Resource->MappedFile &&
++      static_cast<const VMATracking::ExecutableFileState*>(Entry->second.Resource->MappedFile.get())->MappedCache) return;
++  auto Readable = [&](uintptr_t Base, uint64_t Size) {
++    if (Size > UINTPTR_MAX - Base) return false;
++    const auto End = Base + Size;
++    while (Base < End) {
++      auto It = Tracking.FindVMAEntry(Base);
++      if (It == Tracking.VMAs.end() || !It->second.Prot.Readable) return false;
++      auto Next = It->first + It->second.Length;
++      if (Next <= Base) return false;
++      Base = std::min(Next, End);
++    }
++    return true;
++  };
++  auto Read = [&](uintptr_t Base, auto& Value) {
++    if (!Readable(Base, sizeof(Value))) return false;
++    return FEXCore::Utils::FaultSafeRead::Copy(&Value, reinterpret_cast<const void*>(Base), sizeof(Value));
++  };
++  std::vector<uintptr_t> Candidates;
++  const uintptr_t Floor = Addr > (512ULL << 20) ? Addr - (512ULL << 20) : 0;
++  for (auto It = Tracking.VMAs.lower_bound(Floor); It != Tracking.VMAs.end() && It->first <= Addr; ++It)
++    Candidates.push_back(It->first);
++  const uintptr_t Limit = Addr > (32ULL << 20) ? Addr - (32ULL << 20) : 0;
++  for (uintptr_t P = Addr & ~uintptr_t(0xffff); P >= Limit;) {
++    if (Readable(P, 0x1000)) Candidates.push_back(P);
++    if (P < 0x10000) break;
++    P -= 0x10000;
++  }
++  std::sort(Candidates.begin(), Candidates.end(), std::greater<>());
++  Candidates.erase(std::unique(Candidates.begin(), Candidates.end()), Candidates.end());
++  for (auto Base : Candidates) {
++    uint16_t MZ {}, Machine {}, Count {}, OptionalSize {}, Magic {};
++    uint32_t PEOffset {}, Signature {}, Timestamp {}, ImageSize {}, HeaderSize {}, Checksum {}, FileAlignment {};
++    uint64_t PreferredBase {};
++    if (!Read(Base, MZ) || MZ != 0x5a4d || !Read(Base + 0x3c, PEOffset) || PEOffset > (1U << 20) ||
++        Base > UINTPTR_MAX - PEOffset - 0x100 || !Read(Base + PEOffset, Signature) || Signature != 0x4550 ||
++        !Read(Base + PEOffset + 4, Machine) || Machine != 0x8664 || !Read(Base + PEOffset + 6, Count) ||
++        !Count || Count > 96 || !Read(Base + PEOffset + 8, Timestamp) || !Read(Base + PEOffset + 20, OptionalSize) ||
++        OptionalSize < 112 || !Read(Base + PEOffset + 24, Magic) || Magic != 0x20b ||
++        !Read(Base + PEOffset + 48, PreferredBase) || !Read(Base + PEOffset + 60, FileAlignment) || !FileAlignment || !Read(Base + PEOffset + 80, ImageSize) ||
++        !Read(Base + PEOffset + 84, HeaderSize) || !Read(Base + PEOffset + 88, Checksum) || !ImageSize || ImageSize > (512U << 20) ||
++        !HeaderSize || HeaderSize > ImageSize ||
++        Base > UINTPTR_MAX - ImageSize || Addr < Base || Addr + Length > Base + ImageSize) continue;
++    const auto Table = Base + PEOffset + 24 + OptionalSize;
++    if (Table < Base || !Readable(Table, uint64_t(Count) * 40)) continue;
++    bool Overlap = false;
++    std::vector<std::pair<uint32_t, uint64_t>> ExecutableSections;
++    for (uint16_t I = 0; I < Count; ++I) {
++      uint32_t Size {}, RVA {}, RawSize {}, Characteristics {};
++      const auto P = Table + I * 40;
++      if (!Read(P + 8, Size) || !Read(P + 12, RVA) || !Read(P + 16, RawSize) || !Read(P + 36, Characteristics)) {
++        Overlap = false;
++        break;
++      }
++      if (!Size) Size = RawSize;
++      if (RVA > ImageSize || Size > ImageSize - RVA) { Overlap = false; break; }
++      if ((Characteristics & 0x20000000U) && Size) {
++        ExecutableSections.emplace_back(RVA, FEXCore::AlignUp(uint64_t(Size), FEXCore::Utils::FEX_PAGE_SIZE));
++        if (Base + RVA < Addr + Length && Addr < Base + RVA + Size) Overlap = true;
++      }
++    }
++    if (!Overlap) continue;
++    auto& Entries = PERuntimeEntries();
++    auto Existing = std::find_if(Entries.begin(), Entries.end(), [Base](auto& E) { return E->Active && E->Base == Base; });
++    std::shared_ptr<PERuntimeEntry> Runtime;
++    if (Existing == Entries.end()) {
++      Runtime = std::make_shared<PERuntimeEntry>();
++      Runtime->Base = Base;
++      Runtime->Size = ImageSize;
++      Runtime->HeaderSize = HeaderSize;
++      Runtime->ExecutableSections = std::move(ExecutableSections);
++      Entries.push_back(Runtime);
++      auto Module = std::make_shared<FEXCore::PEPoCStats::Module>();
++      Module->RuntimeBase = Base; Module->SizeOfImage = ImageSize; Module->PreferredBase = PreferredBase;
++      Module->TimeDateStamp = Timestamp; Module->Checksum = Checksum; Module->Trigger = Trigger;
++      Module->Name = fmt::format("pe_{:08x}_{:x}", Timestamp, ImageSize);
++      uint32_t ExportRVA {}, NameRVA {};
++      if (OptionalSize >= 120 && Read(Base + PEOffset + 24 + 112, ExportRVA) && ExportRVA &&
++          ExportRVA <= ImageSize && ImageSize - ExportRVA >= 16 && Read(Base + ExportRVA + 12, NameRVA) &&
++          NameRVA && NameRVA < ImageSize) {
++        std::string Name;
++        for (uint32_t I = 0; I < 64 && I < ImageSize - NameRVA; ++I) {
++          char C {};
++          if (!Read(Base + NameRVA + I, C) || !C || static_cast<unsigned char>(C) >= 127 || C < 32) break;
++          Name += C;
++        }
++        if (!Name.empty()) Module->Name = std::move(Name);
++      }
++      if (FEXCore::PEPoCStats::Enabled()) {
++        auto& Registry = FEXCore::PEPoCStats::Get();
++        std::lock_guard Guard(Registry.Mutex);
++        Registry.Modules.push_back(Module);
++        Runtime->Stats = std::move(Module);
++      }
++    } else {
++      Runtime = *Existing;
++    }
++    lk.lock.unlock();
++    RuntimeGuard.unlock();
++    LoadPESections(Thread, Tracking, Runtime, Timestamp, Checksum, FileAlignment, Addr, Length);
++    return;
++  }
++}
++
++struct ELFRuntimeEntry {
++  uintptr_t Base {};
++  uint64_t Size {}, HeaderSize {}, Generation {};
++  std::atomic<bool> Active {true};
++  std::vector<uint32_t> Enabled;
++  std::string Root;
++  FEX::PECodeCache::ELFManifest Manifest;
++  std::shared_ptr<FEXCore::PEPoCStats::Module> Stats;
++  std::unique_ptr<FEXCore::ExecutableFileInfo> FileInfo;
++  fextl::unique_ptr<FEXCore::MappedCodeCacheFile> Cache;
++};
++
++static auto& ELFRuntimeEntries() { static auto* E = new std::vector<std::shared_ptr<ELFRuntimeEntry>>; return *E; }
++
++static std::optional<FEXCore::ExecutableFileSectionInfo> LookupELFExecutableFileSection(uint64_t GuestAddr) {
++  return LookupStaticSection(ELFSections, GuestAddr);
++}
++
++// The caller holds the VMA lock. Check every page, including holes and protection changes.
++static bool ELFRangeMapped(VMATracking::VMATracking& Tracking, uintptr_t Start, uint64_t Size, bool Executable) {
++  if (Size > UINTPTR_MAX - Start) return false;
++  const uintptr_t End = Start + Size;
++  while (Start < End) {
++    auto It = Tracking.FindVMAEntry(Start);
++    if (It == Tracking.VMAs.end() || !It->second.Prot.Readable ||
++        (Executable && (!It->second.Prot.Executable || It->second.Prot.Writable))) return false;
++    const auto Next = It->first + It->second.Length;
++    if (Next <= Start) return false;
++    Start = std::min(Next, End);
++  }
++  return true;
++}
++
++static void LoadELFSections(FEXCore::Core::InternalThreadState* Thread, VMATracking::VMATracking& Tracking,
++                            const std::shared_ptr<ELFRuntimeEntry>& Entry) {
++  for (const auto& Seg : Entry->Manifest.Segments) {
++    const auto Start = Entry->Base + Seg.RVA;
++    const auto End = Entry->Base + FEXCore::AlignUp(uint64_t(Seg.RVA) + Seg.MemSize, FEXCore::Utils::FEX_PAGE_SIZE);
++    if (End <= Start) continue;
++    uint64_t Generation;
++    {
++      std::lock_guard Lock(_SyscallHandler->StaticCodeCacheMutex);
++      if (!Entry->Active) return;
++      if (std::find(Entry->Enabled.begin(), Entry->Enabled.end(), Seg.RVA) != Entry->Enabled.end()) continue;
++      Generation = Entry->Generation;
++    }
++    std::vector<uint8_t> Bytes(Seg.FileSize);
++    {
++      auto Lock = FEXCore::GuardSignalDeferringSection<std::shared_lock>(Tracking.Mutex, Thread);
++      if (!ELFRangeMapped(Tracking, Start, End - Start, true)) continue;
++      if (Seg.FileSize && !FEXCore::Utils::FaultSafeRead::Copy(Bytes.data(), reinterpret_cast<const void*>(Start), Seg.FileSize)) continue;
++    }
++    if (FEX::PECodeCache::ELFHash(Bytes) != Seg.CanonicalHash) continue;
++    auto Backing = GetStaticBackingFile(Entry->Root, Entry->Manifest.FileId, Entry->Manifest.Name);
++    if (!Backing) continue;
++    std::lock_guard Lock(_SyscallHandler->StaticCodeCacheMutex);
++    if (!Entry->Active || Entry->Generation != Generation) continue;
++    if (std::find(Entry->Enabled.begin(), Entry->Enabled.end(), Seg.RVA) != Entry->Enabled.end()) continue;
++    if (!Entry->Cache) {
++      auto Info = std::make_unique<FEXCore::ExecutableFileInfo>();
++      Info->FileId = Entry->Manifest.FileId;
++      Info->Filename = Entry->Manifest.Name.c_str();
++      Info->MappedSize = Entry->Size;
++      for (const auto& Rel : Entry->Manifest.Relocations) Info->Relocations[Rel.RVA] = Rel.Type;
++      auto Cache = Thread->CTX->GetCodeCache().LoadCache(std::span {Backing->Data, Backing->Size}, *Info, Entry->Base);
++      if (!Cache) continue;
++      Entry->FileInfo = std::move(Info);
++      Entry->Cache = std::move(Cache);
++      {
++        auto VMALock = FEXCore::GuardSignalDeferringSection(Tracking.Mutex, Thread);
++        Thread->CTX->GetCodeCache().RegisterMappedCodeBuffer(*Entry->Cache);
++        RegisterStaticHostCache(*Entry->Cache);
++      }
++    }
++    size_t InstalledBlocks = 0;
++    Thread->CTX->GetCodeCache().EnableLoadedSection(Thread, *Entry->Cache,
++      FEXCore::ExecutableFileSectionInfo {*Entry->FileInfo, Entry->Base, Start, End}, &InstalledBlocks);
++    Entry->Enabled.push_back(Seg.RVA);
++    RegisterStaticSection(ELFSections, Entry->Base, Start, End, Entry->FileInfo.get(), &Entry->Active);
++    if (Entry->Stats) {
++      std::lock_guard StatsLock(FEXCore::PEPoCStats::Get().Mutex);
++      Entry->Stats->CacheLoaded = true;
++      Entry->Stats->RejectReason.clear();
++      ++Entry->Stats->SectionsEnabled;
++      Entry->Stats->BlocksCount = Entry->Cache->NumBlocks;
++      Entry->Stats->InstalledBlocks += InstalledBlocks;
++    }
++  }
++}
++
++static const auto& ELFStaticManifests() {
++  std::lock_guard Lock(_SyscallHandler->StaticCodeCacheMutex);
++  static const auto Manifests = [] {
++    std::vector<std::pair<std::string, FEX::PECodeCache::ELFManifest>> Result;
++    for (const auto& Root : StaticCacheRoots()) {
++      std::error_code Error;
++      auto Dir = std::filesystem::path(Root) / "elf-manifest";
++      for (std::filesystem::directory_iterator It(Dir, Error), End; !Error && It != End; It.increment(Error)) {
++        if (It->path().extension() != ".manifest") continue;
++        FEX::PECodeCache::ELFManifest Manifest;
++        if (FEX::PECodeCache::ReadELFManifest(It->path().string(), Manifest)) Result.emplace_back(Root, std::move(Manifest));
++      }
++    }
++    return Result;
++  }();
++  return Manifests;
++}
++
++static void RecordExecutableELFMapping(FEXCore::Core::InternalThreadState* Thread, VMATracking::VMATracking& Tracking,
++                                       uintptr_t Addr, uint64_t Length, uint64_t Offset = 0, bool ProbeExisting = true,
++                                       const char* Trigger = "mmap") {
++  if (!Thread || !FEXCore::PEPoCStats::StaticCacheEnabled() || !Length || Length > UINTPTR_MAX - Addr) return;
++  const auto& Manifests = ELFStaticManifests();
++  if (Manifests.empty()) return;
++  const uint64_t RuntimeFingerprint = FEX::PECodeCache::ComputeCodegenFingerprint(Thread->CTX->GetHostFeatures());
++  if (ProbeExisting) {
++    static std::atomic<pid_t> ProbedPID {};
++    const pid_t PID = getpid();
++    pid_t Previous = ProbedPID.load(std::memory_order_relaxed);
++    if (Previous != PID && ProbedPID.compare_exchange_strong(Previous, PID, std::memory_order_relaxed)) {
++      std::vector<std::pair<uintptr_t, uint64_t>> Ranges;
++      {
++        auto Lock = FEXCore::GuardSignalDeferringSection<std::shared_lock>(Tracking.Mutex, Thread);
++        for (const auto& [Base, VMA] : Tracking.VMAs) {
++          if (VMA.Prot.Readable && VMA.Prot.Executable && !VMA.Prot.Writable) Ranges.emplace_back(Base, VMA.Length);
++        }
++      }
++      for (auto [Base, Size] : Ranges) RecordExecutableELFMapping(Thread, Tracking, Base, Size, 0, false);
++    }
++  }
++  std::unique_lock RuntimeGuard(_SyscallHandler->StaticCodeCacheMutex);
++  auto Lock = FEXCore::GuardSignalDeferringSection<std::shared_lock>(Tracking.Mutex, Thread);
++  const uintptr_t Floor = Addr > (512ULL << 20) ? Addr - (512ULL << 20) : 0;
++  std::vector<uintptr_t> Candidates {Addr & FEXCore::Utils::FEX_PAGE_MASK};
++  if (Offset <= Addr && Addr - Offset >= Floor) Candidates.push_back((Addr - Offset) & FEXCore::Utils::FEX_PAGE_MASK);
++  for (auto It = Tracking.VMAs.lower_bound(Floor); It != Tracking.VMAs.end() && It->first <= Addr; ++It) {
++    if (It->second.Prot.Readable) Candidates.push_back(It->first);
++  }
++  std::sort(Candidates.begin(), Candidates.end(), std::greater<>());
++  Candidates.erase(std::unique(Candidates.begin(), Candidates.end()), Candidates.end());
++  for (const auto Base : Candidates) {
++    Elf64_Ehdr H {};
++    if (!ELFRangeMapped(Tracking, Base, sizeof(H), false) ||
++        !FEXCore::Utils::FaultSafeRead::Copy(&H, reinterpret_cast<const void*>(Base), sizeof(H)) ||
++        std::memcmp(H.e_ident, ELFMAG, SELFMAG) || H.e_ident[EI_CLASS] != ELFCLASS64 || H.e_ident[EI_DATA] != ELFDATA2LSB ||
++        H.e_machine != EM_X86_64 || (H.e_type != ET_DYN && H.e_type != ET_EXEC) || H.e_phentsize != sizeof(Elf64_Phdr) ||
++        !H.e_phnum || H.e_phnum > 128 || H.e_phoff > (1U << 20) || H.e_phoff > UINTPTR_MAX - Base) continue;
++    const auto Table = Base + H.e_phoff;
++    std::vector<Elf64_Phdr> Headers(H.e_phnum);
++    const auto TableSize = Headers.size() * sizeof(Elf64_Phdr);
++    if (!ELFRangeMapped(Tracking, Table, TableSize, false) ||
++        !FEXCore::Utils::FaultSafeRead::Copy(Headers.data(), reinterpret_cast<const void*>(Table), TableSize)) continue;
++    uint64_t Min = UINT64_MAX, Max = 0;
++    bool Valid = true;
++    for (const auto& P : Headers) {
++      if (P.p_type != PT_LOAD) continue;
++      if ((P.p_flags & (PF_W | PF_X)) == (PF_W | PF_X) || P.p_filesz > P.p_memsz || P.p_vaddr > UINT64_MAX - P.p_memsz) { Valid = false; break; }
++      Min = std::min(Min, P.p_vaddr & uint64_t(FEXCore::Utils::FEX_PAGE_MASK));
++      Max = std::max(Max, P.p_vaddr + P.p_memsz);
++    }
++    if (!Valid || Min == UINT64_MAX || Max > UINT64_MAX - (FEXCore::Utils::FEX_PAGE_SIZE - 1)) continue;
++    Max = FEXCore::AlignUp(Max, FEXCore::Utils::FEX_PAGE_SIZE);
++    if (Max <= Min || Max - Min > (512ULL << 20) || Max - Min > UINTPTR_MAX - Base) continue;
++    bool HeaderLoad = false;
++    std::vector<FEX::PECodeCache::ELFSegment> Segments;
++    for (const auto& P : Headers) {
++      if (P.p_type != PT_LOAD) continue;
++      if (P.p_offset == 0 && (P.p_vaddr & uint64_t(FEXCore::Utils::FEX_PAGE_MASK)) == Min) HeaderLoad = true;
++      if (P.p_flags & PF_X) Segments.push_back({uint32_t(P.p_vaddr - Min), uint32_t(P.p_filesz), uint32_t(P.p_memsz), 0});
++    }
++    if (!HeaderLoad || Addr < Base || Addr - Base >= Max - Min) continue;
++    for (const auto& [Root, Manifest] : Manifests) {
++      if (Manifest.Fingerprint != RuntimeFingerprint ||
++          Manifest.Type != H.e_type || Manifest.MinVAddr != Min || Manifest.TotalSpan != Max - Min || Manifest.Segments.size() != Segments.size()) continue;
++      bool Match = true;
++      for (size_t I = 0; I < Segments.size(); ++I) {
++        const auto& A = Segments[I]; const auto& B = Manifest.Segments[I];
++        if (A.RVA != B.RVA || A.FileSize != B.FileSize || A.MemSize != B.MemSize) { Match = false; break; }
++      }
++      if (!Match) continue;
++      // Metadata alone is not an identity: require at least one currently mapped
++      // executable segment to match before binding this image to a manifest.
++      bool Verified = false;
++      for (const auto& Seg : Manifest.Segments) {
++        const auto Start = Base + Seg.RVA;
++        const auto End = Base + FEXCore::AlignUp(uint64_t(Seg.RVA) + Seg.MemSize, FEXCore::Utils::FEX_PAGE_SIZE);
++        if (End <= Start || !ELFRangeMapped(Tracking, Start, End - Start, true)) continue;
++        std::vector<uint8_t> Bytes(Seg.FileSize);
++        if ((Seg.FileSize == 0 || FEXCore::Utils::FaultSafeRead::Copy(Bytes.data(), reinterpret_cast<const void*>(Start), Seg.FileSize)) &&
++            FEX::PECodeCache::ELFHash(Bytes) == Seg.CanonicalHash) {
++          Verified = true;
++          break;
++        }
++      }
++      if (!Verified) continue;
++      std::shared_ptr<ELFRuntimeEntry> Entry;
++      {
++        auto& Entries = ELFRuntimeEntries();
++        auto It = std::find_if(Entries.begin(), Entries.end(), [Base](const auto& E) { return E->Active && E->Base == Base; });
++        if (It != Entries.end()) Entry = *It;
++        else {
++          Entry = std::make_shared<ELFRuntimeEntry>();
++          Entry->Base = Base; Entry->Size = Max - Min; Entry->HeaderSize = std::max<uint64_t>(sizeof(H), H.e_phoff + TableSize);
++          Entry->Root = Root; Entry->Manifest = Manifest;
++          if (FEXCore::PEPoCStats::Enabled()) {
++            auto Module = std::make_shared<FEXCore::PEPoCStats::Module>();
++            Module->Format = "elf"; Module->Name = Manifest.Name; Module->FileId = Manifest.FileId;
++            Module->RuntimeBase = Entry->Base; Module->SizeOfImage = Entry->Size; Module->Trigger = Trigger;
++            auto& Registry = FEXCore::PEPoCStats::Get();
++            std::lock_guard Guard(Registry.Mutex);
++            Registry.Modules.push_back(Module);
++            Entry->Stats = std::move(Module);
++          }
++          Entries.push_back(Entry);
++        }
++      }
++      Lock.lock.unlock();
++      RuntimeGuard.unlock();
++      LoadELFSections(Thread, Tracking, Entry);
++      return;
++    }
++  }
++}
++
++static void DetachExecutableELFMapping(uintptr_t Addr, uint64_t Length, bool IncludeHeader,
++                                       std::vector<std::pair<uintptr_t, uint64_t>>& Invalidations) {
++  if (!Length) return;
++  const auto End = Length > UINTPTR_MAX - Addr ? UINTPTR_MAX : Addr + Length;
++  for (const auto& Entry : ELFRuntimeEntries()) {
++    if (!Entry->Active) continue;
++    auto Overlaps = [&](uintptr_t Start, uint64_t Size) { return Start < End && Addr < Start + Size; };
++    bool Affected = IncludeHeader && Overlaps(Entry->Base, Entry->HeaderSize);
++    for (const auto& Seg : Entry->Manifest.Segments) {
++      auto Size = FEXCore::AlignUp(uint64_t(Seg.RVA) + Seg.MemSize, FEXCore::Utils::FEX_PAGE_SIZE) - Seg.RVA;
++      Affected |= Overlaps(Entry->Base + Seg.RVA, Size);
++    }
++    if (!Affected) continue;
++    Entry->Active.store(false, std::memory_order_release);
++    ++Entry->Generation;
++    if (Entry->Stats) {
++      std::lock_guard StatsLock(FEXCore::PEPoCStats::Get().Mutex);
++      Entry->Stats->Active = false;
++    }
++    for (const auto& Seg : Entry->Manifest.Segments) {
++      auto Size = FEXCore::AlignUp(uint64_t(Seg.RVA) + Seg.MemSize, FEXCore::Utils::FEX_PAGE_SIZE) - Seg.RVA;
++      Invalidations.emplace_back(Entry->Base + Seg.RVA, Size);
++    }
++  }
++}
++
++// Caller holds StaticCodeCacheMutex across the mapping change and invalidation.
++static void DetachExecutablePEMapping(uintptr_t Addr, uint64_t Length, bool IncludeHeader,
++                                      std::vector<std::pair<uintptr_t, uint64_t>>& Invalidations) {
++  if (!Length) return;
++  const auto End = Length > UINTPTR_MAX - Addr ? UINTPTR_MAX : Addr + Length;
++  for (auto& Entry : PERuntimeEntries()) {
++    if (!Entry->Active) continue;
++    auto Overlaps = [&](uintptr_t Start, uint64_t Size) {
++      return Start < End && Addr < Start + Size;
++    };
++    bool Affected = IncludeHeader && Overlaps(Entry->Base, Entry->HeaderSize);
++    for (auto [RVA, Size] : Entry->ExecutableSections) Affected |= Overlaps(Entry->Base + RVA, Size);
++    if (!Affected) continue;
++    ++Entry->Generation;
++    Entry->Active.store(false, std::memory_order_release);
++    for (auto [RVA, Size] : Entry->ExecutableSections) Invalidations.emplace_back(Entry->Base + RVA, Size);
++    if (Entry->Stats) {
++      std::lock_guard StatsLock(FEXCore::PEPoCStats::Get().Mutex);
++      Entry->Stats->Active = false;
++    }
++  }
++}
++
+ void* SyscallHandler::GuestMmap(bool Is64Bit, FEXCore::Core::InternalThreadState* Thread, void* addr, size_t length, int prot, int flags,
+                                 int fd, off_t offset) {
+   LOGMAN_THROW_A_FMT(Is64Bit || (length >> 32) == 0, "values must fit to 32 bits");
+@@ -399,6 +1011,10 @@ void* SyscallHandler::GuestMmap(bool Is64Bit, FEXCore::Core::InternalThreadState
+ 
+   std::optional<FEXCore::ExecutableFileSectionInfo> CachedSection;
+   bool PendingResourceDeletion;
++  std::vector<std::pair<uintptr_t, uint64_t>> PEInvalidations;
++
++  std::unique_lock StaticLock(StaticCodeCacheMutex, std::defer_lock);
++  if (flags & MAP_FIXED) StaticLock.lock();
+ 
+   {
+     // NOTE: Frontend calls this with a nullptr Thread during initialization, but
+@@ -420,11 +1036,17 @@ void* SyscallHandler::GuestMmap(bool Is64Bit, FEXCore::Core::InternalThreadState
+       }
+     }
+ 
++    if (flags & MAP_FIXED) {
++      DetachExecutablePEMapping(Result, Size, true, PEInvalidations);
++      DetachExecutableELFMapping(Result, Size, true, PEInvalidations);
++    }
+     LateMetadata = TrackMmap(Thread, Result, length, prot, flags, fd, offset, CachedSection);
+     PendingResourceDeletion = VMATracking.HasPendingResourceDeletions();
+   }
+ 
++  for (auto [Base, Length] : PEInvalidations) TM.InvalidateGuestCodeRange(Thread, Base, Length);
+   InvalidateCodeRangeIfNecessary(Thread, Result, Size, PendingResourceDeletion);
++  if (StaticLock.owns_lock()) StaticLock.unlock();
+ 
+   if (LateMetadata) {
+     auto CodeInvalidationlk = FEXCore::GuardSignalDeferringSectionWithFallback(CTX->GetCodeInvalidationMutex(), Thread);
+@@ -436,6 +1058,10 @@ void* SyscallHandler::GuestMmap(bool Is64Bit, FEXCore::Core::InternalThreadState
+       Thread, *static_cast<const VMATracking::ExecutableFileState&>(CachedSection->FileInfo).MappedCache, *CachedSection);
+   }
+ 
++  if ((prot & PROT_EXEC) && !(prot & PROT_WRITE)) {
++    RecordExecutablePEMapping(Thread, VMATracking, Result, Size, "mmap");
++    RecordExecutableELFMapping(Thread, VMATracking, Result, Size, offset >= 0 ? uint64_t(offset) : 0);
++  }
+   return reinterpret_cast<void*>(Result);
+ }
+ 
+@@ -446,6 +1072,9 @@ uint64_t SyscallHandler::GuestMunmap(bool Is64Bit, FEXCore::Core::InternalThread
+   uint64_t Result;
+   uint64_t Size = FEXCore::AlignUp(length, FEXCore::Utils::FEX_PAGE_SIZE);
+   bool PendingResourceDeletion;
++  std::vector<std::pair<uintptr_t, uint64_t>> PEInvalidations;
++
++  std::unique_lock StaticLock(StaticCodeCacheMutex);
+ 
+   {
+     // Frontend calls this with nullptr Thread during initialization.
+@@ -478,9 +1107,13 @@ uint64_t SyscallHandler::GuestMunmap(bool Is64Bit, FEXCore::Core::InternalThread
+       }
+     }
+     TrackMunmap(Thread, addr, length);
++    DetachExecutablePEMapping(reinterpret_cast<uintptr_t>(addr), Size, true, PEInvalidations);
++    DetachExecutableELFMapping(reinterpret_cast<uintptr_t>(addr), Size, true, PEInvalidations);
+     PendingResourceDeletion = VMATracking.HasPendingResourceDeletions();
+   }
++  for (auto [Base, Length] : PEInvalidations) TM.InvalidateGuestCodeRange(Thread, Base, Length);
+   InvalidateCodeRangeIfNecessary(Thread, reinterpret_cast<uint64_t>(addr), Size, PendingResourceDeletion);
++  if (StaticLock.owns_lock()) StaticLock.unlock();
+ 
+   if (length) {
+     auto CodeInvalidationlk = FEXCore::GuardSignalDeferringSectionWithFallback(CTX->GetCodeInvalidationMutex(), Thread);
+@@ -493,6 +1126,10 @@ uint64_t SyscallHandler::GuestMunmap(bool Is64Bit, FEXCore::Core::InternalThread
+ uint64_t SyscallHandler::GuestMremap(bool Is64Bit, FEXCore::Core::InternalThreadState* Thread, void* old_address, size_t old_size,
+                                      size_t new_size, int flags, void* new_address) {
+   uint64_t Result {};
++  std::vector<std::pair<uintptr_t, uint64_t>> PEInvalidations;
++  bool ProbeExecutable = false;
++
++  std::unique_lock StaticLock(StaticCodeCacheMutex);
+ 
+   {
+     auto lk = FEXCore::GuardSignalDeferringSection(VMATracking.Mutex, Thread);
+@@ -507,10 +1144,28 @@ uint64_t SyscallHandler::GuestMremap(bool Is64Bit, FEXCore::Core::InternalThread
+         return Result;
+       }
+     }
+-    TrackMremap(Thread, reinterpret_cast<uint64_t>(old_address), old_size, new_size, flags, Result);
++    const auto Old = reinterpret_cast<uintptr_t>(old_address);
++    if (Result != Old || new_size < old_size) {
++      DetachExecutablePEMapping(Old, old_size, true, PEInvalidations);
++      DetachExecutableELFMapping(Old, old_size, true, PEInvalidations);
++    }
++    if (flags & MREMAP_FIXED) {
++      DetachExecutablePEMapping(Result, new_size, true, PEInvalidations);
++      DetachExecutableELFMapping(Result, new_size, true, PEInvalidations);
++    }
++    TrackMremap(Thread, Old, old_size, new_size, flags, Result);
++    auto Entry = VMATracking.FindVMAEntry(Result);
++    ProbeExecutable = Entry != VMATracking.VMAs.end() && Entry->second.Prot.Readable &&
++                      Entry->second.Prot.Executable && !Entry->second.Prot.Writable;
+   }
+ 
++  for (auto [Base, Length] : PEInvalidations) TM.InvalidateGuestCodeRange(Thread, Base, Length);
+   InvalidateCodeRangeIfNecessaryOnRemap(Thread, reinterpret_cast<uint64_t>(old_address), Result, old_size, new_size);
++  if (StaticLock.owns_lock()) StaticLock.unlock();
++  if (ProbeExecutable) {
++    RecordExecutablePEMapping(Thread, VMATracking, Result, new_size, "mremap");
++    RecordExecutableELFMapping(Thread, VMATracking, Result, new_size, 0, true, "mremap");
++  }
+   return Result;
+ }
+ 
+@@ -570,6 +1225,9 @@ int SyscallHandler::OpenCodeMapFile() {
+ 
+ uint64_t SyscallHandler::GuestMprotect(FEXCore::Core::InternalThreadState* Thread, void* addr, size_t len, int prot) {
+   uint64_t Result {};
++  std::vector<std::pair<uintptr_t, uint64_t>> PEInvalidations;
++
++  std::unique_lock StaticLock(StaticCodeCacheMutex);
+ 
+   {
+     auto lk = FEXCore::GuardSignalDeferringSection(VMATracking.Mutex, Thread);
+@@ -600,6 +1258,8 @@ uint64_t SyscallHandler::GuestMprotect(FEXCore::Core::InternalThreadState* Threa
+       return -errno;
+     }
+ 
++    DetachExecutablePEMapping(reinterpret_cast<uintptr_t>(addr), len, false, PEInvalidations);
++    DetachExecutableELFMapping(reinterpret_cast<uintptr_t>(addr), len, false, PEInvalidations);
+     TrackMprotect(Thread, addr, len, prot);
+ 
+     for (auto Page : UnlockedCode) {
+@@ -607,7 +1267,9 @@ uint64_t SyscallHandler::GuestMprotect(FEXCore::Core::InternalThreadState* Threa
+     }
+   }
+ 
++  for (auto [Base, Length] : PEInvalidations) TM.InvalidateGuestCodeRange(Thread, Base, Length);
+   InvalidateCodeRangeIfNecessary(Thread, reinterpret_cast<uint64_t>(addr), len, false);
++  if (StaticLock.owns_lock()) StaticLock.unlock();
+ 
+   // Prepare for delayed code cache load after ld/Wine is done applying relocations.
+   // Hooking into mprotect is a reliable heuristic that matches behavior of ld (for ELF) and Wine (for PE).
+@@ -639,6 +1301,10 @@ uint64_t SyscallHandler::GuestMprotect(FEXCore::Core::InternalThreadState* Threa
+     }
+   }
+ 
++  if (!(prot & PROT_WRITE) && (prot & PROT_EXEC)) {
++    RecordExecutablePEMapping(Thread, VMATracking, reinterpret_cast<uintptr_t>(addr), len, "mprotect");
++    RecordExecutableELFMapping(Thread, VMATracking, reinterpret_cast<uintptr_t>(addr), len, 0, true, "mprotect");
++  }
+   return Result;
+ }
+ 
+@@ -646,6 +1312,9 @@ uint64_t SyscallHandler::GuestShmat(bool Is64Bit, FEXCore::Core::InternalThreadS
+   uint64_t Result;
+   uint64_t Length;
+   bool PendingResourceDeletion;
++  std::vector<std::pair<uintptr_t, uint64_t>> PEInvalidations;
++  std::unique_lock StaticLock(StaticCodeCacheMutex, std::defer_lock);
++  if (shmflg & SHM_REMAP) StaticLock.lock();
+ 
+   {
+     auto lk = FEXCore::GuardSignalDeferringSection(VMATracking.Mutex, Thread);
+@@ -669,10 +1338,15 @@ uint64_t SyscallHandler::GuestShmat(bool Is64Bit, FEXCore::Core::InternalThreadS
+     LOGMAN_THROW_A_FMT(res != -1, "shmctl IPC_STAT failed");
+ 
+     Length = stat.shm_segsz;
++    if (shmflg & SHM_REMAP) {
++      DetachExecutablePEMapping(Result, Length, true, PEInvalidations);
++      DetachExecutableELFMapping(Result, Length, true, PEInvalidations);
++    }
+     TrackShmat(Thread, shmid, Result, shmflg, Length);
+     PendingResourceDeletion = VMATracking.HasPendingResourceDeletions();
+   }
+ 
++  for (auto [Base, Size] : PEInvalidations) TM.InvalidateGuestCodeRange(Thread, Base, Size);
+   InvalidateCodeRangeIfNecessary(Thread, Result, Length, PendingResourceDeletion);
+   return Result;
+ }
+@@ -681,6 +1355,8 @@ uint64_t SyscallHandler::GuestShmdt(bool Is64Bit, FEXCore::Core::InternalThreadS
+   uint64_t Result;
+   uint64_t Length;
+   bool PendingResourceDeletion;
++  std::vector<std::pair<uintptr_t, uint64_t>> PEInvalidations;
++  std::lock_guard StaticLock(StaticCodeCacheMutex);
+   {
+     auto lk = FEXCore::GuardSignalDeferringSection(VMATracking.Mutex, Thread);
+     if (Is64Bit) {
+@@ -696,9 +1372,12 @@ uint64_t SyscallHandler::GuestShmdt(bool Is64Bit, FEXCore::Core::InternalThreadS
+     }
+ 
+     Length = TrackShmdt(Thread, reinterpret_cast<uintptr_t>(shmaddr));
++    DetachExecutablePEMapping(reinterpret_cast<uintptr_t>(shmaddr), Length, true, PEInvalidations);
++    DetachExecutableELFMapping(reinterpret_cast<uintptr_t>(shmaddr), Length, true, PEInvalidations);
+     PendingResourceDeletion = VMATracking.HasPendingResourceDeletions();
+   }
+ 
++  for (auto [Base, Size] : PEInvalidations) TM.InvalidateGuestCodeRange(Thread, Base, Size);
+   InvalidateCodeRangeIfNecessary(Thread, reinterpret_cast<uintptr_t>(shmaddr), Length, PendingResourceDeletion);
+   return Result;
+ }

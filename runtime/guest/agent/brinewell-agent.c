@@ -67,8 +67,7 @@ static int game_frame_socket(void) {
     return fd;
 }
 
-// Only frame the existing protocol here; source selection and measurements
-// belong to the host. Never relay arbitrary progress commands from this socket.
+// Relay only the recognized protocols, not arbitrary progress commands.
 #define GAME_FRAME_MESSAGE_MAX 4096
 #define GAME_FRAME_BATCH_MAX 128
 
@@ -121,20 +120,89 @@ static int valid_game_frame(const char *data, size_t length) {
     return pos == length && total == fields[6];
 }
 
+// Accept printable UTF-8, rejecting controls, overlong sequences and surrogates.
+static int valid_progress_utf8(const unsigned char *p, size_t length) {
+    for (size_t i = 0; i < length;) {
+        unsigned c = p[i++];
+        if (c >= 0x20 && c <= 0x7e) continue;
+        unsigned count, value, minimum;
+        if (c >= 0xc2 && c <= 0xdf) { count = 1; value = c & 31; minimum = 0x80; }
+        else if (c >= 0xe0 && c <= 0xef) { count = 2; value = c & 15; minimum = 0x800; }
+        else if (c >= 0xf0 && c <= 0xf4) { count = 3; value = c & 7; minimum = 0x10000; }
+        else return 0;
+        if (i + count > length) return 0;
+        while (count--) {
+            c = p[i++];
+            if ((c & 0xc0) != 0x80) return 0;
+            value = (value << 6) | (c & 63);
+        }
+        if (value < minimum || value > 0x10ffff ||
+            (value >= 0xd800 && value <= 0xdfff) ||
+            (value >= 0x80 && value <= 0x9f)) return 0;
+    }
+    return 1;
+}
+
+static int valid_precompile(const char *data, size_t length) {
+    const char prefix[] = "fex-precompile ";
+    size_t start = sizeof(prefix) - 1;
+    return length > start + 1 && length <= 1024 &&
+        !memcmp(data, prefix, start) && data[start] == '{' && data[length - 1] == '}' &&
+        valid_progress_utf8((const unsigned char *)data + start, length - start);
+}
+
+// Terminal events must survive a brief full virtio buffer. Keep the port
+// nonblocking and bound the wait so a disconnected host cannot hang the agent.
+static int write_terminal(int fd, const char *data, size_t length) {
+    struct timespec start, now;
+    if (clock_gettime(CLOCK_MONOTONIC, &start) != 0) return -1;
+    while (length) {
+        ssize_t n = write(fd, data, length);
+        if (n > 0) { data += n; length -= (size_t)n; continue; }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) return -1;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return -1;
+        long elapsed = (now.tv_sec - start.tv_sec) * 1000 +
+                       (now.tv_nsec - start.tv_nsec) / 1000000;
+        if (elapsed >= 1000) return -1;
+        struct pollfd out = { .fd = fd, .events = POLLOUT };
+        int ready = poll(&out, 1, (int)(1000 - elapsed));
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0 || (out.revents & (POLLERR | POLLHUP | POLLNVAL))) return -1;
+    }
+    return 0;
+}
+
 static void relay_game_frame(int socket_fd, int progress_fd, int *interrupted) {
-    char data[GAME_FRAME_MESSAGE_MAX];
-    struct iovec buffer = { .iov_base = data, .iov_len = sizeof(data) };
+    char data[GAME_FRAME_MESSAGE_MAX + 1];
+    struct iovec buffer = { .iov_base = data, .iov_len = GAME_FRAME_MESSAGE_MAX };
     struct msghdr message = { .msg_iov = &buffer, .msg_iovlen = 1 };
     ssize_t length = recvmsg(socket_fd, &message, MSG_DONTWAIT);
-    if (length <= 0 || (message.msg_flags & MSG_TRUNC)
-        || !valid_game_frame(data, (size_t)length)) return;
-    // Both descriptors are nonblocking. Drop samples under backpressure, and
-    // separate any interrupted write before the next complete line.
+    if (length <= 0 || (message.msg_flags & MSG_TRUNC)) return;
+    bool precompile = valid_precompile(data, (size_t)length);
+    if (!precompile && !valid_game_frame(data, (size_t)length)) return;
+    data[length] = 0;
+    bool terminal = precompile && (strstr(data, "\"phase\":\"done\"") ||
+                                    strstr(data, "\"phase\":\"cancelled\"") ||
+                                    strstr(data, "\"phase\":\"failed\""));
+    if (precompile) data[length++] = '\n';
+    // Separate any interrupted write before the next complete line.
     if (*interrupted) {
-        if (write(progress_fd, "\n", 1) != 1) return;
+        if (terminal ? write_terminal(progress_fd, "\n", 1) != 0 :
+                       write(progress_fd, "\n", 1) != 1) {
+            if (terminal) fprintf(stderr, "brinewell-agent: terminal progress relay timed out\n");
+            return;
+        }
         *interrupted = 0;
     }
-    if (write(progress_fd, data, (size_t)length) != length) *interrupted = 1;
+    if (terminal) {
+        if (write_terminal(progress_fd, data, (size_t)length) != 0) {
+            *interrupted = 1;
+            fprintf(stderr, "brinewell-agent: terminal progress relay failed: %s\n", strerror(errno));
+        }
+    } else if (write(progress_fd, data, (size_t)length) != length) {
+        *interrupted = 1;
+    }
 }
 
 static int run_progress(void) {
