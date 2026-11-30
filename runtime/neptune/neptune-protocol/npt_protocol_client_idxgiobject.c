@@ -126,6 +126,7 @@ npt_idxgiobject_default_GetParent(void *self, const IID * riid, void ** ppParent
     if (ppParent)
         ppParent = (void **)&_raw_ppParent;
     HRESULT _ret = npt_call_IDXGIObject_GetParent(npt_com_self_ring(self),npt_com_self_id(self),riid,ppParent,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -135,11 +136,23 @@ npt_idxgiobject_default_GetParent(void *self, const IID * riid, void ** ppParent
                 npt_com_self_device(self), &_refs[_ref_i], riid);
         else
             *_orig_ppParent = NULL;
-        if (*_orig_ppParent)
-            npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIObject, NPT_METHOD_IDXGIObject_GetParent), riid,
-                               *_orig_ppParent);
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppParent)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppParent) {
+            if (*_orig_ppParent) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppParent;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppParent = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
+    if (_orig_ppParent && *_orig_ppParent)
+        npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIObject, NPT_METHOD_IDXGIObject_GetParent), riid, *_orig_ppParent);
     return _ret;
 }
 

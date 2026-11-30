@@ -44,13 +44,12 @@ npt_sizeof_ID3D12VirtualizationGuestDevice_ShareWithHost(const ID3D12DeviceChild
 }
 
 static inline void
-npt_encode_ID3D12VirtualizationGuestDevice_ShareWithHost(struct npt_cs_encoder *enc,
+npt_encode_ID3D12VirtualizationGuestDevice_ShareWithHost_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                          uint32_t cmd_flags,
                                                          npt_object_id object_id,
                                                          ID3D12DeviceChild * pObject,
                                                          HANDLE * pHandle)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12VirtualizationGuestDevice_ShareWithHost(pObject,pHandle);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12VirtualizationGuestDevice,
                                  NPT_METHOD_ID3D12VirtualizationGuestDevice_ShareWithHost),
@@ -61,6 +60,21 @@ npt_encode_ID3D12VirtualizationGuestDevice_ShareWithHost(struct npt_cs_encoder *
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_com_handle(enc, npt_object_get_id(pObject));
 /* skip pHandle (output only) */
+}
+
+static inline void
+npt_encode_ID3D12VirtualizationGuestDevice_ShareWithHost(struct npt_cs_encoder *enc,
+                                                         uint32_t cmd_flags,
+                                                         npt_object_id object_id,
+                                                         ID3D12DeviceChild * pObject,
+                                                         HANDLE * pHandle)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12VirtualizationGuestDevice_ShareWithHost(pObject,pHandle);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12VirtualizationGuestDevice_ShareWithHost_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pObject, pHandle);
 }
 
 static inline size_t
@@ -118,23 +132,41 @@ npt_submit_ID3D12VirtualizationGuestDevice_ShareWithHost(struct npt_ring *ring,
                                                          struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12VirtualizationGuestDevice_ShareWithHost(pObject,pHandle);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12VirtualizationGuestDevice_ShareWithHost_reply(pObject,pHandle)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12VirtualizationGuestDevice_ShareWithHost(enc, cmd_flags, object_id, pObject, pHandle);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12VirtualizationGuestDevice_ShareWithHost(pObject,pHandle);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12VirtualizationGuestDevice_ShareWithHost_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pObject, pHandle);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12VirtualizationGuestDevice_ShareWithHost: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -194,14 +226,13 @@ npt_sizeof_ID3D12VirtualizationGuestDevice_CreateFenceFd(const ID3D12Fence * pFe
 }
 
 static inline void
-npt_encode_ID3D12VirtualizationGuestDevice_CreateFenceFd(struct npt_cs_encoder *enc,
+npt_encode_ID3D12VirtualizationGuestDevice_CreateFenceFd_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                          uint32_t cmd_flags,
                                                          npt_object_id object_id,
                                                          ID3D12Fence * pFence,
                                                          UINT64 FenceValue,
                                                          int * pFenceFd)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12VirtualizationGuestDevice_CreateFenceFd(pFence,FenceValue,pFenceFd);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12VirtualizationGuestDevice,
                                  NPT_METHOD_ID3D12VirtualizationGuestDevice_CreateFenceFd),
@@ -213,6 +244,22 @@ npt_encode_ID3D12VirtualizationGuestDevice_CreateFenceFd(struct npt_cs_encoder *
     npt_encode_com_handle(enc, npt_object_get_id(pFence));
     npt_encode_UINT64(enc, &FenceValue);
 /* skip pFenceFd (output only) */
+}
+
+static inline void
+npt_encode_ID3D12VirtualizationGuestDevice_CreateFenceFd(struct npt_cs_encoder *enc,
+                                                         uint32_t cmd_flags,
+                                                         npt_object_id object_id,
+                                                         ID3D12Fence * pFence,
+                                                         UINT64 FenceValue,
+                                                         int * pFenceFd)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12VirtualizationGuestDevice_CreateFenceFd(pFence,FenceValue,pFenceFd);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12VirtualizationGuestDevice_CreateFenceFd_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pFence, FenceValue, pFenceFd);
 }
 
 static inline size_t
@@ -271,23 +318,41 @@ npt_submit_ID3D12VirtualizationGuestDevice_CreateFenceFd(struct npt_ring *ring,
                                                          struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12VirtualizationGuestDevice_CreateFenceFd(pFence,FenceValue,pFenceFd);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12VirtualizationGuestDevice_CreateFenceFd_reply(pFence,FenceValue,pFenceFd)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12VirtualizationGuestDevice_CreateFenceFd(enc, cmd_flags, object_id, pFence, FenceValue, pFenceFd);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12VirtualizationGuestDevice_CreateFenceFd(pFence,FenceValue,pFenceFd);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12VirtualizationGuestDevice_CreateFenceFd_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pFence, FenceValue, pFenceFd);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12VirtualizationGuestDevice_CreateFenceFd: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

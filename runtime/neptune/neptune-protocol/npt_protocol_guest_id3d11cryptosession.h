@@ -41,12 +41,11 @@ npt_sizeof_ID3D11CryptoSession_GetCryptoType(const GUID * pCryptoType)
 }
 
 static inline void
-npt_encode_ID3D11CryptoSession_GetCryptoType(struct npt_cs_encoder *enc,
+npt_encode_ID3D11CryptoSession_GetCryptoType_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                              uint32_t cmd_flags,
                                              npt_object_id object_id,
                                              GUID * pCryptoType)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11CryptoSession_GetCryptoType(pCryptoType);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11CryptoSession,
                                  NPT_METHOD_ID3D11CryptoSession_GetCryptoType),
@@ -56,6 +55,20 @@ npt_encode_ID3D11CryptoSession_GetCryptoType(struct npt_cs_encoder *enc,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pCryptoType (output only) */
+}
+
+static inline void
+npt_encode_ID3D11CryptoSession_GetCryptoType(struct npt_cs_encoder *enc,
+                                             uint32_t cmd_flags,
+                                             npt_object_id object_id,
+                                             GUID * pCryptoType)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11CryptoSession_GetCryptoType(pCryptoType);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11CryptoSession_GetCryptoType_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pCryptoType);
 }
 
 static inline size_t
@@ -107,23 +120,41 @@ npt_submit_ID3D11CryptoSession_GetCryptoType(struct npt_ring *ring,
                                              struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11CryptoSession_GetCryptoType(pCryptoType);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11CryptoSession_GetCryptoType_reply(pCryptoType)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11CryptoSession_GetCryptoType(enc, cmd_flags, object_id, pCryptoType);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11CryptoSession_GetCryptoType(pCryptoType);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11CryptoSession_GetCryptoType_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pCryptoType);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11CryptoSession_GetCryptoType: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -172,12 +203,11 @@ npt_sizeof_ID3D11CryptoSession_GetDecoderProfile(const GUID * pDecoderProfile)
 }
 
 static inline void
-npt_encode_ID3D11CryptoSession_GetDecoderProfile(struct npt_cs_encoder *enc,
+npt_encode_ID3D11CryptoSession_GetDecoderProfile_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                  uint32_t cmd_flags,
                                                  npt_object_id object_id,
                                                  GUID * pDecoderProfile)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11CryptoSession_GetDecoderProfile(pDecoderProfile);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11CryptoSession,
                                  NPT_METHOD_ID3D11CryptoSession_GetDecoderProfile),
@@ -187,6 +217,20 @@ npt_encode_ID3D11CryptoSession_GetDecoderProfile(struct npt_cs_encoder *enc,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pDecoderProfile (output only) */
+}
+
+static inline void
+npt_encode_ID3D11CryptoSession_GetDecoderProfile(struct npt_cs_encoder *enc,
+                                                 uint32_t cmd_flags,
+                                                 npt_object_id object_id,
+                                                 GUID * pDecoderProfile)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11CryptoSession_GetDecoderProfile(pDecoderProfile);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11CryptoSession_GetDecoderProfile_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDecoderProfile);
 }
 
 static inline size_t
@@ -238,23 +282,41 @@ npt_submit_ID3D11CryptoSession_GetDecoderProfile(struct npt_ring *ring,
                                                  struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11CryptoSession_GetDecoderProfile(pDecoderProfile);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11CryptoSession_GetDecoderProfile_reply(pDecoderProfile)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11CryptoSession_GetDecoderProfile(enc, cmd_flags, object_id, pDecoderProfile);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11CryptoSession_GetDecoderProfile(pDecoderProfile);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11CryptoSession_GetDecoderProfile_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDecoderProfile);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11CryptoSession_GetDecoderProfile: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -304,12 +366,11 @@ npt_sizeof_ID3D11CryptoSession_GetCertificateSize(const UINT * pCertificateSize)
 }
 
 static inline void
-npt_encode_ID3D11CryptoSession_GetCertificateSize(struct npt_cs_encoder *enc,
+npt_encode_ID3D11CryptoSession_GetCertificateSize_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                   uint32_t cmd_flags,
                                                   npt_object_id object_id,
                                                   UINT * pCertificateSize)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11CryptoSession_GetCertificateSize(pCertificateSize);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11CryptoSession,
                                  NPT_METHOD_ID3D11CryptoSession_GetCertificateSize),
@@ -319,6 +380,20 @@ npt_encode_ID3D11CryptoSession_GetCertificateSize(struct npt_cs_encoder *enc,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pCertificateSize (output only) */
+}
+
+static inline void
+npt_encode_ID3D11CryptoSession_GetCertificateSize(struct npt_cs_encoder *enc,
+                                                  uint32_t cmd_flags,
+                                                  npt_object_id object_id,
+                                                  UINT * pCertificateSize)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11CryptoSession_GetCertificateSize(pCertificateSize);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11CryptoSession_GetCertificateSize_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pCertificateSize);
 }
 
 static inline size_t
@@ -373,23 +448,41 @@ npt_submit_ID3D11CryptoSession_GetCertificateSize(struct npt_ring *ring,
                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11CryptoSession_GetCertificateSize(pCertificateSize);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11CryptoSession_GetCertificateSize_reply(pCertificateSize)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11CryptoSession_GetCertificateSize(enc, cmd_flags, object_id, pCertificateSize);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11CryptoSession_GetCertificateSize(pCertificateSize);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11CryptoSession_GetCertificateSize_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pCertificateSize);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11CryptoSession_GetCertificateSize: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -445,13 +538,12 @@ npt_sizeof_ID3D11CryptoSession_GetCertificate(const UINT CertificateSize,const B
 }
 
 static inline void
-npt_encode_ID3D11CryptoSession_GetCertificate(struct npt_cs_encoder *enc,
+npt_encode_ID3D11CryptoSession_GetCertificate_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                               uint32_t cmd_flags,
                                               npt_object_id object_id,
                                               UINT CertificateSize,
                                               BYTE * pCertificate)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11CryptoSession_GetCertificate(CertificateSize,pCertificate);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11CryptoSession,
                                  NPT_METHOD_ID3D11CryptoSession_GetCertificate),
@@ -462,6 +554,21 @@ npt_encode_ID3D11CryptoSession_GetCertificate(struct npt_cs_encoder *enc,
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT(enc, &CertificateSize);
 /* skip pCertificate (output only) */
+}
+
+static inline void
+npt_encode_ID3D11CryptoSession_GetCertificate(struct npt_cs_encoder *enc,
+                                              uint32_t cmd_flags,
+                                              npt_object_id object_id,
+                                              UINT CertificateSize,
+                                              BYTE * pCertificate)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11CryptoSession_GetCertificate(CertificateSize,pCertificate);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11CryptoSession_GetCertificate_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, CertificateSize, pCertificate);
 }
 
 static inline size_t
@@ -522,23 +629,41 @@ npt_submit_ID3D11CryptoSession_GetCertificate(struct npt_ring *ring,
                                               struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11CryptoSession_GetCertificate(CertificateSize,pCertificate);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11CryptoSession_GetCertificate_reply(CertificateSize,pCertificate)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11CryptoSession_GetCertificate(enc, cmd_flags, object_id, CertificateSize, pCertificate);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11CryptoSession_GetCertificate(CertificateSize,pCertificate);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11CryptoSession_GetCertificate_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, CertificateSize, pCertificate);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11CryptoSession_GetCertificate: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -593,12 +718,11 @@ npt_sizeof_ID3D11CryptoSession_GetCryptoSessionHandle(const HANDLE * pCryptoSess
 }
 
 static inline void
-npt_encode_ID3D11CryptoSession_GetCryptoSessionHandle(struct npt_cs_encoder *enc,
+npt_encode_ID3D11CryptoSession_GetCryptoSessionHandle_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                       uint32_t cmd_flags,
                                                       npt_object_id object_id,
                                                       HANDLE * pCryptoSessionHandle)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11CryptoSession_GetCryptoSessionHandle(pCryptoSessionHandle);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11CryptoSession,
                                  NPT_METHOD_ID3D11CryptoSession_GetCryptoSessionHandle),
@@ -608,6 +732,20 @@ npt_encode_ID3D11CryptoSession_GetCryptoSessionHandle(struct npt_cs_encoder *enc
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pCryptoSessionHandle (output only) */
+}
+
+static inline void
+npt_encode_ID3D11CryptoSession_GetCryptoSessionHandle(struct npt_cs_encoder *enc,
+                                                      uint32_t cmd_flags,
+                                                      npt_object_id object_id,
+                                                      HANDLE * pCryptoSessionHandle)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11CryptoSession_GetCryptoSessionHandle(pCryptoSessionHandle);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11CryptoSession_GetCryptoSessionHandle_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pCryptoSessionHandle);
 }
 
 static inline size_t
@@ -660,23 +798,41 @@ npt_submit_ID3D11CryptoSession_GetCryptoSessionHandle(struct npt_ring *ring,
                                                       struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11CryptoSession_GetCryptoSessionHandle(pCryptoSessionHandle);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11CryptoSession_GetCryptoSessionHandle_reply(pCryptoSessionHandle)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11CryptoSession_GetCryptoSessionHandle(enc, cmd_flags, object_id, pCryptoSessionHandle);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11CryptoSession_GetCryptoSessionHandle(pCryptoSessionHandle);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11CryptoSession_GetCryptoSessionHandle_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pCryptoSessionHandle);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11CryptoSession_GetCryptoSessionHandle: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

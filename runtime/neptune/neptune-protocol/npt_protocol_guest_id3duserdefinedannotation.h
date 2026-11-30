@@ -48,12 +48,11 @@ npt_sizeof_ID3DUserDefinedAnnotation_BeginEvent(const WCHAR * Name)
 }
 
 static inline void
-npt_encode_ID3DUserDefinedAnnotation_BeginEvent(struct npt_cs_encoder *enc,
+npt_encode_ID3DUserDefinedAnnotation_BeginEvent_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                 uint32_t cmd_flags,
                                                 npt_object_id object_id,
                                                 const WCHAR * Name)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3DUserDefinedAnnotation_BeginEvent(Name);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3DUserDefinedAnnotation,
                                  NPT_METHOD_ID3DUserDefinedAnnotation_BeginEvent),
@@ -69,6 +68,20 @@ npt_encode_ID3DUserDefinedAnnotation_BeginEvent(struct npt_cs_encoder *enc,
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3DUserDefinedAnnotation_BeginEvent(struct npt_cs_encoder *enc,
+                                                uint32_t cmd_flags,
+                                                npt_object_id object_id,
+                                                const WCHAR * Name)
+{
+    const size_t _cmd_size = npt_sizeof_ID3DUserDefinedAnnotation_BeginEvent(Name);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3DUserDefinedAnnotation_BeginEvent_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, Name);
 }
 
 static inline size_t
@@ -117,23 +130,41 @@ npt_submit_ID3DUserDefinedAnnotation_BeginEvent(struct npt_ring *ring,
                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3DUserDefinedAnnotation_BeginEvent(Name);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3DUserDefinedAnnotation_BeginEvent_reply(Name)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3DUserDefinedAnnotation_BeginEvent(enc, cmd_flags, object_id, Name);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3DUserDefinedAnnotation_BeginEvent(Name);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3DUserDefinedAnnotation_BeginEvent_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, Name);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3DUserDefinedAnnotation_BeginEvent: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -185,11 +216,10 @@ npt_sizeof_ID3DUserDefinedAnnotation_EndEvent(void)
 }
 
 static inline void
-npt_encode_ID3DUserDefinedAnnotation_EndEvent(struct npt_cs_encoder *enc,
+npt_encode_ID3DUserDefinedAnnotation_EndEvent_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                               uint32_t cmd_flags,
                                               npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3DUserDefinedAnnotation_EndEvent();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3DUserDefinedAnnotation,
                                  NPT_METHOD_ID3DUserDefinedAnnotation_EndEvent),
@@ -198,6 +228,19 @@ npt_encode_ID3DUserDefinedAnnotation_EndEvent(struct npt_cs_encoder *enc,
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_ID3DUserDefinedAnnotation_EndEvent(struct npt_cs_encoder *enc,
+                                              uint32_t cmd_flags,
+                                              npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_ID3DUserDefinedAnnotation_EndEvent();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3DUserDefinedAnnotation_EndEvent_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -244,23 +287,41 @@ npt_submit_ID3DUserDefinedAnnotation_EndEvent(struct npt_ring *ring,
                                               struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3DUserDefinedAnnotation_EndEvent();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3DUserDefinedAnnotation_EndEvent_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3DUserDefinedAnnotation_EndEvent(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3DUserDefinedAnnotation_EndEvent();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3DUserDefinedAnnotation_EndEvent_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3DUserDefinedAnnotation_EndEvent: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -317,12 +378,11 @@ npt_sizeof_ID3DUserDefinedAnnotation_SetMarker(const WCHAR * Name)
 }
 
 static inline void
-npt_encode_ID3DUserDefinedAnnotation_SetMarker(struct npt_cs_encoder *enc,
+npt_encode_ID3DUserDefinedAnnotation_SetMarker_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                uint32_t cmd_flags,
                                                npt_object_id object_id,
                                                const WCHAR * Name)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3DUserDefinedAnnotation_SetMarker(Name);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3DUserDefinedAnnotation,
                                  NPT_METHOD_ID3DUserDefinedAnnotation_SetMarker),
@@ -338,6 +398,20 @@ npt_encode_ID3DUserDefinedAnnotation_SetMarker(struct npt_cs_encoder *enc,
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3DUserDefinedAnnotation_SetMarker(struct npt_cs_encoder *enc,
+                                               uint32_t cmd_flags,
+                                               npt_object_id object_id,
+                                               const WCHAR * Name)
+{
+    const size_t _cmd_size = npt_sizeof_ID3DUserDefinedAnnotation_SetMarker(Name);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3DUserDefinedAnnotation_SetMarker_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, Name);
 }
 
 static inline size_t
@@ -361,23 +435,41 @@ npt_submit_ID3DUserDefinedAnnotation_SetMarker(struct npt_ring *ring,
                                                struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3DUserDefinedAnnotation_SetMarker(Name);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3DUserDefinedAnnotation_SetMarker_reply(Name)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3DUserDefinedAnnotation_SetMarker(enc, cmd_flags, object_id, Name);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3DUserDefinedAnnotation_SetMarker(Name);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3DUserDefinedAnnotation_SetMarker_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, Name);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3DUserDefinedAnnotation_SetMarker: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -424,11 +516,10 @@ npt_sizeof_ID3DUserDefinedAnnotation_GetStatus(void)
 }
 
 static inline void
-npt_encode_ID3DUserDefinedAnnotation_GetStatus(struct npt_cs_encoder *enc,
+npt_encode_ID3DUserDefinedAnnotation_GetStatus_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                uint32_t cmd_flags,
                                                npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3DUserDefinedAnnotation_GetStatus();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3DUserDefinedAnnotation,
                                  NPT_METHOD_ID3DUserDefinedAnnotation_GetStatus),
@@ -437,6 +528,19 @@ npt_encode_ID3DUserDefinedAnnotation_GetStatus(struct npt_cs_encoder *enc,
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_ID3DUserDefinedAnnotation_GetStatus(struct npt_cs_encoder *enc,
+                                               uint32_t cmd_flags,
+                                               npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_ID3DUserDefinedAnnotation_GetStatus();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3DUserDefinedAnnotation_GetStatus_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -483,23 +587,41 @@ npt_submit_ID3DUserDefinedAnnotation_GetStatus(struct npt_ring *ring,
                                                struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3DUserDefinedAnnotation_GetStatus();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3DUserDefinedAnnotation_GetStatus_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3DUserDefinedAnnotation_GetStatus(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3DUserDefinedAnnotation_GetStatus();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3DUserDefinedAnnotation_GetStatus_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3DUserDefinedAnnotation_GetStatus: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

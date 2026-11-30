@@ -105,6 +105,7 @@ npt_id3d12pipelinelibrary_default_LoadGraphicsPipeline(void *self, const WCHAR *
     if (ppPipelineState)
         ppPipelineState = (void **)&_raw_ppPipelineState;
     HRESULT _ret = npt_call_ID3D12PipelineLibrary_LoadGraphicsPipeline(npt_com_self_ring(self),npt_com_self_id(self),pName,pDesc,riid,ppPipelineState,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -114,8 +115,21 @@ npt_id3d12pipelinelibrary_default_LoadGraphicsPipeline(void *self, const WCHAR *
                 npt_com_self_device(self), &_refs[_ref_i], riid);
         else
             *_orig_ppPipelineState = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppPipelineState)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppPipelineState) {
+            if (*_orig_ppPipelineState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppPipelineState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppPipelineState = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 
@@ -133,6 +147,7 @@ npt_id3d12pipelinelibrary_default_LoadComputePipeline(void *self, const WCHAR * 
     if (ppPipelineState)
         ppPipelineState = (void **)&_raw_ppPipelineState;
     HRESULT _ret = npt_call_ID3D12PipelineLibrary_LoadComputePipeline(npt_com_self_ring(self),npt_com_self_id(self),pName,pDesc,riid,ppPipelineState,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -142,8 +157,21 @@ npt_id3d12pipelinelibrary_default_LoadComputePipeline(void *self, const WCHAR * 
                 npt_com_self_device(self), &_refs[_ref_i], riid);
         else
             *_orig_ppPipelineState = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppPipelineState)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppPipelineState) {
+            if (*_orig_ppPipelineState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppPipelineState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppPipelineState = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 
@@ -195,6 +223,7 @@ npt_id3d12pipelinelibrary1_default_LoadPipeline(void *self, const WCHAR * pName,
     if (ppPipelineState)
         ppPipelineState = (void **)&_raw_ppPipelineState;
     HRESULT _ret = npt_call_ID3D12PipelineLibrary1_LoadPipeline(npt_com_self_ring(self),npt_com_self_id(self),pName,pDesc,riid,ppPipelineState,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -204,8 +233,21 @@ npt_id3d12pipelinelibrary1_default_LoadPipeline(void *self, const WCHAR * pName,
                 npt_com_self_device(self), &_refs[_ref_i], riid);
         else
             *_orig_ppPipelineState = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppPipelineState)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppPipelineState) {
+            if (*_orig_ppPipelineState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppPipelineState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppPipelineState = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 

@@ -107,6 +107,7 @@ npt_id3d12swapchainassistant_default_GetSwapChainObject(void *self, const IID * 
     if (ppv)
         ppv = (void **)&_raw_ppv;
     HRESULT _ret = npt_call_ID3D12SwapChainAssistant_GetSwapChainObject(npt_com_self_ring(self),npt_com_self_id(self),riid,ppv,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -116,11 +117,23 @@ npt_id3d12swapchainassistant_default_GetSwapChainObject(void *self, const IID * 
                 npt_com_self_device(self), &_refs[_ref_i], riid);
         else
             *_orig_ppv = NULL;
-        if (*_orig_ppv)
-            npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12SwapChainAssistant, NPT_METHOD_ID3D12SwapChainAssistant_GetSwapChainObject), riid,
-                               *_orig_ppv);
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppv)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppv) {
+            if (*_orig_ppv) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppv;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppv = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
+    if (_orig_ppv && *_orig_ppv)
+        npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12SwapChainAssistant, NPT_METHOD_ID3D12SwapChainAssistant_GetSwapChainObject), riid, *_orig_ppv);
     return _ret;
 }
 
@@ -142,6 +155,7 @@ npt_id3d12swapchainassistant_default_GetCurrentResourceAndCommandQueue(void *sel
     if (ppvQueue)
         ppvQueue = (void **)&_raw_ppvQueue;
     HRESULT _ret = npt_call_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue(npt_com_self_ring(self),npt_com_self_id(self),riidResource,ppvResource,riidQueue,ppvQueue,_refs,2);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -151,6 +165,8 @@ npt_id3d12swapchainassistant_default_GetCurrentResourceAndCommandQueue(void *sel
                 npt_com_self_device(self), &_refs[_ref_i], riidResource);
         else
             *_orig_ppvResource = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppvResource)
+            _wrap_oom = true;
     }
     _ref_i++;
     if (_orig_ppvQueue) {
@@ -159,8 +175,28 @@ npt_id3d12swapchainassistant_default_GetCurrentResourceAndCommandQueue(void *sel
                 npt_com_self_device(self), &_refs[_ref_i], riidQueue);
         else
             *_orig_ppvQueue = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppvQueue)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppvResource) {
+            if (*_orig_ppvResource) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppvResource;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppvResource = NULL;
+        }
+        if (_orig_ppvQueue) {
+            if (*_orig_ppvQueue) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppvQueue;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppvQueue = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 

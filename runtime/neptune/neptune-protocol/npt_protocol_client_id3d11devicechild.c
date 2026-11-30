@@ -97,6 +97,7 @@ npt_id3d11devicechild_default_GetDevice(void *self, ID3D11Device ** ppDevice)
     if (ppDevice)
         ppDevice = (ID3D11Device **)&_raw_ppDevice;
     npt_call_ID3D11DeviceChild_GetDevice(npt_com_self_ring(self),npt_com_self_id(self),ppDevice,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -106,11 +107,23 @@ npt_id3d11devicechild_default_GetDevice(void *self, ID3D11Device ** ppDevice)
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Device);
         else
             *_orig_ppDevice = NULL;
-        if (*_orig_ppDevice)
-            npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11DeviceChild, NPT_METHOD_ID3D11DeviceChild_GetDevice), &NPT_IID_ID3D11Device,
-                               *_orig_ppDevice);
+        if (_refs[_ref_i].id && !*_orig_ppDevice)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppDevice) {
+            if (*_orig_ppDevice) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDevice;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDevice = NULL;
+        }
+        return;
+    }
+    if (_orig_ppDevice && *_orig_ppDevice)
+        npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11DeviceChild, NPT_METHOD_ID3D11DeviceChild_GetDevice), &NPT_IID_ID3D11Device, *_orig_ppDevice);
 }
 
 HRESULT NPT_STDMETHODCALLTYPE

@@ -97,6 +97,7 @@ npt_idxgioutputduplication_default_AcquireNextFrame(void *self, UINT TimeoutInMi
     if (ppDesktopResource)
         ppDesktopResource = (IDXGIResource **)&_raw_ppDesktopResource;
     HRESULT _ret = npt_call_IDXGIOutputDuplication_AcquireNextFrame(npt_com_self_ring(self),npt_com_self_id(self),TimeoutInMilliseconds,pFrameInfo,ppDesktopResource,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -106,8 +107,21 @@ npt_idxgioutputduplication_default_AcquireNextFrame(void *self, UINT TimeoutInMi
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_IDXGIResource);
         else
             *_orig_ppDesktopResource = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppDesktopResource)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppDesktopResource) {
+            if (*_orig_ppDesktopResource) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDesktopResource;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDesktopResource = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 

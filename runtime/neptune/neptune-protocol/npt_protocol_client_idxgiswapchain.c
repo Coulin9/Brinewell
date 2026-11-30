@@ -113,6 +113,7 @@ npt_idxgiswapchain_default_GetBuffer(void *self, UINT Buffer, const IID * riid, 
     if (ppSurface)
         ppSurface = (void **)&_raw_ppSurface;
     HRESULT _ret = npt_call_IDXGISwapChain_GetBuffer(npt_com_self_ring(self),npt_com_self_id(self),Buffer,riid,ppSurface,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -122,8 +123,21 @@ npt_idxgiswapchain_default_GetBuffer(void *self, UINT Buffer, const IID * riid, 
                 npt_com_self_device(self), &_refs[_ref_i], riid);
         else
             *_orig_ppSurface = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppSurface)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppSurface) {
+            if (*_orig_ppSurface) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppSurface;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppSurface = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 
@@ -152,6 +166,7 @@ npt_idxgiswapchain_default_GetFullscreenState(void *self, BOOL * pFullscreen, ID
     if (ppTarget)
         ppTarget = (IDXGIOutput **)&_raw_ppTarget;
     HRESULT _ret = npt_call_IDXGISwapChain_GetFullscreenState(npt_com_self_ring(self),npt_com_self_id(self),pFullscreen,ppTarget,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -161,8 +176,21 @@ npt_idxgiswapchain_default_GetFullscreenState(void *self, BOOL * pFullscreen, ID
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_IDXGIOutput);
         else
             *_orig_ppTarget = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppTarget)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppTarget) {
+            if (*_orig_ppTarget) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppTarget;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppTarget = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 
@@ -209,6 +237,7 @@ npt_idxgiswapchain_default_GetContainingOutput(void *self, IDXGIOutput ** ppOutp
     if (ppOutput)
         ppOutput = (IDXGIOutput **)&_raw_ppOutput;
     HRESULT _ret = npt_call_IDXGISwapChain_GetContainingOutput(npt_com_self_ring(self),npt_com_self_id(self),ppOutput,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -218,8 +247,21 @@ npt_idxgiswapchain_default_GetContainingOutput(void *self, IDXGIOutput ** ppOutp
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_IDXGIOutput);
         else
             *_orig_ppOutput = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppOutput)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppOutput) {
+            if (*_orig_ppOutput) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppOutput;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppOutput = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 
@@ -292,6 +334,7 @@ npt_idxgiswapchain1_default_GetCoreWindow(void *self, const IID * refiid, void *
     if (ppUnk)
         ppUnk = (void **)&_raw_ppUnk;
     HRESULT _ret = npt_call_IDXGISwapChain1_GetCoreWindow(npt_com_self_ring(self),npt_com_self_id(self),refiid,ppUnk,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -301,8 +344,21 @@ npt_idxgiswapchain1_default_GetCoreWindow(void *self, const IID * refiid, void *
                 npt_com_self_device(self), &_refs[_ref_i], refiid);
         else
             *_orig_ppUnk = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppUnk)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppUnk) {
+            if (*_orig_ppUnk) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppUnk;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppUnk = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 
@@ -338,6 +394,7 @@ npt_idxgiswapchain1_default_GetRestrictToOutput(void *self, IDXGIOutput ** ppRes
     if (ppRestrictToOutput)
         ppRestrictToOutput = (IDXGIOutput **)&_raw_ppRestrictToOutput;
     HRESULT _ret = npt_call_IDXGISwapChain1_GetRestrictToOutput(npt_com_self_ring(self),npt_com_self_id(self),ppRestrictToOutput,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -347,8 +404,21 @@ npt_idxgiswapchain1_default_GetRestrictToOutput(void *self, IDXGIOutput ** ppRes
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_IDXGIOutput);
         else
             *_orig_ppRestrictToOutput = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppRestrictToOutput)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppRestrictToOutput) {
+            if (*_orig_ppRestrictToOutput) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppRestrictToOutput;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppRestrictToOutput = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 

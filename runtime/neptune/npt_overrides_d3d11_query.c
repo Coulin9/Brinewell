@@ -175,11 +175,14 @@ npt_d3d11_query_finalize_create(struct npt_device *dev, void *wrapper,
    if (!shmem)
       return;
 
+   if (!npt_ring_ensure_shmem_visible(dev->ring, shmem)) {
+      npt_renderer_shmem_unref(dev->renderer, shmem);
+      return;
+   }
+
    aux->base.fb_shmem = shmem;
    aux->base.fb_offset = fb_offset;
    aux->query_data_size = data_size;
-
-   npt_ring_ensure_shmem_visible(dev->ring, shmem);
 
    if (npt_dispatch_feedback_register_query(dev->ring, com->base.id,
                                             shmem->res_id, fb_offset, data_size))

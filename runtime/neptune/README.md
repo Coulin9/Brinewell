@@ -118,7 +118,9 @@ The experiment enabled diagnostics; reproduce those logs with
 `NPT_WSI_DIAGNOSTICS=1`. Performance A/B measurement, long-duration gameplay,
 and resize/minimize stress remain deferred; no CPU or frame-time improvement
 has been established. Combat, multiplayer, other swapchain formats and full
-D3D12 conformance also remain unvalidated. DXR and several D3D12 interfaces,
-including root-signature deserialization and GetInterface paths, still have
-existing limitations. The legacy CPU fence fallback adds a wait that the
+D3D12 conformance also remain unvalidated. DirectX Raytracing (DXR 1.0 / 1.1)
+is supported with D3DMetal on supported Apple Silicon (M3 and newer,
+`MTLGPUFamilyApple9`); other environments report `NOT_SUPPORTED`. Several
+D3D12 interfaces, including root-signature deserialization and GetInterface
+paths, still have existing limitations. The legacy CPU fence fallback adds a wait that the
 explicit timeline path avoids.

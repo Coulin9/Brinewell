@@ -53,6 +53,8 @@ public struct VMAdminRuntimeUpdate: Equatable, Sendable {
 
 @MainActor
 public final class Runtime {
+    // Capture before the first session mutates the process environment.
+    private static let launchEnvironment = ProcessInfo.processInfo.environment
     private static var logInitialized = false
     private let options: RuntimeOptions
     private let display: VMDisplay
@@ -145,12 +147,28 @@ public final class Runtime {
         do {
             try Task.checkCancellation()
             guard !stopping else { throw CancellationError() }
+            let launchEnvironment = Self.launchEnvironment
+            let hardwareRaytracing = HostCapabilities.detect().supportsHardwareRaytracing
+            // Evaluate the original capset mask before sanitizing NPT_*; a cleared DXR bit disables all three gates below.
+            let raytracing = raytracingEnabled(hardwareSupported: hardwareRaytracing, launchEnvironment: launchEnvironment)
             let sanitizedPrefixes = ["NPT_", "DMN_", "STEAMAC_", "BRINEWELL_WMTR", "WMTR_"]
             for key in ProcessInfo.processInfo.environment.keys
                 where sanitizedPrefixes.contains(where: { key.hasPrefix($0) }) {
                 unsetenv(key)
             }
             for key in ["D3DMETAL_FRAMEWORK_PATH", "RENDER_SERVER_EXEC_PATH"] { unsetenv(key) }
+            if raytracing {
+                if let original = launchEnvironment["D3DM_SUPPORT_DXR"] {
+                    setenv("D3DM_SUPPORT_DXR", original, 1)
+                } else {
+                    unsetenv("D3DM_SUPPORT_DXR")
+                }
+            } else {
+                for key in ["DMN_RAYTRACING", "D3DM_SUPPORT_DXR", "NPT_CAPSET_RAYTRACING"] {
+                    setenv(key, "0", 1)
+                }
+            }
+            report("BRINEWELL raytracing hardware=\(hardwareRaytracing ? "supported" : "unsupported") gate=\(raytracing ? "enabled" : "disabled")")
             setenv("RENDER_SERVER_EXEC_PATH", options.renderer.path, 1)
             setenv("VKR_VULKAN_DRIVER", options.vulkanDriver.path, 1)
             setenv("VKR_GPU_BUDGET_MIB", "4096", 1)

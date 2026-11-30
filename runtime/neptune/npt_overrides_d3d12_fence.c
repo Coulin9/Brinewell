@@ -161,10 +161,13 @@ npt_d3d12_fence_finalize_create(struct npt_device *dev, void *wrapper,
                          memory_order_relaxed);
    atomic_store_explicit(&slot->flags, 0, memory_order_relaxed);
 
+   if (!npt_ring_ensure_shmem_visible(dev->ring, shmem)) {
+      npt_renderer_shmem_unref(dev->renderer, shmem);
+      return;
+   }
+
    aux->base.fb_shmem = shmem;
    aux->base.fb_offset = fb_offset;
-
-   npt_ring_ensure_shmem_visible(dev->ring, shmem);
 
    if (npt_dispatch_feedback_register_fence(dev->ring, com->base.id,
                                             shmem->res_id, fb_offset,

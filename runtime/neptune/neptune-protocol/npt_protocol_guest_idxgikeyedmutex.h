@@ -44,13 +44,12 @@ npt_sizeof_IDXGIKeyedMutex_AcquireSync(const UINT64 Key,const DWORD dwMillisecon
 }
 
 static inline void
-npt_encode_IDXGIKeyedMutex_AcquireSync(struct npt_cs_encoder *enc,
+npt_encode_IDXGIKeyedMutex_AcquireSync_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                        uint32_t cmd_flags,
                                        npt_object_id object_id,
                                        UINT64 Key,
                                        DWORD dwMilliseconds)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIKeyedMutex_AcquireSync(Key,dwMilliseconds);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIKeyedMutex,
                                  NPT_METHOD_IDXGIKeyedMutex_AcquireSync),
@@ -61,6 +60,21 @@ npt_encode_IDXGIKeyedMutex_AcquireSync(struct npt_cs_encoder *enc,
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT64(enc, &Key);
     npt_encode_DWORD(enc, &dwMilliseconds);
+}
+
+static inline void
+npt_encode_IDXGIKeyedMutex_AcquireSync(struct npt_cs_encoder *enc,
+                                       uint32_t cmd_flags,
+                                       npt_object_id object_id,
+                                       UINT64 Key,
+                                       DWORD dwMilliseconds)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIKeyedMutex_AcquireSync(Key,dwMilliseconds);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIKeyedMutex_AcquireSync_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, Key, dwMilliseconds);
 }
 
 static inline size_t
@@ -111,23 +125,41 @@ npt_submit_IDXGIKeyedMutex_AcquireSync(struct npt_ring *ring,
                                        struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIKeyedMutex_AcquireSync(Key,dwMilliseconds);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIKeyedMutex_AcquireSync_reply(Key,dwMilliseconds)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIKeyedMutex_AcquireSync(enc, cmd_flags, object_id, Key, dwMilliseconds);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIKeyedMutex_AcquireSync(Key,dwMilliseconds);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIKeyedMutex_AcquireSync_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, Key, dwMilliseconds);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIKeyedMutex_AcquireSync: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -183,12 +215,11 @@ npt_sizeof_IDXGIKeyedMutex_ReleaseSync(const UINT64 Key)
 }
 
 static inline void
-npt_encode_IDXGIKeyedMutex_ReleaseSync(struct npt_cs_encoder *enc,
+npt_encode_IDXGIKeyedMutex_ReleaseSync_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                        uint32_t cmd_flags,
                                        npt_object_id object_id,
                                        UINT64 Key)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIKeyedMutex_ReleaseSync(Key);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIKeyedMutex,
                                  NPT_METHOD_IDXGIKeyedMutex_ReleaseSync),
@@ -198,6 +229,20 @@ npt_encode_IDXGIKeyedMutex_ReleaseSync(struct npt_cs_encoder *enc,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT64(enc, &Key);
+}
+
+static inline void
+npt_encode_IDXGIKeyedMutex_ReleaseSync(struct npt_cs_encoder *enc,
+                                       uint32_t cmd_flags,
+                                       npt_object_id object_id,
+                                       UINT64 Key)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIKeyedMutex_ReleaseSync(Key);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIKeyedMutex_ReleaseSync_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, Key);
 }
 
 static inline size_t
@@ -246,23 +291,41 @@ npt_submit_IDXGIKeyedMutex_ReleaseSync(struct npt_ring *ring,
                                        struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIKeyedMutex_ReleaseSync(Key);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIKeyedMutex_ReleaseSync_reply(Key)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIKeyedMutex_ReleaseSync(enc, cmd_flags, object_id, Key);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIKeyedMutex_ReleaseSync(Key);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIKeyedMutex_ReleaseSync_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, Key);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIKeyedMutex_ReleaseSync: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

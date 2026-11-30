@@ -797,7 +797,12 @@ npt_d3d11_buffer_add_external_slot(struct npt_d3d11_buffer *b,
    }
 
    /* The bind names the blob's res_id. */
-   npt_ring_ensure_shmem_visible(ring, shmem);
+   if (!npt_ring_ensure_shmem_visible(ring, shmem)) {
+      npt_renderer_shmem_unref_async(rndr, shmem);
+      if (cookie == 0)
+         npt_d3d11_buffer_drop_external(b);
+      return false;
+   }
 
    aux->external_slots[cookie] = shmem;
    const HRESULT hr = npt_dispatch_bind_d3d11_buffer_shmem(

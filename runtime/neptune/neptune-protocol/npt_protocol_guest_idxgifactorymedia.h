@@ -57,7 +57,7 @@ cmd_size += sizeof(uint64_t);  /* ppSwapChain: guest id */
 }
 
 static inline void
-npt_encode_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                         uint32_t cmd_flags,
                                                                         npt_object_id object_id,
                                                                         IUnknown * pDevice,
@@ -66,7 +66,6 @@ npt_encode_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle(struct n
                                                                         IDXGIOutput * pRestrictToOutput,
                                                                         IDXGISwapChain1 ** ppSwapChain)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle(pDevice,hSurface,pDesc,pRestrictToOutput,ppSwapChain);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactoryMedia,
                                  NPT_METHOD_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle),
@@ -88,6 +87,24 @@ npt_encode_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle(struct n
     }
     npt_encode_uint64_t(enc, &_gid_ppSwapChain);
 }
+}
+
+static inline void
+npt_encode_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle(struct npt_cs_encoder *enc,
+                                                                        uint32_t cmd_flags,
+                                                                        npt_object_id object_id,
+                                                                        IUnknown * pDevice,
+                                                                        HANDLE hSurface,
+                                                                        const DXGI_SWAP_CHAIN_DESC1 * pDesc,
+                                                                        IDXGIOutput * pRestrictToOutput,
+                                                                        IDXGISwapChain1 ** ppSwapChain)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle(pDevice,hSurface,pDesc,pRestrictToOutput,ppSwapChain);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDevice, hSurface, pDesc, pRestrictToOutput, ppSwapChain);
 }
 
 static inline size_t
@@ -146,23 +163,44 @@ npt_submit_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle(struct n
                                                                         struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle(pDevice,hSurface,pDesc,pRestrictToOutput,ppSwapChain);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle_reply(pDevice,hSurface,pDesc,pRestrictToOutput,ppSwapChain)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle(enc, cmd_flags, object_id, pDevice, hSurface, pDesc, pRestrictToOutput, ppSwapChain);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle(pDevice,hSurface,pDesc,pRestrictToOutput,ppSwapChain);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDevice, hSurface, pDesc, pRestrictToOutput, ppSwapChain);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppSwapChain) *ppSwapChain = NULL;
     }
 }
 
@@ -241,7 +279,7 @@ cmd_size += sizeof(uint64_t);  /* ppSwapChain: guest id */
 }
 
 static inline void
-npt_encode_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                               uint32_t cmd_flags,
                                                                               npt_object_id object_id,
                                                                               IUnknown * pDevice,
@@ -251,7 +289,6 @@ npt_encode_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle(st
                                                                               IDXGIOutput * pRestrictToOutput,
                                                                               IDXGIDecodeSwapChain ** ppSwapChain)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle(pDevice,hSurface,pDesc,pYuvDecodeBuffers,pRestrictToOutput,ppSwapChain);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactoryMedia,
                                  NPT_METHOD_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle),
@@ -274,6 +311,25 @@ npt_encode_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle(st
     }
     npt_encode_uint64_t(enc, &_gid_ppSwapChain);
 }
+}
+
+static inline void
+npt_encode_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle(struct npt_cs_encoder *enc,
+                                                                              uint32_t cmd_flags,
+                                                                              npt_object_id object_id,
+                                                                              IUnknown * pDevice,
+                                                                              HANDLE hSurface,
+                                                                              DXGI_DECODE_SWAP_CHAIN_DESC * pDesc,
+                                                                              IDXGIResource * pYuvDecodeBuffers,
+                                                                              IDXGIOutput * pRestrictToOutput,
+                                                                              IDXGIDecodeSwapChain ** ppSwapChain)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle(pDevice,hSurface,pDesc,pYuvDecodeBuffers,pRestrictToOutput,ppSwapChain);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDevice, hSurface, pDesc, pYuvDecodeBuffers, pRestrictToOutput, ppSwapChain);
 }
 
 static inline size_t
@@ -334,23 +390,44 @@ npt_submit_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle(st
                                                                               struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle(pDevice,hSurface,pDesc,pYuvDecodeBuffers,pRestrictToOutput,ppSwapChain);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle_reply(pDevice,hSurface,pDesc,pYuvDecodeBuffers,pRestrictToOutput,ppSwapChain)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle(enc, cmd_flags, object_id, pDevice, hSurface, pDesc, pYuvDecodeBuffers, pRestrictToOutput, ppSwapChain);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle(pDevice,hSurface,pDesc,pYuvDecodeBuffers,pRestrictToOutput,ppSwapChain);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDevice, hSurface, pDesc, pYuvDecodeBuffers, pRestrictToOutput, ppSwapChain);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppSwapChain) *ppSwapChain = NULL;
     }
 }
 

@@ -24,6 +24,7 @@
 #include "npt_api_trace.h"
 #include "npt_com.h"
 #include "npt_d3d12_heap.h"
+#include "npt_d3d12_dxr.h"
 #include "npt_device.h"
 #include "npt_env.h"
 #include "npt_overrides.h"
@@ -857,12 +858,12 @@ dev12_CheckFeatureSupport_impl(void *self,
       HRESULT hr = npt_call_ID3D12Device_CheckFeatureSupport(
          npt_device_method_ring(dev), npt_com_self_id(self),
          Feature, pFeatureSupportData, FeatureSupportDataSize);
-      /* ID3D12StateObjectProperties::GetShaderIdentifier is unsupported on
-       * the wire, so no shader table can be built: DXR is not usable. */
       if (NPT_SUCCEEDED(hr) && Feature == D3D12_FEATURE_D3D12_OPTIONS5 &&
-          FeatureSupportDataSize >= sizeof(D3D12_FEATURE_DATA_D3D12_OPTIONS5))
-         ((D3D12_FEATURE_DATA_D3D12_OPTIONS5 *)pFeatureSupportData)
-            ->RaytracingTier = D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
+          FeatureSupportDataSize >= sizeof(D3D12_FEATURE_DATA_D3D12_OPTIONS5)) {
+         D3D12_FEATURE_DATA_D3D12_OPTIONS5 *options = pFeatureSupportData;
+         options->RaytracingTier = npt_d3d12_raytracing_tier(
+            dev->renderer->info.caps_flags, options->RaytracingTier);
+      }
       return hr;
    }
    }
@@ -1115,6 +1116,7 @@ dev12_CreateCommittedResource1_override(
    ID3D12ProtectedResourceSession *pProtectedSession,
    const IID *riidResource, void **ppvResource)
 {
+   HRESULT hr;
    if (pDesc && !pProtectedSession &&
        dev12_committed_shmem_candidate(pHeapProperties, HeapFlags,
                                        pDesc->Dimension, pDesc->Width,
@@ -1122,17 +1124,25 @@ dev12_CreateCommittedResource1_override(
       const struct dev12_placed_args placed = {
          .desc = pDesc, .initial_state = InitialResourceState,
       };
-      HRESULT hr = dev12_committed_shmem_create(
+      hr = dev12_committed_shmem_create(
          self, pHeapProperties, HeapFlags, &placed, pDesc->Width,
          pOptimizedClearValue, riidResource, ppvResource);
       if (NPT_SUCCEEDED(hr))
-         return hr;
+         goto trace;
       npt_log("CreateCommittedResource1: shmem heap path failed 0x%08x; "
               "using sync-map fallback", (unsigned)hr);
    }
-   return npt_id3d12device4_default_CreateCommittedResource1(
+   hr = npt_id3d12device4_default_CreateCommittedResource1(
       self, pHeapProperties, HeapFlags, pDesc, InitialResourceState,
       pOptimizedClearValue, pProtectedSession, riidResource, ppvResource);
+trace:
+   if (npt_api_trace_enabled() && (NPT_FAILED(hr) || InitialResourceState == 0x400000))
+      NPT_API_TRACE("api=CreateCommittedResource1 hr=0x%08x heap_type=%d dimension=%d width=%llu flags=0x%x initial_state=0x%x",
+                    (unsigned)hr, pHeapProperties ? (int)pHeapProperties->Type : -1,
+                    pDesc ? (int)pDesc->Dimension : -1,
+                    (unsigned long long)(pDesc ? pDesc->Width : 0),
+                    pDesc ? (unsigned)pDesc->Flags : 0, (unsigned)InitialResourceState);
+   return hr;
 }
 
 static HRESULT NPT_STDMETHODCALLTYPE
@@ -1144,6 +1154,7 @@ dev12_CreateCommittedResource2_override(
    ID3D12ProtectedResourceSession *pProtectedSession,
    const IID *riidResource, void **ppvResource)
 {
+   HRESULT hr;
    if (pDesc && !pProtectedSession &&
        dev12_committed_shmem_candidate(pHeapProperties, HeapFlags,
                                        pDesc->Dimension, pDesc->Width,
@@ -1151,17 +1162,25 @@ dev12_CreateCommittedResource2_override(
       const struct dev12_placed_args placed = {
          .desc1 = pDesc, .initial_state = InitialResourceState,
       };
-      HRESULT hr = dev12_committed_shmem_create(
+      hr = dev12_committed_shmem_create(
          self, pHeapProperties, HeapFlags, &placed, pDesc->Width,
          pOptimizedClearValue, riidResource, ppvResource);
       if (NPT_SUCCEEDED(hr))
-         return hr;
+         goto trace;
       npt_log("CreateCommittedResource2: shmem heap path failed 0x%08x; "
               "using sync-map fallback", (unsigned)hr);
    }
-   return npt_id3d12device8_default_CreateCommittedResource2(
+   hr = npt_id3d12device8_default_CreateCommittedResource2(
       self, pHeapProperties, HeapFlags, pDesc, InitialResourceState,
       pOptimizedClearValue, pProtectedSession, riidResource, ppvResource);
+trace:
+   if (npt_api_trace_enabled() && (NPT_FAILED(hr) || InitialResourceState == 0x400000))
+      NPT_API_TRACE("api=CreateCommittedResource2 hr=0x%08x heap_type=%d dimension=%d width=%llu flags=0x%x initial_state=0x%x",
+                    (unsigned)hr, pHeapProperties ? (int)pHeapProperties->Type : -1,
+                    pDesc ? (int)pDesc->Dimension : -1,
+                    (unsigned long long)(pDesc ? pDesc->Width : 0),
+                    pDesc ? (unsigned)pDesc->Flags : 0, (unsigned)InitialResourceState);
+   return hr;
 }
 
 static HRESULT NPT_STDMETHODCALLTYPE
@@ -1413,6 +1432,12 @@ dev12_CreatePlacedResource_override(
    HRESULT hr = npt_id3d12device_default_CreatePlacedResource(
       self, pHeap, HeapOffset, pDesc, InitialState, pOptimizedClearValue,
       riid, ppvResource);
+   if (NPT_FAILED(hr) || InitialState == 0x400000)
+      NPT_API_TRACE("api=CreatePlacedResource heap=%p offset=%llu hr=0x%08x dimension=%u width=%llu flags=0x%x initial_state=0x%x",
+                    pHeap, (unsigned long long)HeapOffset, (unsigned)hr,
+                    pDesc ? (unsigned)pDesc->Dimension : 0,
+                    pDesc ? (unsigned long long)pDesc->Width : 0,
+                    pDesc ? (unsigned)pDesc->Flags : 0, (unsigned)InitialState);
    dev12_record_placed_on_shmem_heap(
       pHeap, HeapOffset,
       (pDesc && pDesc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
@@ -1431,6 +1456,12 @@ dev12_CreatePlacedResource1_override(
    HRESULT hr = npt_id3d12device8_default_CreatePlacedResource1(
       self, pHeap, HeapOffset, pDesc, InitialState, pOptimizedClearValue,
       riid, ppvResource);
+   if (NPT_FAILED(hr) || InitialState == 0x400000)
+      NPT_API_TRACE("api=CreatePlacedResource1 heap=%p offset=%llu hr=0x%08x dimension=%u width=%llu flags=0x%x initial_state=0x%x",
+                    pHeap, (unsigned long long)HeapOffset, (unsigned)hr,
+                    pDesc ? (unsigned)pDesc->Dimension : 0,
+                    pDesc ? (unsigned long long)pDesc->Width : 0,
+                    pDesc ? (unsigned)pDesc->Flags : 0, (unsigned)InitialState);
    dev12_record_placed_on_shmem_heap(
       pHeap, HeapOffset,
       (pDesc && pDesc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
@@ -1524,9 +1555,86 @@ dev12_GetDeviceRemovedReason_override(void *self)
    return npt_id3d12device_default_GetDeviceRemovedReason(self);
 }
 
+static HRESULT NPT_STDMETHODCALLTYPE
+dev12_CreateStateObject_override(void *self, const D3D12_STATE_OBJECT_DESC *desc,
+                                 const IID *riid, void **out)
+{
+   if (npt_api_trace_enabled()) {
+      NPT_API_TRACE("api=CreateStateObject type=%d subobjects=%u", desc ? (int)desc->Type : -1, desc ? desc->NumSubobjects : 0);
+      if (desc && desc->pSubobjects) {
+         for (UINT i = 0; i < desc->NumSubobjects && i < 8; i++) {
+            const D3D12_STATE_SUBOBJECT *sub = &desc->pSubobjects[i];
+            if (sub->Type == D3D12_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY && sub->pDesc) {
+               const D3D12_DXIL_LIBRARY_DESC *lib = sub->pDesc;
+               NPT_API_TRACE("api=CreateStateObject subobject=%u type=%d bytecode_length=%llu", i, (int)sub->Type, (unsigned long long)lib->DXILLibrary.BytecodeLength);
+            } else {
+               NPT_API_TRACE("api=CreateStateObject subobject=%u type=%d", i, (int)sub->Type);
+            }
+         }
+      }
+   }
+   D3D12_STATE_OBJECT_DESC *clone;
+   struct npt_dxr_alloc *alloc;
+   HRESULT hr = npt_d3d12_clone_state_object_desc(desc, &clone, &alloc);
+   HRESULT clone_hr = hr;
+   if (npt_api_trace_enabled()) NPT_API_TRACE("api=CreateStateObject clone_hr=0x%08x", (unsigned)hr);
+   if (NPT_FAILED(hr)) {
+      if (out) *out = NULL;
+   } else {
+      hr = npt_id3d12device5_default_CreateStateObject(self, clone, riid, out);
+      npt_d3d12_free_state_object_clone(alloc);
+   }
+   if (NPT_FAILED(clone_hr) || NPT_FAILED(hr))
+      NPT_API_TRACE("CreateStateObject failed clone_hr=0x%08x hr=0x%08x Type=%d NumSubobjects=%u",
+              (unsigned)clone_hr, (unsigned)hr, desc ? (int)desc->Type : -1,
+              desc ? desc->NumSubobjects : 0);
+   if (npt_api_trace_enabled()) NPT_API_TRACE("api=CreateStateObject hr=0x%08x out=%p", (unsigned)hr, out ? *out : NULL);
+   return hr;
+}
+
+static HRESULT NPT_STDMETHODCALLTYPE
+dev12_AddToStateObject_override(void *self, const D3D12_STATE_OBJECT_DESC *desc,
+                                ID3D12StateObject *base, const IID *riid, void **out)
+{
+   if (npt_api_trace_enabled()) NPT_API_TRACE("api=AddToStateObject type=%d subobjects=%u base=%p", desc ? (int)desc->Type : -1, desc ? desc->NumSubobjects : 0, (void *)base);
+   D3D12_STATE_OBJECT_DESC *clone;
+   struct npt_dxr_alloc *alloc;
+   HRESULT hr = npt_d3d12_clone_state_object_desc(desc, &clone, &alloc);
+   HRESULT clone_hr = hr;
+   if (npt_api_trace_enabled()) NPT_API_TRACE("api=AddToStateObject clone_hr=0x%08x", (unsigned)hr);
+   if (NPT_FAILED(hr)) {
+      if (out) *out = NULL;
+   } else {
+      hr = npt_id3d12device7_default_AddToStateObject(self, clone, base, riid, out);
+      npt_d3d12_free_state_object_clone(alloc);
+   }
+   if (NPT_FAILED(clone_hr) || NPT_FAILED(hr))
+      NPT_API_TRACE("AddToStateObject failed clone_hr=0x%08x hr=0x%08x Type=%d NumSubobjects=%u",
+              (unsigned)clone_hr, (unsigned)hr, desc ? (int)desc->Type : -1,
+              desc ? desc->NumSubobjects : 0);
+   if (npt_api_trace_enabled()) NPT_API_TRACE("api=AddToStateObject hr=0x%08x out=%p", (unsigned)hr, out ? *out : NULL);
+   return hr;
+}
+
+static D3D12_DRIVER_MATCHING_IDENTIFIER_STATUS NPT_STDMETHODCALLTYPE
+dev12_CheckDriverMatchingIdentifier_override(void *self, D3D12_SERIALIZED_DATA_TYPE type,
+   const D3D12_SERIALIZED_DATA_DRIVER_MATCHING_IDENTIFIER *identifier)
+{
+   D3D12_DRIVER_MATCHING_IDENTIFIER_STATUS status =
+      npt_id3d12device5_default_CheckDriverMatchingIdentifier(self, type, identifier);
+   if (npt_api_trace_enabled()) NPT_API_TRACE("api=CheckDriverMatchingIdentifier status=%d", (int)status);
+   return status;
+}
+
 void
 npt_overrides_d3d12_device_init(void)
 {
+   NPT_REGISTER_OVERRIDE(id3d12device5, CheckDriverMatchingIdentifier,
+                          dev12_CheckDriverMatchingIdentifier_override);
+   NPT_REGISTER_OVERRIDE(id3d12device5, CreateStateObject,
+                          dev12_CreateStateObject_override);
+   NPT_REGISTER_OVERRIDE(id3d12device7, AddToStateObject,
+                          dev12_AddToStateObject_override);
    NPT_REGISTER_OVERRIDE(id3d12device, GetDeviceRemovedReason,
                                       dev12_GetDeviceRemovedReason_override);
    NPT_REGISTER_OVERRIDE(id3d12device, CheckFeatureSupport,
@@ -1607,4 +1715,5 @@ npt_overrides_d3d12_device_init(void)
    npt_com_register_family(descriptorheap12_tiers,
                            sizeof(struct npt_d3d12_descriptorheap_aux),
                            npt_d3d12_descriptorheap_aux_init);
+   npt_d3d12_shader_identifier_init();
 }

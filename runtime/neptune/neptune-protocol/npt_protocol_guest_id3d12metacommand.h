@@ -44,13 +44,12 @@ npt_sizeof_ID3D12MetaCommand_GetRequiredParameterResourceSize(const D3D12_META_C
 }
 
 static inline void
-npt_encode_ID3D12MetaCommand_GetRequiredParameterResourceSize(struct npt_cs_encoder *enc,
+npt_encode_ID3D12MetaCommand_GetRequiredParameterResourceSize_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                               uint32_t cmd_flags,
                                                               npt_object_id object_id,
                                                               D3D12_META_COMMAND_PARAMETER_STAGE Stage,
                                                               UINT ParameterIndex)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12MetaCommand_GetRequiredParameterResourceSize(Stage,ParameterIndex);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12MetaCommand,
                                  NPT_METHOD_ID3D12MetaCommand_GetRequiredParameterResourceSize),
@@ -61,6 +60,21 @@ npt_encode_ID3D12MetaCommand_GetRequiredParameterResourceSize(struct npt_cs_enco
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_D3D12_META_COMMAND_PARAMETER_STAGE(enc, &Stage);
     npt_encode_UINT(enc, &ParameterIndex);
+}
+
+static inline void
+npt_encode_ID3D12MetaCommand_GetRequiredParameterResourceSize(struct npt_cs_encoder *enc,
+                                                              uint32_t cmd_flags,
+                                                              npt_object_id object_id,
+                                                              D3D12_META_COMMAND_PARAMETER_STAGE Stage,
+                                                              UINT ParameterIndex)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12MetaCommand_GetRequiredParameterResourceSize(Stage,ParameterIndex);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12MetaCommand_GetRequiredParameterResourceSize_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, Stage, ParameterIndex);
 }
 
 static inline size_t
@@ -112,23 +126,41 @@ npt_submit_ID3D12MetaCommand_GetRequiredParameterResourceSize(struct npt_ring *r
                                                               struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12MetaCommand_GetRequiredParameterResourceSize(Stage,ParameterIndex);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12MetaCommand_GetRequiredParameterResourceSize_reply(Stage,ParameterIndex)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12MetaCommand_GetRequiredParameterResourceSize(enc, cmd_flags, object_id, Stage, ParameterIndex);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12MetaCommand_GetRequiredParameterResourceSize(Stage,ParameterIndex);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12MetaCommand_GetRequiredParameterResourceSize_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, Stage, ParameterIndex);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12MetaCommand_GetRequiredParameterResourceSize: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

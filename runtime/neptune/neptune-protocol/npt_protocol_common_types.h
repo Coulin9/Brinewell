@@ -13293,9 +13293,6 @@ static inline void npt_decode_D3D12_PRIMITIVE_TOPOLOGY_DESC(struct npt_cs_decode
 static inline size_t npt_sizeof_D3D12_DEPTH_STENCIL_FORMAT(const D3D12_DEPTH_STENCIL_FORMAT *val, int max_mode);
 static inline void npt_encode_D3D12_DEPTH_STENCIL_FORMAT(struct npt_cs_encoder *enc, const D3D12_DEPTH_STENCIL_FORMAT *val);
 static inline void npt_decode_D3D12_DEPTH_STENCIL_FORMAT(struct npt_cs_decoder *dec, D3D12_DEPTH_STENCIL_FORMAT *val);
-static inline size_t npt_sizeof_D3D12_STATE_OBJECT_DESC(const D3D12_STATE_OBJECT_DESC *val, int max_mode);
-static inline void npt_encode_D3D12_STATE_OBJECT_DESC(struct npt_cs_encoder *enc, const D3D12_STATE_OBJECT_DESC *val);
-static inline void npt_decode_D3D12_STATE_OBJECT_DESC(struct npt_cs_decoder *dec, D3D12_STATE_OBJECT_DESC *val);
 static inline size_t npt_sizeof_D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE(const D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE *val, int max_mode);
 static inline void npt_encode_D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE(struct npt_cs_encoder *enc, const D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE *val);
 static inline void npt_decode_D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE(struct npt_cs_decoder *dec, D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE *val);

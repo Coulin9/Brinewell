@@ -50,6 +50,7 @@ prefix = r"""
 #define NPT_OBJECT_TYPE_ID3D12PIPELINELIBRARY1 141u
 #define NPT_DC_SC_RING_BUFFER_SIZE (16u * 1024u)
 #define NPT_STDMETHODCALLTYPE
+#define NPT_E_OUTOFMEMORY ((HRESULT)0x8007000e)
 #define NPT_SUCCEEDED(hr) ((hr) >= 0)
 #define mtx_lock pthread_mutex_lock
 #define mtx_unlock pthread_mutex_unlock
@@ -110,6 +111,8 @@ static _Thread_local unsigned phase;
 static _Thread_local uint32_t ordered_tail;
 
 static void *npt_alloc(size_t size) { return calloc(1, size); }
+static inline void npt_com_send_release(struct npt_device *dev, uint64_t id)
+{ (void)dev; (void)id; }
 static void
 npt_com_base_init(struct npt_com_base *com, const void **vtbl,
                   struct npt_device *dev, uint64_t id)

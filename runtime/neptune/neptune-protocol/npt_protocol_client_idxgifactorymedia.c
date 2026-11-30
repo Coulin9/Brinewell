@@ -90,6 +90,7 @@ npt_idxgifactorymedia_default_CreateSwapChainForCompositionSurfaceHandle(void *s
     if (ppSwapChain)
         ppSwapChain = (IDXGISwapChain1 **)&_raw_ppSwapChain;
     npt_async_IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle(npt_com_self_ring(self),npt_com_self_id(self),pDevice,hSurface,pDesc,pRestrictToOutput,ppSwapChain);
+    bool _wrap_oom = false;
     if (_orig_ppSwapChain) {
         if (_raw_ppSwapChain)
             *_orig_ppSwapChain = (IDXGISwapChain1 *)npt_com_get_or_wrap(
@@ -99,6 +100,21 @@ npt_idxgifactorymedia_default_CreateSwapChainForCompositionSurfaceHandle(void *s
                 (struct npt_com_base *)self);
         else
             *_orig_ppSwapChain = NULL;
+        if (_raw_ppSwapChain && !*_orig_ppSwapChain) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppSwapChain);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppSwapChain) {
+            if (*_orig_ppSwapChain) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppSwapChain;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppSwapChain = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -121,6 +137,7 @@ npt_idxgifactorymedia_default_CreateDecodeSwapChainForCompositionSurfaceHandle(v
     if (ppSwapChain)
         ppSwapChain = (IDXGIDecodeSwapChain **)&_raw_ppSwapChain;
     npt_async_IDXGIFactoryMedia_CreateDecodeSwapChainForCompositionSurfaceHandle(npt_com_self_ring(self),npt_com_self_id(self),pDevice,hSurface,pDesc,pYuvDecodeBuffers,pRestrictToOutput,ppSwapChain);
+    bool _wrap_oom = false;
     if (_orig_ppSwapChain) {
         if (_raw_ppSwapChain)
             *_orig_ppSwapChain = (IDXGIDecodeSwapChain *)npt_com_get_or_wrap(
@@ -130,6 +147,21 @@ npt_idxgifactorymedia_default_CreateDecodeSwapChainForCompositionSurfaceHandle(v
                 (struct npt_com_base *)self);
         else
             *_orig_ppSwapChain = NULL;
+        if (_raw_ppSwapChain && !*_orig_ppSwapChain) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppSwapChain);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppSwapChain) {
+            if (*_orig_ppSwapChain) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppSwapChain;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppSwapChain = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the

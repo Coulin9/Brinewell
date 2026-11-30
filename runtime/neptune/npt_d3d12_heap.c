@@ -257,7 +257,10 @@ npt_d3d12_heap_create_shmem_backed(void *device_wrapper, const GUID *riid,
    heap_trim_register(h, dev->renderer);
 
    /* CREATE_HEAP_FROM_SHMEM names the new blob's res_id. */
-   npt_ring_ensure_shmem_visible(ring, h->shmem);
+   if (!npt_ring_ensure_shmem_visible(ring, h->shmem)) {
+      npt_d3d12_heap_shmem_free(dev->renderer, h);
+      return NULL;
+   }
 
    const uint64_t mint_heap_id = npt_com_allocate_next_id();
    HRESULT hr = npt_dispatch_create_heap_from_shmem(

@@ -105,6 +105,7 @@ npt_idxgifactory_default_EnumAdapters(void *self, UINT Adapter, IDXGIAdapter ** 
     if (ppAdapter)
         ppAdapter = (IDXGIAdapter **)&_raw_ppAdapter;
     HRESULT _ret = npt_call_IDXGIFactory_EnumAdapters(npt_com_self_ring(self),npt_com_self_id(self),Adapter,ppAdapter,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -114,8 +115,21 @@ npt_idxgifactory_default_EnumAdapters(void *self, UINT Adapter, IDXGIAdapter ** 
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_IDXGIAdapter);
         else
             *_orig_ppAdapter = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppAdapter)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppAdapter) {
+            if (*_orig_ppAdapter) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppAdapter;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppAdapter = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 
@@ -151,6 +165,7 @@ npt_idxgifactory_default_CreateSwapChain(void *self, IUnknown * pDevice, DXGI_SW
     if (ppSwapChain)
         ppSwapChain = (IDXGISwapChain **)&_raw_ppSwapChain;
     npt_async_IDXGIFactory_CreateSwapChain(npt_com_self_ring(self),npt_com_self_id(self),pDevice,pDesc,ppSwapChain);
+    bool _wrap_oom = false;
     if (_orig_ppSwapChain) {
         if (_raw_ppSwapChain)
             *_orig_ppSwapChain = (IDXGISwapChain *)npt_com_get_or_wrap(
@@ -160,6 +175,21 @@ npt_idxgifactory_default_CreateSwapChain(void *self, IUnknown * pDevice, DXGI_SW
                 (struct npt_com_base *)self);
         else
             *_orig_ppSwapChain = NULL;
+        if (_raw_ppSwapChain && !*_orig_ppSwapChain) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppSwapChain);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppSwapChain) {
+            if (*_orig_ppSwapChain) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppSwapChain;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppSwapChain = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -182,6 +212,7 @@ npt_idxgifactory_default_CreateSoftwareAdapter(void *self, HMODULE Module, IDXGI
     if (ppAdapter)
         ppAdapter = (IDXGIAdapter **)&_raw_ppAdapter;
     npt_async_IDXGIFactory_CreateSoftwareAdapter(npt_com_self_ring(self),npt_com_self_id(self),Module,ppAdapter);
+    bool _wrap_oom = false;
     if (_orig_ppAdapter) {
         if (_raw_ppAdapter)
             *_orig_ppAdapter = (IDXGIAdapter *)npt_com_get_or_wrap(
@@ -191,6 +222,21 @@ npt_idxgifactory_default_CreateSoftwareAdapter(void *self, HMODULE Module, IDXGI
                 (struct npt_com_base *)self);
         else
             *_orig_ppAdapter = NULL;
+        if (_raw_ppAdapter && !*_orig_ppAdapter) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppAdapter);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppAdapter) {
+            if (*_orig_ppAdapter) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppAdapter;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppAdapter = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -233,6 +279,7 @@ npt_idxgifactory1_default_EnumAdapters1(void *self, UINT Adapter, IDXGIAdapter1 
     if (ppAdapter)
         ppAdapter = (IDXGIAdapter1 **)&_raw_ppAdapter;
     HRESULT _ret = npt_call_IDXGIFactory1_EnumAdapters1(npt_com_self_ring(self),npt_com_self_id(self),Adapter,ppAdapter,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -242,8 +289,21 @@ npt_idxgifactory1_default_EnumAdapters1(void *self, UINT Adapter, IDXGIAdapter1 
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_IDXGIAdapter1);
         else
             *_orig_ppAdapter = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppAdapter)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppAdapter) {
+            if (*_orig_ppAdapter) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppAdapter;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppAdapter = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 
@@ -295,6 +355,7 @@ npt_idxgifactory2_default_CreateSwapChainForHwnd(void *self, IUnknown * pDevice,
     if (ppSwapChain)
         ppSwapChain = (IDXGISwapChain1 **)&_raw_ppSwapChain;
     npt_async_IDXGIFactory2_CreateSwapChainForHwnd(npt_com_self_ring(self),npt_com_self_id(self),pDevice,hWnd,pDesc,pFullscreenDesc,pRestrictToOutput,ppSwapChain);
+    bool _wrap_oom = false;
     if (_orig_ppSwapChain) {
         if (_raw_ppSwapChain)
             *_orig_ppSwapChain = (IDXGISwapChain1 *)npt_com_get_or_wrap(
@@ -304,6 +365,21 @@ npt_idxgifactory2_default_CreateSwapChainForHwnd(void *self, IUnknown * pDevice,
                 (struct npt_com_base *)self);
         else
             *_orig_ppSwapChain = NULL;
+        if (_raw_ppSwapChain && !*_orig_ppSwapChain) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppSwapChain);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppSwapChain) {
+            if (*_orig_ppSwapChain) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppSwapChain;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppSwapChain = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -326,6 +402,7 @@ npt_idxgifactory2_default_CreateSwapChainForCoreWindow(void *self, IUnknown * pD
     if (ppSwapChain)
         ppSwapChain = (IDXGISwapChain1 **)&_raw_ppSwapChain;
     npt_async_IDXGIFactory2_CreateSwapChainForCoreWindow(npt_com_self_ring(self),npt_com_self_id(self),pDevice,pWindow,pDesc,pRestrictToOutput,ppSwapChain);
+    bool _wrap_oom = false;
     if (_orig_ppSwapChain) {
         if (_raw_ppSwapChain)
             *_orig_ppSwapChain = (IDXGISwapChain1 *)npt_com_get_or_wrap(
@@ -335,6 +412,21 @@ npt_idxgifactory2_default_CreateSwapChainForCoreWindow(void *self, IUnknown * pD
                 (struct npt_com_base *)self);
         else
             *_orig_ppSwapChain = NULL;
+        if (_raw_ppSwapChain && !*_orig_ppSwapChain) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppSwapChain);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppSwapChain) {
+            if (*_orig_ppSwapChain) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppSwapChain;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppSwapChain = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -416,6 +508,7 @@ npt_idxgifactory2_default_CreateSwapChainForComposition(void *self, IUnknown * p
     if (ppSwapChain)
         ppSwapChain = (IDXGISwapChain1 **)&_raw_ppSwapChain;
     npt_async_IDXGIFactory2_CreateSwapChainForComposition(npt_com_self_ring(self),npt_com_self_id(self),pDevice,pDesc,pRestrictToOutput,ppSwapChain);
+    bool _wrap_oom = false;
     if (_orig_ppSwapChain) {
         if (_raw_ppSwapChain)
             *_orig_ppSwapChain = (IDXGISwapChain1 *)npt_com_get_or_wrap(
@@ -425,6 +518,21 @@ npt_idxgifactory2_default_CreateSwapChainForComposition(void *self, IUnknown * p
                 (struct npt_com_base *)self);
         else
             *_orig_ppSwapChain = NULL;
+        if (_raw_ppSwapChain && !*_orig_ppSwapChain) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppSwapChain);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppSwapChain) {
+            if (*_orig_ppSwapChain) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppSwapChain;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppSwapChain = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -494,6 +602,7 @@ npt_idxgifactory4_default_EnumAdapterByLuid(void *self, LUID AdapterLuid, const 
     if (ppvAdapter)
         ppvAdapter = (void **)&_raw_ppvAdapter;
     HRESULT _ret = npt_call_IDXGIFactory4_EnumAdapterByLuid(npt_com_self_ring(self),npt_com_self_id(self),AdapterLuid,riid,ppvAdapter,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -503,8 +612,21 @@ npt_idxgifactory4_default_EnumAdapterByLuid(void *self, LUID AdapterLuid, const 
                 npt_com_self_device(self), &_refs[_ref_i], riid);
         else
             *_orig_ppvAdapter = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppvAdapter)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppvAdapter) {
+            if (*_orig_ppvAdapter) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppvAdapter;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppvAdapter = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 
@@ -522,6 +644,7 @@ npt_idxgifactory4_default_EnumWarpAdapter(void *self, const IID * riid, void ** 
     if (ppvAdapter)
         ppvAdapter = (void **)&_raw_ppvAdapter;
     HRESULT _ret = npt_call_IDXGIFactory4_EnumWarpAdapter(npt_com_self_ring(self),npt_com_self_id(self),riid,ppvAdapter,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -531,8 +654,21 @@ npt_idxgifactory4_default_EnumWarpAdapter(void *self, const IID * riid, void ** 
                 npt_com_self_device(self), &_refs[_ref_i], riid);
         else
             *_orig_ppvAdapter = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppvAdapter)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppvAdapter) {
+            if (*_orig_ppvAdapter) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppvAdapter;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppvAdapter = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 
@@ -597,6 +733,7 @@ npt_idxgifactory6_default_EnumAdapterByGpuPreference(void *self, UINT Adapter, D
     if (ppvAdapter)
         ppvAdapter = (void **)&_raw_ppvAdapter;
     HRESULT _ret = npt_call_IDXGIFactory6_EnumAdapterByGpuPreference(npt_com_self_ring(self),npt_com_self_id(self),Adapter,GpuPreference,riid,ppvAdapter,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -606,8 +743,21 @@ npt_idxgifactory6_default_EnumAdapterByGpuPreference(void *self, UINT Adapter, D
                 npt_com_self_device(self), &_refs[_ref_i], riid);
         else
             *_orig_ppvAdapter = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppvAdapter)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppvAdapter) {
+            if (*_orig_ppvAdapter) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppvAdapter;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppvAdapter = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 

@@ -94,6 +94,7 @@ npt_id3d11on12device_default_CreateWrappedResource(void *self, IUnknown * pResou
     if (ppResource11)
         ppResource11 = (void **)&_raw_ppResource11;
     npt_async_ID3D11On12Device_CreateWrappedResource(npt_com_self_ring(self),npt_com_self_id(self),pResource12,pFlags11,InState,OutState,riid,ppResource11);
+    bool _wrap_oom = false;
     if (_orig_ppResource11) {
         if (_raw_ppResource11)
             *_orig_ppResource11 = (void *)npt_com_get_or_wrap(
@@ -103,6 +104,21 @@ npt_id3d11on12device_default_CreateWrappedResource(void *self, IUnknown * pResou
                 (struct npt_com_base *)self);
         else
             *_orig_ppResource11 = NULL;
+        if (_raw_ppResource11 && !*_orig_ppResource11) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppResource11);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppResource11) {
+            if (*_orig_ppResource11) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppResource11;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppResource11 = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -164,6 +180,7 @@ npt_id3d11on12device1_default_GetD3D12Device(void *self, const IID * riid, void 
     if (ppvDevice)
         ppvDevice = (void **)&_raw_ppvDevice;
     HRESULT _ret = npt_call_ID3D11On12Device1_GetD3D12Device(npt_com_self_ring(self),npt_com_self_id(self),riid,ppvDevice,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -173,11 +190,23 @@ npt_id3d11on12device1_default_GetD3D12Device(void *self, const IID * riid, void 
                 npt_com_self_device(self), &_refs[_ref_i], riid);
         else
             *_orig_ppvDevice = NULL;
-        if (*_orig_ppvDevice)
-            npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11On12Device1, NPT_METHOD_ID3D11On12Device1_GetD3D12Device), riid,
-                               *_orig_ppvDevice);
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppvDevice)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppvDevice) {
+            if (*_orig_ppvDevice) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppvDevice;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppvDevice = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
+    if (_orig_ppvDevice && *_orig_ppvDevice)
+        npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11On12Device1, NPT_METHOD_ID3D11On12Device1_GetD3D12Device), riid, *_orig_ppvDevice);
     return _ret;
 }
 
@@ -215,6 +244,7 @@ npt_id3d11on12device2_default_UnwrapUnderlyingResource(void *self, ID3D11Resourc
     if (ppvResource12)
         ppvResource12 = (void **)&_raw_ppvResource12;
     HRESULT _ret = npt_call_ID3D11On12Device2_UnwrapUnderlyingResource(npt_com_self_ring(self),npt_com_self_id(self),pResource11,pCommandQueue,riid,ppvResource12,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -224,8 +254,21 @@ npt_id3d11on12device2_default_UnwrapUnderlyingResource(void *self, ID3D11Resourc
                 npt_com_self_device(self), &_refs[_ref_i], riid);
         else
             *_orig_ppvResource12 = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppvResource12)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppvResource12) {
+            if (*_orig_ppvResource12) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppvResource12;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppvResource12 = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 

@@ -42,12 +42,11 @@ npt_sizeof_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput(const D3D12_
 }
 
 static inline void
-npt_encode_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                     uint32_t cmd_flags,
                                                                     npt_object_id object_id,
                                                                     D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT * pOutput)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput(pOutput);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceRemovedExtendedData,
                                  NPT_METHOD_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput),
@@ -57,6 +56,20 @@ npt_encode_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput(struct npt_c
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pOutput (output only) */
+}
+
+static inline void
+npt_encode_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput(struct npt_cs_encoder *enc,
+                                                                    uint32_t cmd_flags,
+                                                                    npt_object_id object_id,
+                                                                    D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT * pOutput)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput(pOutput);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pOutput);
 }
 
 static inline size_t
@@ -112,23 +125,41 @@ npt_submit_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput(struct npt_r
                                                                     struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput(pOutput);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput_reply(pOutput)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput(enc, cmd_flags, object_id, pOutput);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput(pOutput);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pOutput);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceRemovedExtendedData_GetAutoBreadcrumbsOutput: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -182,12 +213,11 @@ npt_sizeof_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput(const D3
 }
 
 static inline void
-npt_encode_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                         uint32_t cmd_flags,
                                                                         npt_object_id object_id,
                                                                         D3D12_DRED_PAGE_FAULT_OUTPUT * pOutput)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput(pOutput);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceRemovedExtendedData,
                                  NPT_METHOD_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput),
@@ -197,6 +227,20 @@ npt_encode_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput(struct n
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pOutput (output only) */
+}
+
+static inline void
+npt_encode_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput(struct npt_cs_encoder *enc,
+                                                                        uint32_t cmd_flags,
+                                                                        npt_object_id object_id,
+                                                                        D3D12_DRED_PAGE_FAULT_OUTPUT * pOutput)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput(pOutput);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pOutput);
 }
 
 static inline size_t
@@ -252,23 +296,41 @@ npt_submit_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput(struct n
                                                                         struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput(pOutput);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput_reply(pOutput)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput(enc, cmd_flags, object_id, pOutput);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput(pOutput);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pOutput);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceRemovedExtendedData_GetPageFaultAllocationOutput: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -322,12 +384,11 @@ npt_sizeof_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1(const D3D1
 }
 
 static inline void
-npt_encode_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                       uint32_t cmd_flags,
                                                                       npt_object_id object_id,
                                                                       D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT1 * pOutput)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1(pOutput);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceRemovedExtendedData1,
                                  NPT_METHOD_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1),
@@ -337,6 +398,20 @@ npt_encode_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1(struct npt
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pOutput (output only) */
+}
+
+static inline void
+npt_encode_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1(struct npt_cs_encoder *enc,
+                                                                      uint32_t cmd_flags,
+                                                                      npt_object_id object_id,
+                                                                      D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT1 * pOutput)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1(pOutput);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pOutput);
 }
 
 static inline size_t
@@ -392,23 +467,41 @@ npt_submit_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1(struct npt
                                                                       struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1(pOutput);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1_reply(pOutput)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1(enc, cmd_flags, object_id, pOutput);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1(pOutput);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pOutput);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceRemovedExtendedData1_GetAutoBreadcrumbsOutput1: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -462,12 +555,11 @@ npt_sizeof_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1(const 
 }
 
 static inline void
-npt_encode_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                           uint32_t cmd_flags,
                                                                           npt_object_id object_id,
                                                                           D3D12_DRED_PAGE_FAULT_OUTPUT1 * pOutput)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1(pOutput);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceRemovedExtendedData1,
                                  NPT_METHOD_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1),
@@ -477,6 +569,20 @@ npt_encode_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1(struct
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pOutput (output only) */
+}
+
+static inline void
+npt_encode_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1(struct npt_cs_encoder *enc,
+                                                                          uint32_t cmd_flags,
+                                                                          npt_object_id object_id,
+                                                                          D3D12_DRED_PAGE_FAULT_OUTPUT1 * pOutput)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1(pOutput);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pOutput);
 }
 
 static inline size_t
@@ -532,23 +638,41 @@ npt_submit_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1(struct
                                                                           struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1(pOutput);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1_reply(pOutput)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1(enc, cmd_flags, object_id, pOutput);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1(pOutput);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pOutput);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceRemovedExtendedData1_GetPageFaultAllocationOutput1: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -602,12 +726,11 @@ npt_sizeof_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2(const 
 }
 
 static inline void
-npt_encode_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                           uint32_t cmd_flags,
                                                                           npt_object_id object_id,
                                                                           D3D12_DRED_PAGE_FAULT_OUTPUT2 * pOutput)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2(pOutput);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceRemovedExtendedData2,
                                  NPT_METHOD_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2),
@@ -617,6 +740,20 @@ npt_encode_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2(struct
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pOutput (output only) */
+}
+
+static inline void
+npt_encode_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2(struct npt_cs_encoder *enc,
+                                                                          uint32_t cmd_flags,
+                                                                          npt_object_id object_id,
+                                                                          D3D12_DRED_PAGE_FAULT_OUTPUT2 * pOutput)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2(pOutput);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pOutput);
 }
 
 static inline size_t
@@ -672,23 +809,41 @@ npt_submit_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2(struct
                                                                           struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2(pOutput);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2_reply(pOutput)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2(enc, cmd_flags, object_id, pOutput);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2(pOutput);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pOutput);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceRemovedExtendedData2_GetPageFaultAllocationOutput2: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -740,11 +895,10 @@ npt_sizeof_ID3D12DeviceRemovedExtendedData2_GetDeviceState(void)
 }
 
 static inline void
-npt_encode_ID3D12DeviceRemovedExtendedData2_GetDeviceState(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceRemovedExtendedData2_GetDeviceState_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                            uint32_t cmd_flags,
                                                            npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceRemovedExtendedData2_GetDeviceState();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceRemovedExtendedData2,
                                  NPT_METHOD_ID3D12DeviceRemovedExtendedData2_GetDeviceState),
@@ -753,6 +907,19 @@ npt_encode_ID3D12DeviceRemovedExtendedData2_GetDeviceState(struct npt_cs_encoder
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_ID3D12DeviceRemovedExtendedData2_GetDeviceState(struct npt_cs_encoder *enc,
+                                                           uint32_t cmd_flags,
+                                                           npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData2_GetDeviceState();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceRemovedExtendedData2_GetDeviceState_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -799,23 +966,41 @@ npt_submit_ID3D12DeviceRemovedExtendedData2_GetDeviceState(struct npt_ring *ring
                                                            struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData2_GetDeviceState();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceRemovedExtendedData2_GetDeviceState_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceRemovedExtendedData2_GetDeviceState(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceRemovedExtendedData2_GetDeviceState();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceRemovedExtendedData2_GetDeviceState_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceRemovedExtendedData2_GetDeviceState: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

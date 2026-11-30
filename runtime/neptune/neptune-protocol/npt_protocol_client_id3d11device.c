@@ -156,6 +156,7 @@ npt_id3d11device_default_CreateShaderResourceView(void *self, ID3D11Resource * p
     if (ppSRView)
         ppSRView = (ID3D11ShaderResourceView **)&_raw_ppSRView;
     npt_async_ID3D11Device_CreateShaderResourceView(npt_com_self_ring(self),npt_com_self_id(self),pResource,pDesc,ppSRView);
+    bool _wrap_oom = false;
     if (_orig_ppSRView) {
         if (_raw_ppSRView)
             *_orig_ppSRView = (ID3D11ShaderResourceView *)npt_com_get_or_wrap(
@@ -165,6 +166,21 @@ npt_id3d11device_default_CreateShaderResourceView(void *self, ID3D11Resource * p
                 (struct npt_com_base *)self);
         else
             *_orig_ppSRView = NULL;
+        if (_raw_ppSRView && !*_orig_ppSRView) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppSRView);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppSRView) {
+            if (*_orig_ppSRView) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppSRView;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppSRView = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -187,6 +203,7 @@ npt_id3d11device_default_CreateUnorderedAccessView(void *self, ID3D11Resource * 
     if (ppUAView)
         ppUAView = (ID3D11UnorderedAccessView **)&_raw_ppUAView;
     npt_async_ID3D11Device_CreateUnorderedAccessView(npt_com_self_ring(self),npt_com_self_id(self),pResource,pDesc,ppUAView);
+    bool _wrap_oom = false;
     if (_orig_ppUAView) {
         if (_raw_ppUAView)
             *_orig_ppUAView = (ID3D11UnorderedAccessView *)npt_com_get_or_wrap(
@@ -196,6 +213,21 @@ npt_id3d11device_default_CreateUnorderedAccessView(void *self, ID3D11Resource * 
                 (struct npt_com_base *)self);
         else
             *_orig_ppUAView = NULL;
+        if (_raw_ppUAView && !*_orig_ppUAView) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppUAView);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppUAView) {
+            if (*_orig_ppUAView) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppUAView;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppUAView = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -218,6 +250,7 @@ npt_id3d11device_default_CreateRenderTargetView(void *self, ID3D11Resource * pRe
     if (ppRTView)
         ppRTView = (ID3D11RenderTargetView **)&_raw_ppRTView;
     npt_async_ID3D11Device_CreateRenderTargetView(npt_com_self_ring(self),npt_com_self_id(self),pResource,pDesc,ppRTView);
+    bool _wrap_oom = false;
     if (_orig_ppRTView) {
         if (_raw_ppRTView)
             *_orig_ppRTView = (ID3D11RenderTargetView *)npt_com_get_or_wrap(
@@ -227,6 +260,21 @@ npt_id3d11device_default_CreateRenderTargetView(void *self, ID3D11Resource * pRe
                 (struct npt_com_base *)self);
         else
             *_orig_ppRTView = NULL;
+        if (_raw_ppRTView && !*_orig_ppRTView) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppRTView);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppRTView) {
+            if (*_orig_ppRTView) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppRTView;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppRTView = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -249,6 +297,7 @@ npt_id3d11device_default_CreateDepthStencilView(void *self, ID3D11Resource * pRe
     if (ppDepthStencilView)
         ppDepthStencilView = (ID3D11DepthStencilView **)&_raw_ppDepthStencilView;
     npt_async_ID3D11Device_CreateDepthStencilView(npt_com_self_ring(self),npt_com_self_id(self),pResource,pDesc,ppDepthStencilView);
+    bool _wrap_oom = false;
     if (_orig_ppDepthStencilView) {
         if (_raw_ppDepthStencilView)
             *_orig_ppDepthStencilView = (ID3D11DepthStencilView *)npt_com_get_or_wrap(
@@ -258,6 +307,21 @@ npt_id3d11device_default_CreateDepthStencilView(void *self, ID3D11Resource * pRe
                 (struct npt_com_base *)self);
         else
             *_orig_ppDepthStencilView = NULL;
+        if (_raw_ppDepthStencilView && !*_orig_ppDepthStencilView) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppDepthStencilView);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppDepthStencilView) {
+            if (*_orig_ppDepthStencilView) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDepthStencilView;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDepthStencilView = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -280,6 +344,7 @@ npt_id3d11device_default_CreateInputLayout(void *self, const D3D11_INPUT_ELEMENT
     if (ppInputLayout)
         ppInputLayout = (ID3D11InputLayout **)&_raw_ppInputLayout;
     npt_async_ID3D11Device_CreateInputLayout(npt_com_self_ring(self),npt_com_self_id(self),pInputElementDescs,NumElements,pShaderBytecodeWithInputSignature,BytecodeLength,ppInputLayout);
+    bool _wrap_oom = false;
     if (_orig_ppInputLayout) {
         if (_raw_ppInputLayout)
             *_orig_ppInputLayout = (ID3D11InputLayout *)npt_com_get_or_wrap(
@@ -289,6 +354,21 @@ npt_id3d11device_default_CreateInputLayout(void *self, const D3D11_INPUT_ELEMENT
                 (struct npt_com_base *)self);
         else
             *_orig_ppInputLayout = NULL;
+        if (_raw_ppInputLayout && !*_orig_ppInputLayout) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppInputLayout);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppInputLayout) {
+            if (*_orig_ppInputLayout) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppInputLayout;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppInputLayout = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -311,6 +391,7 @@ npt_id3d11device_default_CreateVertexShader(void *self, const void * pShaderByte
     if (ppVertexShader)
         ppVertexShader = (ID3D11VertexShader **)&_raw_ppVertexShader;
     npt_async_ID3D11Device_CreateVertexShader(npt_com_self_ring(self),npt_com_self_id(self),pShaderBytecode,BytecodeLength,pClassLinkage,ppVertexShader);
+    bool _wrap_oom = false;
     if (_orig_ppVertexShader) {
         if (_raw_ppVertexShader)
             *_orig_ppVertexShader = (ID3D11VertexShader *)npt_com_get_or_wrap(
@@ -320,6 +401,21 @@ npt_id3d11device_default_CreateVertexShader(void *self, const void * pShaderByte
                 (struct npt_com_base *)self);
         else
             *_orig_ppVertexShader = NULL;
+        if (_raw_ppVertexShader && !*_orig_ppVertexShader) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppVertexShader);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppVertexShader) {
+            if (*_orig_ppVertexShader) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppVertexShader;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppVertexShader = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -342,6 +438,7 @@ npt_id3d11device_default_CreateGeometryShader(void *self, const void * pShaderBy
     if (ppGeometryShader)
         ppGeometryShader = (ID3D11GeometryShader **)&_raw_ppGeometryShader;
     npt_async_ID3D11Device_CreateGeometryShader(npt_com_self_ring(self),npt_com_self_id(self),pShaderBytecode,BytecodeLength,pClassLinkage,ppGeometryShader);
+    bool _wrap_oom = false;
     if (_orig_ppGeometryShader) {
         if (_raw_ppGeometryShader)
             *_orig_ppGeometryShader = (ID3D11GeometryShader *)npt_com_get_or_wrap(
@@ -351,6 +448,21 @@ npt_id3d11device_default_CreateGeometryShader(void *self, const void * pShaderBy
                 (struct npt_com_base *)self);
         else
             *_orig_ppGeometryShader = NULL;
+        if (_raw_ppGeometryShader && !*_orig_ppGeometryShader) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppGeometryShader);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppGeometryShader) {
+            if (*_orig_ppGeometryShader) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppGeometryShader;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppGeometryShader = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -373,6 +485,7 @@ npt_id3d11device_default_CreateGeometryShaderWithStreamOutput(void *self, const 
     if (ppGeometryShader)
         ppGeometryShader = (ID3D11GeometryShader **)&_raw_ppGeometryShader;
     npt_async_ID3D11Device_CreateGeometryShaderWithStreamOutput(npt_com_self_ring(self),npt_com_self_id(self),pShaderBytecode,BytecodeLength,pSODeclaration,NumEntries,pBufferStrides,NumStrides,RasterizedStream,pClassLinkage,ppGeometryShader);
+    bool _wrap_oom = false;
     if (_orig_ppGeometryShader) {
         if (_raw_ppGeometryShader)
             *_orig_ppGeometryShader = (ID3D11GeometryShader *)npt_com_get_or_wrap(
@@ -382,6 +495,21 @@ npt_id3d11device_default_CreateGeometryShaderWithStreamOutput(void *self, const 
                 (struct npt_com_base *)self);
         else
             *_orig_ppGeometryShader = NULL;
+        if (_raw_ppGeometryShader && !*_orig_ppGeometryShader) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppGeometryShader);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppGeometryShader) {
+            if (*_orig_ppGeometryShader) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppGeometryShader;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppGeometryShader = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -404,6 +532,7 @@ npt_id3d11device_default_CreatePixelShader(void *self, const void * pShaderBytec
     if (ppPixelShader)
         ppPixelShader = (ID3D11PixelShader **)&_raw_ppPixelShader;
     npt_async_ID3D11Device_CreatePixelShader(npt_com_self_ring(self),npt_com_self_id(self),pShaderBytecode,BytecodeLength,pClassLinkage,ppPixelShader);
+    bool _wrap_oom = false;
     if (_orig_ppPixelShader) {
         if (_raw_ppPixelShader)
             *_orig_ppPixelShader = (ID3D11PixelShader *)npt_com_get_or_wrap(
@@ -413,6 +542,21 @@ npt_id3d11device_default_CreatePixelShader(void *self, const void * pShaderBytec
                 (struct npt_com_base *)self);
         else
             *_orig_ppPixelShader = NULL;
+        if (_raw_ppPixelShader && !*_orig_ppPixelShader) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppPixelShader);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppPixelShader) {
+            if (*_orig_ppPixelShader) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppPixelShader;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppPixelShader = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -435,6 +579,7 @@ npt_id3d11device_default_CreateHullShader(void *self, const void * pShaderByteco
     if (ppHullShader)
         ppHullShader = (ID3D11HullShader **)&_raw_ppHullShader;
     npt_async_ID3D11Device_CreateHullShader(npt_com_self_ring(self),npt_com_self_id(self),pShaderBytecode,BytecodeLength,pClassLinkage,ppHullShader);
+    bool _wrap_oom = false;
     if (_orig_ppHullShader) {
         if (_raw_ppHullShader)
             *_orig_ppHullShader = (ID3D11HullShader *)npt_com_get_or_wrap(
@@ -444,6 +589,21 @@ npt_id3d11device_default_CreateHullShader(void *self, const void * pShaderByteco
                 (struct npt_com_base *)self);
         else
             *_orig_ppHullShader = NULL;
+        if (_raw_ppHullShader && !*_orig_ppHullShader) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppHullShader);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppHullShader) {
+            if (*_orig_ppHullShader) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppHullShader;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppHullShader = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -466,6 +626,7 @@ npt_id3d11device_default_CreateDomainShader(void *self, const void * pShaderByte
     if (ppDomainShader)
         ppDomainShader = (ID3D11DomainShader **)&_raw_ppDomainShader;
     npt_async_ID3D11Device_CreateDomainShader(npt_com_self_ring(self),npt_com_self_id(self),pShaderBytecode,BytecodeLength,pClassLinkage,ppDomainShader);
+    bool _wrap_oom = false;
     if (_orig_ppDomainShader) {
         if (_raw_ppDomainShader)
             *_orig_ppDomainShader = (ID3D11DomainShader *)npt_com_get_or_wrap(
@@ -475,6 +636,21 @@ npt_id3d11device_default_CreateDomainShader(void *self, const void * pShaderByte
                 (struct npt_com_base *)self);
         else
             *_orig_ppDomainShader = NULL;
+        if (_raw_ppDomainShader && !*_orig_ppDomainShader) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppDomainShader);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppDomainShader) {
+            if (*_orig_ppDomainShader) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDomainShader;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDomainShader = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -497,6 +673,7 @@ npt_id3d11device_default_CreateComputeShader(void *self, const void * pShaderByt
     if (ppComputeShader)
         ppComputeShader = (ID3D11ComputeShader **)&_raw_ppComputeShader;
     npt_async_ID3D11Device_CreateComputeShader(npt_com_self_ring(self),npt_com_self_id(self),pShaderBytecode,BytecodeLength,pClassLinkage,ppComputeShader);
+    bool _wrap_oom = false;
     if (_orig_ppComputeShader) {
         if (_raw_ppComputeShader)
             *_orig_ppComputeShader = (ID3D11ComputeShader *)npt_com_get_or_wrap(
@@ -506,6 +683,21 @@ npt_id3d11device_default_CreateComputeShader(void *self, const void * pShaderByt
                 (struct npt_com_base *)self);
         else
             *_orig_ppComputeShader = NULL;
+        if (_raw_ppComputeShader && !*_orig_ppComputeShader) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppComputeShader);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppComputeShader) {
+            if (*_orig_ppComputeShader) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppComputeShader;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppComputeShader = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -528,6 +720,7 @@ npt_id3d11device_default_CreateClassLinkage(void *self, ID3D11ClassLinkage ** pp
     if (ppLinkage)
         ppLinkage = (ID3D11ClassLinkage **)&_raw_ppLinkage;
     npt_async_ID3D11Device_CreateClassLinkage(npt_com_self_ring(self),npt_com_self_id(self),ppLinkage);
+    bool _wrap_oom = false;
     if (_orig_ppLinkage) {
         if (_raw_ppLinkage)
             *_orig_ppLinkage = (ID3D11ClassLinkage *)npt_com_get_or_wrap(
@@ -537,6 +730,21 @@ npt_id3d11device_default_CreateClassLinkage(void *self, ID3D11ClassLinkage ** pp
                 (struct npt_com_base *)self);
         else
             *_orig_ppLinkage = NULL;
+        if (_raw_ppLinkage && !*_orig_ppLinkage) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppLinkage);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppLinkage) {
+            if (*_orig_ppLinkage) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppLinkage;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppLinkage = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -559,6 +767,7 @@ npt_id3d11device_default_CreateBlendState(void *self, const D3D11_BLEND_DESC * p
     if (ppBlendState)
         ppBlendState = (ID3D11BlendState **)&_raw_ppBlendState;
     npt_async_ID3D11Device_CreateBlendState(npt_com_self_ring(self),npt_com_self_id(self),pBlendStateDesc,ppBlendState);
+    bool _wrap_oom = false;
     if (_orig_ppBlendState) {
         if (_raw_ppBlendState)
             *_orig_ppBlendState = (ID3D11BlendState *)npt_com_get_or_wrap(
@@ -568,6 +777,21 @@ npt_id3d11device_default_CreateBlendState(void *self, const D3D11_BLEND_DESC * p
                 (struct npt_com_base *)self);
         else
             *_orig_ppBlendState = NULL;
+        if (_raw_ppBlendState && !*_orig_ppBlendState) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppBlendState);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppBlendState) {
+            if (*_orig_ppBlendState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppBlendState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppBlendState = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -590,6 +814,7 @@ npt_id3d11device_default_CreateDepthStencilState(void *self, const D3D11_DEPTH_S
     if (ppDepthStencilState)
         ppDepthStencilState = (ID3D11DepthStencilState **)&_raw_ppDepthStencilState;
     npt_async_ID3D11Device_CreateDepthStencilState(npt_com_self_ring(self),npt_com_self_id(self),pDepthStencilDesc,ppDepthStencilState);
+    bool _wrap_oom = false;
     if (_orig_ppDepthStencilState) {
         if (_raw_ppDepthStencilState)
             *_orig_ppDepthStencilState = (ID3D11DepthStencilState *)npt_com_get_or_wrap(
@@ -599,6 +824,21 @@ npt_id3d11device_default_CreateDepthStencilState(void *self, const D3D11_DEPTH_S
                 (struct npt_com_base *)self);
         else
             *_orig_ppDepthStencilState = NULL;
+        if (_raw_ppDepthStencilState && !*_orig_ppDepthStencilState) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppDepthStencilState);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppDepthStencilState) {
+            if (*_orig_ppDepthStencilState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDepthStencilState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDepthStencilState = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -621,6 +861,7 @@ npt_id3d11device_default_CreateRasterizerState(void *self, const D3D11_RASTERIZE
     if (ppRasterizerState)
         ppRasterizerState = (ID3D11RasterizerState **)&_raw_ppRasterizerState;
     npt_async_ID3D11Device_CreateRasterizerState(npt_com_self_ring(self),npt_com_self_id(self),pRasterizerDesc,ppRasterizerState);
+    bool _wrap_oom = false;
     if (_orig_ppRasterizerState) {
         if (_raw_ppRasterizerState)
             *_orig_ppRasterizerState = (ID3D11RasterizerState *)npt_com_get_or_wrap(
@@ -630,6 +871,21 @@ npt_id3d11device_default_CreateRasterizerState(void *self, const D3D11_RASTERIZE
                 (struct npt_com_base *)self);
         else
             *_orig_ppRasterizerState = NULL;
+        if (_raw_ppRasterizerState && !*_orig_ppRasterizerState) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppRasterizerState);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppRasterizerState) {
+            if (*_orig_ppRasterizerState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppRasterizerState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppRasterizerState = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -652,6 +908,7 @@ npt_id3d11device_default_CreateSamplerState(void *self, const D3D11_SAMPLER_DESC
     if (ppSamplerState)
         ppSamplerState = (ID3D11SamplerState **)&_raw_ppSamplerState;
     npt_async_ID3D11Device_CreateSamplerState(npt_com_self_ring(self),npt_com_self_id(self),pSamplerDesc,ppSamplerState);
+    bool _wrap_oom = false;
     if (_orig_ppSamplerState) {
         if (_raw_ppSamplerState)
             *_orig_ppSamplerState = (ID3D11SamplerState *)npt_com_get_or_wrap(
@@ -661,6 +918,21 @@ npt_id3d11device_default_CreateSamplerState(void *self, const D3D11_SAMPLER_DESC
                 (struct npt_com_base *)self);
         else
             *_orig_ppSamplerState = NULL;
+        if (_raw_ppSamplerState && !*_orig_ppSamplerState) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppSamplerState);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppSamplerState) {
+            if (*_orig_ppSamplerState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppSamplerState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppSamplerState = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -683,6 +955,7 @@ npt_id3d11device_default_CreateQuery(void *self, const D3D11_QUERY_DESC * pQuery
     if (ppQuery)
         ppQuery = (ID3D11Query **)&_raw_ppQuery;
     npt_async_ID3D11Device_CreateQuery(npt_com_self_ring(self),npt_com_self_id(self),pQueryDesc,ppQuery);
+    bool _wrap_oom = false;
     if (_orig_ppQuery) {
         if (_raw_ppQuery)
             *_orig_ppQuery = (ID3D11Query *)npt_com_get_or_wrap(
@@ -692,6 +965,21 @@ npt_id3d11device_default_CreateQuery(void *self, const D3D11_QUERY_DESC * pQuery
                 (struct npt_com_base *)self);
         else
             *_orig_ppQuery = NULL;
+        if (_raw_ppQuery && !*_orig_ppQuery) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppQuery);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppQuery) {
+            if (*_orig_ppQuery) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppQuery;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppQuery = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -714,6 +1002,7 @@ npt_id3d11device_default_CreatePredicate(void *self, const D3D11_QUERY_DESC * pP
     if (ppPredicate)
         ppPredicate = (ID3D11Predicate **)&_raw_ppPredicate;
     npt_async_ID3D11Device_CreatePredicate(npt_com_self_ring(self),npt_com_self_id(self),pPredicateDesc,ppPredicate);
+    bool _wrap_oom = false;
     if (_orig_ppPredicate) {
         if (_raw_ppPredicate)
             *_orig_ppPredicate = (ID3D11Predicate *)npt_com_get_or_wrap(
@@ -723,6 +1012,21 @@ npt_id3d11device_default_CreatePredicate(void *self, const D3D11_QUERY_DESC * pP
                 (struct npt_com_base *)self);
         else
             *_orig_ppPredicate = NULL;
+        if (_raw_ppPredicate && !*_orig_ppPredicate) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppPredicate);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppPredicate) {
+            if (*_orig_ppPredicate) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppPredicate;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppPredicate = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -745,6 +1049,7 @@ npt_id3d11device_default_CreateCounter(void *self, const D3D11_COUNTER_DESC * pC
     if (ppCounter)
         ppCounter = (ID3D11Counter **)&_raw_ppCounter;
     npt_async_ID3D11Device_CreateCounter(npt_com_self_ring(self),npt_com_self_id(self),pCounterDesc,ppCounter);
+    bool _wrap_oom = false;
     if (_orig_ppCounter) {
         if (_raw_ppCounter)
             *_orig_ppCounter = (ID3D11Counter *)npt_com_get_or_wrap(
@@ -754,6 +1059,21 @@ npt_id3d11device_default_CreateCounter(void *self, const D3D11_COUNTER_DESC * pC
                 (struct npt_com_base *)self);
         else
             *_orig_ppCounter = NULL;
+        if (_raw_ppCounter && !*_orig_ppCounter) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppCounter);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppCounter) {
+            if (*_orig_ppCounter) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppCounter;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppCounter = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -776,6 +1096,7 @@ npt_id3d11device_default_CreateDeferredContext(void *self, UINT ContextFlags, ID
     if (ppDeferredContext)
         ppDeferredContext = (ID3D11DeviceContext **)&_raw_ppDeferredContext;
     npt_async_ID3D11Device_CreateDeferredContext(npt_com_self_ring(self),npt_com_self_id(self),ContextFlags,ppDeferredContext);
+    bool _wrap_oom = false;
     if (_orig_ppDeferredContext) {
         if (_raw_ppDeferredContext)
             *_orig_ppDeferredContext = (ID3D11DeviceContext *)npt_com_get_or_wrap(
@@ -785,6 +1106,21 @@ npt_id3d11device_default_CreateDeferredContext(void *self, UINT ContextFlags, ID
                 (struct npt_com_base *)self);
         else
             *_orig_ppDeferredContext = NULL;
+        if (_raw_ppDeferredContext && !*_orig_ppDeferredContext) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppDeferredContext);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppDeferredContext) {
+            if (*_orig_ppDeferredContext) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDeferredContext;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDeferredContext = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -807,6 +1143,7 @@ npt_id3d11device_default_OpenSharedResource(void *self, HANDLE hResource, const 
     if (ppResource)
         ppResource = (void **)&_raw_ppResource;
     npt_async_ID3D11Device_OpenSharedResource(npt_com_self_ring(self),npt_com_self_id(self),hResource,ReturnedInterface,ppResource);
+    bool _wrap_oom = false;
     if (_orig_ppResource) {
         if (_raw_ppResource)
             *_orig_ppResource = (void *)npt_com_get_or_wrap(
@@ -816,6 +1153,21 @@ npt_id3d11device_default_OpenSharedResource(void *self, HANDLE hResource, const 
                 (struct npt_com_base *)self);
         else
             *_orig_ppResource = NULL;
+        if (_raw_ppResource && !*_orig_ppResource) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppResource);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppResource) {
+            if (*_orig_ppResource) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppResource;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppResource = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -933,6 +1285,7 @@ npt_id3d11device_default_GetImmediateContext(void *self, ID3D11DeviceContext ** 
     if (ppImmediateContext)
         ppImmediateContext = (ID3D11DeviceContext **)&_raw_ppImmediateContext;
     npt_call_ID3D11Device_GetImmediateContext(npt_com_self_ring(self),npt_com_self_id(self),ppImmediateContext,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -942,11 +1295,23 @@ npt_id3d11device_default_GetImmediateContext(void *self, ID3D11DeviceContext ** 
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11DeviceContext);
         else
             *_orig_ppImmediateContext = NULL;
-        if (*_orig_ppImmediateContext)
-            npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device, NPT_METHOD_ID3D11Device_GetImmediateContext), &NPT_IID_ID3D11DeviceContext,
-                               *_orig_ppImmediateContext);
+        if (_refs[_ref_i].id && !*_orig_ppImmediateContext)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppImmediateContext) {
+            if (*_orig_ppImmediateContext) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppImmediateContext;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppImmediateContext = NULL;
+        }
+        return;
+    }
+    if (_orig_ppImmediateContext && *_orig_ppImmediateContext)
+        npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device, NPT_METHOD_ID3D11Device_GetImmediateContext), &NPT_IID_ID3D11DeviceContext, *_orig_ppImmediateContext);
 }
 
 HRESULT NPT_STDMETHODCALLTYPE
@@ -1008,6 +1373,7 @@ npt_id3d11device1_default_GetImmediateContext1(void *self, ID3D11DeviceContext1 
     if (ppImmediateContext)
         ppImmediateContext = (ID3D11DeviceContext1 **)&_raw_ppImmediateContext;
     npt_call_ID3D11Device1_GetImmediateContext1(npt_com_self_ring(self),npt_com_self_id(self),ppImmediateContext,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1017,11 +1383,23 @@ npt_id3d11device1_default_GetImmediateContext1(void *self, ID3D11DeviceContext1 
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11DeviceContext1);
         else
             *_orig_ppImmediateContext = NULL;
-        if (*_orig_ppImmediateContext)
-            npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device1, NPT_METHOD_ID3D11Device1_GetImmediateContext1), &NPT_IID_ID3D11DeviceContext1,
-                               *_orig_ppImmediateContext);
+        if (_refs[_ref_i].id && !*_orig_ppImmediateContext)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppImmediateContext) {
+            if (*_orig_ppImmediateContext) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppImmediateContext;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppImmediateContext = NULL;
+        }
+        return;
+    }
+    if (_orig_ppImmediateContext && *_orig_ppImmediateContext)
+        npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device1, NPT_METHOD_ID3D11Device1_GetImmediateContext1), &NPT_IID_ID3D11DeviceContext1, *_orig_ppImmediateContext);
 }
 
 HRESULT NPT_STDMETHODCALLTYPE
@@ -1038,6 +1416,7 @@ npt_id3d11device1_default_CreateDeferredContext1(void *self, UINT ContextFlags, 
     if (ppDeferredContext)
         ppDeferredContext = (ID3D11DeviceContext1 **)&_raw_ppDeferredContext;
     npt_async_ID3D11Device1_CreateDeferredContext1(npt_com_self_ring(self),npt_com_self_id(self),ContextFlags,ppDeferredContext);
+    bool _wrap_oom = false;
     if (_orig_ppDeferredContext) {
         if (_raw_ppDeferredContext)
             *_orig_ppDeferredContext = (ID3D11DeviceContext1 *)npt_com_get_or_wrap(
@@ -1047,6 +1426,21 @@ npt_id3d11device1_default_CreateDeferredContext1(void *self, UINT ContextFlags, 
                 (struct npt_com_base *)self);
         else
             *_orig_ppDeferredContext = NULL;
+        if (_raw_ppDeferredContext && !*_orig_ppDeferredContext) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppDeferredContext);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppDeferredContext) {
+            if (*_orig_ppDeferredContext) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDeferredContext;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDeferredContext = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1069,6 +1463,7 @@ npt_id3d11device1_default_CreateBlendState1(void *self, const D3D11_BLEND_DESC1 
     if (ppBlendState)
         ppBlendState = (ID3D11BlendState1 **)&_raw_ppBlendState;
     npt_async_ID3D11Device1_CreateBlendState1(npt_com_self_ring(self),npt_com_self_id(self),pBlendStateDesc,ppBlendState);
+    bool _wrap_oom = false;
     if (_orig_ppBlendState) {
         if (_raw_ppBlendState)
             *_orig_ppBlendState = (ID3D11BlendState1 *)npt_com_get_or_wrap(
@@ -1078,6 +1473,21 @@ npt_id3d11device1_default_CreateBlendState1(void *self, const D3D11_BLEND_DESC1 
                 (struct npt_com_base *)self);
         else
             *_orig_ppBlendState = NULL;
+        if (_raw_ppBlendState && !*_orig_ppBlendState) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppBlendState);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppBlendState) {
+            if (*_orig_ppBlendState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppBlendState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppBlendState = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1100,6 +1510,7 @@ npt_id3d11device1_default_CreateRasterizerState1(void *self, const D3D11_RASTERI
     if (ppRasterizerState)
         ppRasterizerState = (ID3D11RasterizerState1 **)&_raw_ppRasterizerState;
     npt_async_ID3D11Device1_CreateRasterizerState1(npt_com_self_ring(self),npt_com_self_id(self),pRasterizerDesc,ppRasterizerState);
+    bool _wrap_oom = false;
     if (_orig_ppRasterizerState) {
         if (_raw_ppRasterizerState)
             *_orig_ppRasterizerState = (ID3D11RasterizerState1 *)npt_com_get_or_wrap(
@@ -1109,6 +1520,21 @@ npt_id3d11device1_default_CreateRasterizerState1(void *self, const D3D11_RASTERI
                 (struct npt_com_base *)self);
         else
             *_orig_ppRasterizerState = NULL;
+        if (_raw_ppRasterizerState && !*_orig_ppRasterizerState) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppRasterizerState);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppRasterizerState) {
+            if (*_orig_ppRasterizerState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppRasterizerState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppRasterizerState = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1129,6 +1555,7 @@ npt_id3d11device1_default_CreateDeviceContextState(void *self, UINT Flags, const
     if (ppContextState)
         ppContextState = (ID3DDeviceContextState **)&_raw_ppContextState;
     HRESULT _ret = npt_call_ID3D11Device1_CreateDeviceContextState(npt_com_self_ring(self),npt_com_self_id(self),Flags,pFeatureLevels,FeatureLevels,SDKVersion,EmulatedInterface,pChosenFeatureLevel,ppContextState);
+    bool _wrap_oom = false;
     if (_orig_ppContextState) {
         /* Sync HRESULT: discard the stashed id on failure -- the host
          * won't have registered it, so any wrapper we build would be
@@ -1143,6 +1570,21 @@ npt_id3d11device1_default_CreateDeviceContextState(void *self, UINT Flags, const
                 (struct npt_com_base *)self);
         else
             *_orig_ppContextState = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _raw_ppContextState && !*_orig_ppContextState) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppContextState);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppContextState) {
+            if (*_orig_ppContextState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppContextState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppContextState = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     return _ret;
 }
@@ -1161,6 +1603,7 @@ npt_id3d11device1_default_OpenSharedResource1(void *self, HANDLE hResource, cons
     if (ppResource)
         ppResource = (void **)&_raw_ppResource;
     npt_async_ID3D11Device1_OpenSharedResource1(npt_com_self_ring(self),npt_com_self_id(self),hResource,returnedInterface,ppResource);
+    bool _wrap_oom = false;
     if (_orig_ppResource) {
         if (_raw_ppResource)
             *_orig_ppResource = (void *)npt_com_get_or_wrap(
@@ -1170,6 +1613,21 @@ npt_id3d11device1_default_OpenSharedResource1(void *self, HANDLE hResource, cons
                 (struct npt_com_base *)self);
         else
             *_orig_ppResource = NULL;
+        if (_raw_ppResource && !*_orig_ppResource) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppResource);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppResource) {
+            if (*_orig_ppResource) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppResource;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppResource = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1192,6 +1650,7 @@ npt_id3d11device1_default_OpenSharedResourceByName(void *self, const WCHAR * lpN
     if (ppResource)
         ppResource = (void **)&_raw_ppResource;
     npt_async_ID3D11Device1_OpenSharedResourceByName(npt_com_self_ring(self),npt_com_self_id(self),lpName,dwDesiredAccess,returnedInterface,ppResource);
+    bool _wrap_oom = false;
     if (_orig_ppResource) {
         if (_raw_ppResource)
             *_orig_ppResource = (void *)npt_com_get_or_wrap(
@@ -1201,6 +1660,21 @@ npt_id3d11device1_default_OpenSharedResourceByName(void *self, const WCHAR * lpN
                 (struct npt_com_base *)self);
         else
             *_orig_ppResource = NULL;
+        if (_raw_ppResource && !*_orig_ppResource) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppResource);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppResource) {
+            if (*_orig_ppResource) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppResource;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppResource = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1250,6 +1724,7 @@ npt_id3d11device2_default_GetImmediateContext2(void *self, ID3D11DeviceContext2 
     if (ppImmediateContext)
         ppImmediateContext = (ID3D11DeviceContext2 **)&_raw_ppImmediateContext;
     npt_call_ID3D11Device2_GetImmediateContext2(npt_com_self_ring(self),npt_com_self_id(self),ppImmediateContext,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1259,11 +1734,23 @@ npt_id3d11device2_default_GetImmediateContext2(void *self, ID3D11DeviceContext2 
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11DeviceContext2);
         else
             *_orig_ppImmediateContext = NULL;
-        if (*_orig_ppImmediateContext)
-            npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device2, NPT_METHOD_ID3D11Device2_GetImmediateContext2), &NPT_IID_ID3D11DeviceContext2,
-                               *_orig_ppImmediateContext);
+        if (_refs[_ref_i].id && !*_orig_ppImmediateContext)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppImmediateContext) {
+            if (*_orig_ppImmediateContext) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppImmediateContext;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppImmediateContext = NULL;
+        }
+        return;
+    }
+    if (_orig_ppImmediateContext && *_orig_ppImmediateContext)
+        npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device2, NPT_METHOD_ID3D11Device2_GetImmediateContext2), &NPT_IID_ID3D11DeviceContext2, *_orig_ppImmediateContext);
 }
 
 HRESULT NPT_STDMETHODCALLTYPE
@@ -1280,6 +1767,7 @@ npt_id3d11device2_default_CreateDeferredContext2(void *self, UINT ContextFlags, 
     if (ppDeferredContext)
         ppDeferredContext = (ID3D11DeviceContext2 **)&_raw_ppDeferredContext;
     npt_async_ID3D11Device2_CreateDeferredContext2(npt_com_self_ring(self),npt_com_self_id(self),ContextFlags,ppDeferredContext);
+    bool _wrap_oom = false;
     if (_orig_ppDeferredContext) {
         if (_raw_ppDeferredContext)
             *_orig_ppDeferredContext = (ID3D11DeviceContext2 *)npt_com_get_or_wrap(
@@ -1289,6 +1777,21 @@ npt_id3d11device2_default_CreateDeferredContext2(void *self, UINT ContextFlags, 
                 (struct npt_com_base *)self);
         else
             *_orig_ppDeferredContext = NULL;
+        if (_raw_ppDeferredContext && !*_orig_ppDeferredContext) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppDeferredContext);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppDeferredContext) {
+            if (*_orig_ppDeferredContext) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDeferredContext;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDeferredContext = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1344,6 +1847,7 @@ npt_id3d11device3_default_CreateTexture2D1(void *self, const D3D11_TEXTURE2D_DES
     if (ppTexture2D)
         ppTexture2D = (ID3D11Texture2D1 **)&_raw_ppTexture2D;
     npt_async_ID3D11Device3_CreateTexture2D1(npt_com_self_ring(self),npt_com_self_id(self),pDesc1,pInitialData,ppTexture2D);
+    bool _wrap_oom = false;
     if (_orig_ppTexture2D) {
         if (_raw_ppTexture2D)
             *_orig_ppTexture2D = (ID3D11Texture2D1 *)npt_com_get_or_wrap(
@@ -1353,6 +1857,21 @@ npt_id3d11device3_default_CreateTexture2D1(void *self, const D3D11_TEXTURE2D_DES
                 (struct npt_com_base *)self);
         else
             *_orig_ppTexture2D = NULL;
+        if (_raw_ppTexture2D && !*_orig_ppTexture2D) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppTexture2D);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppTexture2D) {
+            if (*_orig_ppTexture2D) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppTexture2D;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppTexture2D = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1375,6 +1894,7 @@ npt_id3d11device3_default_CreateTexture3D1(void *self, const D3D11_TEXTURE3D_DES
     if (ppTexture3D)
         ppTexture3D = (ID3D11Texture3D1 **)&_raw_ppTexture3D;
     npt_async_ID3D11Device3_CreateTexture3D1(npt_com_self_ring(self),npt_com_self_id(self),pDesc1,pInitialData,ppTexture3D);
+    bool _wrap_oom = false;
     if (_orig_ppTexture3D) {
         if (_raw_ppTexture3D)
             *_orig_ppTexture3D = (ID3D11Texture3D1 *)npt_com_get_or_wrap(
@@ -1384,6 +1904,21 @@ npt_id3d11device3_default_CreateTexture3D1(void *self, const D3D11_TEXTURE3D_DES
                 (struct npt_com_base *)self);
         else
             *_orig_ppTexture3D = NULL;
+        if (_raw_ppTexture3D && !*_orig_ppTexture3D) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppTexture3D);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppTexture3D) {
+            if (*_orig_ppTexture3D) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppTexture3D;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppTexture3D = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1406,6 +1941,7 @@ npt_id3d11device3_default_CreateRasterizerState2(void *self, const D3D11_RASTERI
     if (ppRasterizerState)
         ppRasterizerState = (ID3D11RasterizerState2 **)&_raw_ppRasterizerState;
     npt_async_ID3D11Device3_CreateRasterizerState2(npt_com_self_ring(self),npt_com_self_id(self),pRasterizerDesc,ppRasterizerState);
+    bool _wrap_oom = false;
     if (_orig_ppRasterizerState) {
         if (_raw_ppRasterizerState)
             *_orig_ppRasterizerState = (ID3D11RasterizerState2 *)npt_com_get_or_wrap(
@@ -1415,6 +1951,21 @@ npt_id3d11device3_default_CreateRasterizerState2(void *self, const D3D11_RASTERI
                 (struct npt_com_base *)self);
         else
             *_orig_ppRasterizerState = NULL;
+        if (_raw_ppRasterizerState && !*_orig_ppRasterizerState) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppRasterizerState);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppRasterizerState) {
+            if (*_orig_ppRasterizerState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppRasterizerState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppRasterizerState = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1437,6 +1988,7 @@ npt_id3d11device3_default_CreateShaderResourceView1(void *self, ID3D11Resource *
     if (ppSRView1)
         ppSRView1 = (ID3D11ShaderResourceView1 **)&_raw_ppSRView1;
     npt_async_ID3D11Device3_CreateShaderResourceView1(npt_com_self_ring(self),npt_com_self_id(self),pResource,pDesc1,ppSRView1);
+    bool _wrap_oom = false;
     if (_orig_ppSRView1) {
         if (_raw_ppSRView1)
             *_orig_ppSRView1 = (ID3D11ShaderResourceView1 *)npt_com_get_or_wrap(
@@ -1446,6 +1998,21 @@ npt_id3d11device3_default_CreateShaderResourceView1(void *self, ID3D11Resource *
                 (struct npt_com_base *)self);
         else
             *_orig_ppSRView1 = NULL;
+        if (_raw_ppSRView1 && !*_orig_ppSRView1) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppSRView1);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppSRView1) {
+            if (*_orig_ppSRView1) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppSRView1;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppSRView1 = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1468,6 +2035,7 @@ npt_id3d11device3_default_CreateUnorderedAccessView1(void *self, ID3D11Resource 
     if (ppUAView1)
         ppUAView1 = (ID3D11UnorderedAccessView1 **)&_raw_ppUAView1;
     npt_async_ID3D11Device3_CreateUnorderedAccessView1(npt_com_self_ring(self),npt_com_self_id(self),pResource,pDesc1,ppUAView1);
+    bool _wrap_oom = false;
     if (_orig_ppUAView1) {
         if (_raw_ppUAView1)
             *_orig_ppUAView1 = (ID3D11UnorderedAccessView1 *)npt_com_get_or_wrap(
@@ -1477,6 +2045,21 @@ npt_id3d11device3_default_CreateUnorderedAccessView1(void *self, ID3D11Resource 
                 (struct npt_com_base *)self);
         else
             *_orig_ppUAView1 = NULL;
+        if (_raw_ppUAView1 && !*_orig_ppUAView1) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppUAView1);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppUAView1) {
+            if (*_orig_ppUAView1) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppUAView1;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppUAView1 = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1499,6 +2082,7 @@ npt_id3d11device3_default_CreateRenderTargetView1(void *self, ID3D11Resource * p
     if (ppRTView1)
         ppRTView1 = (ID3D11RenderTargetView1 **)&_raw_ppRTView1;
     npt_async_ID3D11Device3_CreateRenderTargetView1(npt_com_self_ring(self),npt_com_self_id(self),pResource,pDesc1,ppRTView1);
+    bool _wrap_oom = false;
     if (_orig_ppRTView1) {
         if (_raw_ppRTView1)
             *_orig_ppRTView1 = (ID3D11RenderTargetView1 *)npt_com_get_or_wrap(
@@ -1508,6 +2092,21 @@ npt_id3d11device3_default_CreateRenderTargetView1(void *self, ID3D11Resource * p
                 (struct npt_com_base *)self);
         else
             *_orig_ppRTView1 = NULL;
+        if (_raw_ppRTView1 && !*_orig_ppRTView1) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppRTView1);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppRTView1) {
+            if (*_orig_ppRTView1) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppRTView1;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppRTView1 = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1530,6 +2129,7 @@ npt_id3d11device3_default_CreateQuery1(void *self, const D3D11_QUERY_DESC1 * pQu
     if (ppQuery1)
         ppQuery1 = (ID3D11Query1 **)&_raw_ppQuery1;
     npt_async_ID3D11Device3_CreateQuery1(npt_com_self_ring(self),npt_com_self_id(self),pQueryDesc1,ppQuery1);
+    bool _wrap_oom = false;
     if (_orig_ppQuery1) {
         if (_raw_ppQuery1)
             *_orig_ppQuery1 = (ID3D11Query1 *)npt_com_get_or_wrap(
@@ -1539,6 +2139,21 @@ npt_id3d11device3_default_CreateQuery1(void *self, const D3D11_QUERY_DESC1 * pQu
                 (struct npt_com_base *)self);
         else
             *_orig_ppQuery1 = NULL;
+        if (_raw_ppQuery1 && !*_orig_ppQuery1) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppQuery1);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppQuery1) {
+            if (*_orig_ppQuery1) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppQuery1;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppQuery1 = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1568,6 +2183,7 @@ npt_id3d11device3_default_GetImmediateContext3(void *self, ID3D11DeviceContext3 
     if (ppImmediateContext)
         ppImmediateContext = (ID3D11DeviceContext3 **)&_raw_ppImmediateContext;
     npt_call_ID3D11Device3_GetImmediateContext3(npt_com_self_ring(self),npt_com_self_id(self),ppImmediateContext,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1577,11 +2193,23 @@ npt_id3d11device3_default_GetImmediateContext3(void *self, ID3D11DeviceContext3 
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11DeviceContext3);
         else
             *_orig_ppImmediateContext = NULL;
-        if (*_orig_ppImmediateContext)
-            npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device3, NPT_METHOD_ID3D11Device3_GetImmediateContext3), &NPT_IID_ID3D11DeviceContext3,
-                               *_orig_ppImmediateContext);
+        if (_refs[_ref_i].id && !*_orig_ppImmediateContext)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppImmediateContext) {
+            if (*_orig_ppImmediateContext) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppImmediateContext;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppImmediateContext = NULL;
+        }
+        return;
+    }
+    if (_orig_ppImmediateContext && *_orig_ppImmediateContext)
+        npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11Device3, NPT_METHOD_ID3D11Device3_GetImmediateContext3), &NPT_IID_ID3D11DeviceContext3, *_orig_ppImmediateContext);
 }
 
 HRESULT NPT_STDMETHODCALLTYPE
@@ -1598,6 +2226,7 @@ npt_id3d11device3_default_CreateDeferredContext3(void *self, UINT ContextFlags, 
     if (ppDeferredContext)
         ppDeferredContext = (ID3D11DeviceContext3 **)&_raw_ppDeferredContext;
     npt_async_ID3D11Device3_CreateDeferredContext3(npt_com_self_ring(self),npt_com_self_id(self),ContextFlags,ppDeferredContext);
+    bool _wrap_oom = false;
     if (_orig_ppDeferredContext) {
         if (_raw_ppDeferredContext)
             *_orig_ppDeferredContext = (ID3D11DeviceContext3 *)npt_com_get_or_wrap(
@@ -1607,6 +2236,21 @@ npt_id3d11device3_default_CreateDeferredContext3(void *self, UINT ContextFlags, 
                 (struct npt_com_base *)self);
         else
             *_orig_ppDeferredContext = NULL;
+        if (_raw_ppDeferredContext && !*_orig_ppDeferredContext) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppDeferredContext);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppDeferredContext) {
+            if (*_orig_ppDeferredContext) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDeferredContext;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDeferredContext = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1700,6 +2344,7 @@ npt_id3d11device5_default_OpenSharedFence(void *self, HANDLE hFence, const IID *
     if (ppFence)
         ppFence = (void **)&_raw_ppFence;
     npt_async_ID3D11Device5_OpenSharedFence(npt_com_self_ring(self),npt_com_self_id(self),hFence,ReturnedInterface,ppFence);
+    bool _wrap_oom = false;
     if (_orig_ppFence) {
         if (_raw_ppFence)
             *_orig_ppFence = (void *)npt_com_get_or_wrap(
@@ -1709,6 +2354,21 @@ npt_id3d11device5_default_OpenSharedFence(void *self, HANDLE hFence, const IID *
                 (struct npt_com_base *)self);
         else
             *_orig_ppFence = NULL;
+        if (_raw_ppFence && !*_orig_ppFence) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppFence);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppFence) {
+            if (*_orig_ppFence) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppFence;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppFence = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1731,6 +2391,7 @@ npt_id3d11device5_default_CreateFence(void *self, UINT64 InitialValue, D3D11_FEN
     if (ppFence)
         ppFence = (void **)&_raw_ppFence;
     npt_async_ID3D11Device5_CreateFence(npt_com_self_ring(self),npt_com_self_id(self),InitialValue,Flags,ReturnedInterface,ppFence);
+    bool _wrap_oom = false;
     if (_orig_ppFence) {
         if (_raw_ppFence)
             *_orig_ppFence = (void *)npt_com_get_or_wrap(
@@ -1740,6 +2401,21 @@ npt_id3d11device5_default_CreateFence(void *self, UINT64 InitialValue, D3D11_FEN
                 (struct npt_com_base *)self);
         else
             *_orig_ppFence = NULL;
+        if (_raw_ppFence && !*_orig_ppFence) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppFence);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppFence) {
+            if (*_orig_ppFence) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppFence;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppFence = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the

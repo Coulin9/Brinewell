@@ -47,6 +47,7 @@ typedef int npt_object_type;
 struct npt_cs_encoder {
    uint8_t *cur;
    const uint8_t *end;
+   bool overflow;
 };
 
 /*
@@ -81,17 +82,26 @@ npt_cs_encoder_write(struct npt_cs_encoder *enc,
                      size_t val_size)
 {
    assert(val_size <= size);
-   if (unlikely(size > (size_t)(enc->end - enc->cur)))
+   if (unlikely(size > (size_t)(enc->end - enc->cur))) {
+      enc->overflow = true;
       return;
+   }
    if (enc->cur != val)
       memcpy(enc->cur, val, val_size);
    enc->cur += size;
 }
 
 static inline void
-npt_cs_encoder_set_fatal(const struct npt_cs_encoder *enc)
+npt_cs_encoder_set_fatal(struct npt_cs_encoder *enc)
 {
-   (void)enc;
+   if (enc)
+      enc->overflow = true;
+}
+
+static inline bool
+npt_cs_encoder_get_fatal(const struct npt_cs_encoder *enc)
+{
+   return enc->overflow;
 }
 
 static inline void
@@ -219,6 +229,7 @@ struct npt_ring_submit_command {
     * an ordering point publishes it (npt_ring.h, "Per-thread staging").
     * A staged submit leaves seqno 0. */
    bool staged;
+   bool submitted;
 };
 
 struct npt_cs_encoder *

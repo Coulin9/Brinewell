@@ -113,6 +113,7 @@ npt_id3d12deviceconfiguration_default_SerializeVersionedRootSignature(void *self
     if (ppError)
         ppError = (ID3DBlob **)&_raw_ppError;
     HRESULT _ret = npt_call_ID3D12DeviceConfiguration_SerializeVersionedRootSignature(npt_com_self_ring(self),npt_com_self_id(self),pDesc,ppResult,ppError,_refs,2);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -122,6 +123,8 @@ npt_id3d12deviceconfiguration_default_SerializeVersionedRootSignature(void *self
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D10Blob);
         else
             *_orig_ppResult = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppResult)
+            _wrap_oom = true;
     }
     _ref_i++;
     if (_orig_ppError) {
@@ -130,8 +133,28 @@ npt_id3d12deviceconfiguration_default_SerializeVersionedRootSignature(void *self
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D10Blob);
         else
             *_orig_ppError = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppError)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppResult) {
+            if (*_orig_ppResult) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppResult;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppResult = NULL;
+        }
+        if (_orig_ppError) {
+            if (*_orig_ppError) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppError;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppError = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 
@@ -149,6 +172,7 @@ npt_id3d12deviceconfiguration_default_CreateVersionedRootSignatureDeserializer(v
     if (ppvDeserializer)
         ppvDeserializer = (void **)&_raw_ppvDeserializer;
     npt_async_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer(npt_com_self_ring(self),npt_com_self_id(self),pBlob,Size,riid,ppvDeserializer);
+    bool _wrap_oom = false;
     if (_orig_ppvDeserializer) {
         if (_raw_ppvDeserializer)
             *_orig_ppvDeserializer = (void *)npt_com_get_or_wrap(
@@ -158,6 +182,21 @@ npt_id3d12deviceconfiguration_default_CreateVersionedRootSignatureDeserializer(v
                 (struct npt_com_base *)self);
         else
             *_orig_ppvDeserializer = NULL;
+        if (_raw_ppvDeserializer && !*_orig_ppvDeserializer) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppvDeserializer);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppvDeserializer) {
+            if (*_orig_ppvDeserializer) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppvDeserializer;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppvDeserializer = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -200,6 +239,7 @@ npt_id3d12deviceconfiguration1_default_CreateVersionedRootSignatureDeserializerF
     if (ppvDeserializer)
         ppvDeserializer = (void **)&_raw_ppvDeserializer;
     npt_async_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary(npt_com_self_ring(self),npt_com_self_id(self),pLibraryBlob,Size,RootSignatureSubobjectName,riid,ppvDeserializer);
+    bool _wrap_oom = false;
     if (_orig_ppvDeserializer) {
         if (_raw_ppvDeserializer)
             *_orig_ppvDeserializer = (void *)npt_com_get_or_wrap(
@@ -209,6 +249,21 @@ npt_id3d12deviceconfiguration1_default_CreateVersionedRootSignatureDeserializerF
                 (struct npt_com_base *)self);
         else
             *_orig_ppvDeserializer = NULL;
+        if (_raw_ppvDeserializer && !*_orig_ppvDeserializer) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppvDeserializer);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppvDeserializer) {
+            if (*_orig_ppvDeserializer) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppvDeserializer;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppvDeserializer = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the

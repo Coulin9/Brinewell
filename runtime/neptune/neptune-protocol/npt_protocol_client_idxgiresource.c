@@ -146,6 +146,7 @@ npt_idxgiresource1_default_CreateSubresourceSurface(void *self, UINT index, IDXG
     if (ppSurface)
         ppSurface = (IDXGISurface2 **)&_raw_ppSurface;
     npt_async_IDXGIResource1_CreateSubresourceSurface(npt_com_self_ring(self),npt_com_self_id(self),index,ppSurface);
+    bool _wrap_oom = false;
     if (_orig_ppSurface) {
         if (_raw_ppSurface)
             *_orig_ppSurface = (IDXGISurface2 *)npt_com_get_or_wrap(
@@ -155,6 +156,21 @@ npt_idxgiresource1_default_CreateSubresourceSurface(void *self, UINT index, IDXG
                 (struct npt_com_base *)self);
         else
             *_orig_ppSurface = NULL;
+        if (_raw_ppSurface && !*_orig_ppSurface) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppSurface);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppSurface) {
+            if (*_orig_ppSurface) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppSurface;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppSurface = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the

@@ -24,6 +24,14 @@
  * definition lives in the consumer's npt_device.h, which the .c file pulls
  * in via npt_com.h. */
 struct npt_device;
+/* The caller supplies persistent storage for a successful identifier. */
+extern bool
+npt_client_ID3D12StateObjectProperties_FetchShaderIdentifier(
+    void *self, const WCHAR *pExportName, uint8_t out_identifier[32]);
+/* Call after default-vtable installation; NULL restores the default. */
+extern void
+npt_id3d12stateobjectproperties_override_GetShaderIdentifier(
+    void *(NPT_STDMETHODCALLTYPE *fn)(void *self, const WCHAR *pExportName));
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"

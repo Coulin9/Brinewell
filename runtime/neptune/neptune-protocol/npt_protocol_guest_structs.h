@@ -1249,9 +1249,6 @@ static inline void npt_decode_D3D12_PRIMITIVE_TOPOLOGY_DESC(struct npt_cs_decode
 static inline size_t npt_sizeof_D3D12_DEPTH_STENCIL_FORMAT(const D3D12_DEPTH_STENCIL_FORMAT *val, int max_mode);
 static inline void npt_encode_D3D12_DEPTH_STENCIL_FORMAT(struct npt_cs_encoder *enc, const D3D12_DEPTH_STENCIL_FORMAT *val);
 static inline void npt_decode_D3D12_DEPTH_STENCIL_FORMAT(struct npt_cs_decoder *dec, D3D12_DEPTH_STENCIL_FORMAT *val);
-static inline size_t npt_sizeof_D3D12_STATE_OBJECT_DESC(const D3D12_STATE_OBJECT_DESC *val, int max_mode);
-static inline void npt_encode_D3D12_STATE_OBJECT_DESC(struct npt_cs_encoder *enc, const D3D12_STATE_OBJECT_DESC *val);
-static inline void npt_decode_D3D12_STATE_OBJECT_DESC(struct npt_cs_decoder *dec, D3D12_STATE_OBJECT_DESC *val);
 static inline size_t npt_sizeof_D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE(const D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE *val, int max_mode);
 static inline void npt_encode_D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE(struct npt_cs_encoder *enc, const D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE *val);
 static inline void npt_decode_D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE(struct npt_cs_decoder *dec, D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE *val);
@@ -1456,6 +1453,9 @@ static inline void npt_decode_SIZE(struct npt_cs_decoder *dec, SIZE *val);
 static inline size_t npt_sizeof_D3D12_PIPELINE_STATE_STREAM_DESC(const D3D12_PIPELINE_STATE_STREAM_DESC *val, int max_mode);
 static inline void npt_encode_D3D12_PIPELINE_STATE_STREAM_DESC(struct npt_cs_encoder *enc, const D3D12_PIPELINE_STATE_STREAM_DESC *val);
 static inline void npt_decode_D3D12_PIPELINE_STATE_STREAM_DESC(struct npt_cs_decoder *dec, D3D12_PIPELINE_STATE_STREAM_DESC *val);
+static inline size_t npt_sizeof_D3D12_STATE_OBJECT_DESC(const D3D12_STATE_OBJECT_DESC *val, int max_mode);
+static inline void npt_encode_D3D12_STATE_OBJECT_DESC(struct npt_cs_encoder *enc, const D3D12_STATE_OBJECT_DESC *val);
+static inline void npt_decode_D3D12_STATE_OBJECT_DESC(struct npt_cs_decoder *dec, D3D12_STATE_OBJECT_DESC *val);
 
 /* D3D11_AUTHENTICATED_PROTECTION_FLAGS__anon_0 (struct) */
 
@@ -2001,6 +2001,7 @@ npt_decode_DXGI_MAPPED_RECT(struct npt_cs_decoder *dec, DXGI_MAPPED_RECT *val)
     if (npt_decode_simple_pointer(dec)) {
         val->pBits = npt_cs_decoder_alloc_temp(dec, sizeof(BYTE));
         if (!val->pBits) return;
+        memset((BYTE *)val->pBits, 0, sizeof(BYTE));
         npt_decode_BYTE(dec, (BYTE *)val->pBits);
     } else {
         val->pBits = NULL;
@@ -2630,14 +2631,17 @@ npt_decode_DXGI_PRESENT_PARAMETERS(struct npt_cs_decoder *dec, DXGI_PRESENT_PARA
         _has_cnt_pDirtyRects = 1;
         val->pDirtyRects = npt_cs_decoder_alloc_temp_array(dec, sizeof(RECT), _cnt_pDirtyRects ? _cnt_pDirtyRects : 1);
         if (!val->pDirtyRects) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pDirtyRects; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pDirtyRects; _i++) {
+            memset((RECT *)&val->pDirtyRects[_i], 0, sizeof(RECT));
             npt_decode_RECT(dec, (RECT *)&val->pDirtyRects[_i]);
+        }
     } else {
         val->pDirtyRects = NULL;
     }
     if (npt_decode_simple_pointer(dec)) {
         val->pScrollRect = npt_cs_decoder_alloc_temp(dec, sizeof(RECT));
         if (!val->pScrollRect) return;
+        memset((RECT *)val->pScrollRect, 0, sizeof(RECT));
         npt_decode_RECT(dec, (RECT *)val->pScrollRect);
     } else {
         val->pScrollRect = NULL;
@@ -2646,6 +2650,7 @@ npt_decode_DXGI_PRESENT_PARAMETERS(struct npt_cs_decoder *dec, DXGI_PRESENT_PARA
     if (npt_decode_simple_pointer(dec)) {
         val->pScrollOffset = npt_cs_decoder_alloc_temp(dec, sizeof(POINT));
         if (!val->pScrollOffset) return;
+        memset((POINT *)val->pScrollOffset, 0, sizeof(POINT));
         npt_decode_POINT(dec, (POINT *)val->pScrollOffset);
     } else {
         val->pScrollOffset = NULL;
@@ -8237,8 +8242,10 @@ npt_decode_D3D11_VIDEO_DECODER_BUFFER_DESC1(struct npt_cs_decoder *dec, D3D11_VI
         _has_cnt_pSubSampleMappingBlock = 1;
         val->pSubSampleMappingBlock = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D11_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK), _cnt_pSubSampleMappingBlock ? _cnt_pSubSampleMappingBlock : 1);
         if (!val->pSubSampleMappingBlock) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pSubSampleMappingBlock; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pSubSampleMappingBlock; _i++) {
+            memset((D3D11_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK *)&val->pSubSampleMappingBlock[_i], 0, sizeof(D3D11_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK));
             npt_decode_D3D11_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK(dec, (D3D11_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK *)&val->pSubSampleMappingBlock[_i]);
+        }
     } else {
         val->pSubSampleMappingBlock = NULL;
     }
@@ -8322,6 +8329,7 @@ npt_decode_D3D11_VIDEO_DECODER_BEGIN_FRAME_CRYPTO_SESSION(struct npt_cs_decoder 
     if (npt_decode_simple_pointer(dec)) {
         val->pKeyInfoId = npt_cs_decoder_alloc_temp(dec, sizeof(GUID));
         if (!val->pKeyInfoId) return;
+        memset((GUID *)val->pKeyInfoId, 0, sizeof(GUID));
         npt_decode_GUID(dec, (GUID *)val->pKeyInfoId);
     } else {
         val->pKeyInfoId = NULL;
@@ -8481,6 +8489,7 @@ npt_decode_D3D11_KEY_EXCHANGE_HW_PROTECTION_DATA(struct npt_cs_decoder *dec, D3D
     if (npt_decode_simple_pointer(dec)) {
         val->pInputData = npt_cs_decoder_alloc_temp(dec, sizeof(D3D11_KEY_EXCHANGE_HW_PROTECTION_INPUT_DATA));
         if (!val->pInputData) return;
+        memset((D3D11_KEY_EXCHANGE_HW_PROTECTION_INPUT_DATA *)val->pInputData, 0, sizeof(D3D11_KEY_EXCHANGE_HW_PROTECTION_INPUT_DATA));
         npt_decode_D3D11_KEY_EXCHANGE_HW_PROTECTION_INPUT_DATA(dec, (D3D11_KEY_EXCHANGE_HW_PROTECTION_INPUT_DATA *)val->pInputData);
     } else {
         val->pInputData = NULL;
@@ -8489,6 +8498,7 @@ npt_decode_D3D11_KEY_EXCHANGE_HW_PROTECTION_DATA(struct npt_cs_decoder *dec, D3D
     if (npt_decode_simple_pointer(dec)) {
         val->pOutputData = npt_cs_decoder_alloc_temp(dec, sizeof(D3D11_KEY_EXCHANGE_HW_PROTECTION_OUTPUT_DATA));
         if (!val->pOutputData) return;
+        memset((D3D11_KEY_EXCHANGE_HW_PROTECTION_OUTPUT_DATA *)val->pOutputData, 0, sizeof(D3D11_KEY_EXCHANGE_HW_PROTECTION_OUTPUT_DATA));
         npt_decode_D3D11_KEY_EXCHANGE_HW_PROTECTION_OUTPUT_DATA(dec, (D3D11_KEY_EXCHANGE_HW_PROTECTION_OUTPUT_DATA *)val->pOutputData);
     } else {
         val->pOutputData = NULL;
@@ -9535,8 +9545,10 @@ npt_decode_D3D11_VIDEO_DECODER_BUFFER_DESC2(struct npt_cs_decoder *dec, D3D11_VI
         _has_cnt_pSubSampleMappingBlock = 1;
         val->pSubSampleMappingBlock = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D11_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK), _cnt_pSubSampleMappingBlock ? _cnt_pSubSampleMappingBlock : 1);
         if (!val->pSubSampleMappingBlock) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pSubSampleMappingBlock; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pSubSampleMappingBlock; _i++) {
+            memset((D3D11_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK *)&val->pSubSampleMappingBlock[_i], 0, sizeof(D3D11_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK));
             npt_decode_D3D11_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK(dec, (D3D11_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK *)&val->pSubSampleMappingBlock[_i]);
+        }
     } else {
         val->pSubSampleMappingBlock = NULL;
     }
@@ -10357,8 +10369,10 @@ npt_decode_D3D12_STREAM_OUTPUT_DESC(struct npt_cs_decoder *dec, D3D12_STREAM_OUT
         _has_cnt_pSODeclaration = 1;
         val->pSODeclaration = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_SO_DECLARATION_ENTRY), _cnt_pSODeclaration ? _cnt_pSODeclaration : 1);
         if (!val->pSODeclaration) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pSODeclaration; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pSODeclaration; _i++) {
+            memset((D3D12_SO_DECLARATION_ENTRY *)&val->pSODeclaration[_i], 0, sizeof(D3D12_SO_DECLARATION_ENTRY));
             npt_decode_D3D12_SO_DECLARATION_ENTRY(dec, (D3D12_SO_DECLARATION_ENTRY *)&val->pSODeclaration[_i]);
+        }
     } else {
         val->pSODeclaration = NULL;
     }
@@ -10418,8 +10432,10 @@ npt_decode_D3D12_INPUT_LAYOUT_DESC(struct npt_cs_decoder *dec, D3D12_INPUT_LAYOU
         _has_cnt_pInputElementDescs = 1;
         val->pInputElementDescs = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_INPUT_ELEMENT_DESC), _cnt_pInputElementDescs ? _cnt_pInputElementDescs : 1);
         if (!val->pInputElementDescs) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pInputElementDescs; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pInputElementDescs; _i++) {
+            memset((D3D12_INPUT_ELEMENT_DESC *)&val->pInputElementDescs[_i], 0, sizeof(D3D12_INPUT_ELEMENT_DESC));
             npt_decode_D3D12_INPUT_ELEMENT_DESC(dec, (D3D12_INPUT_ELEMENT_DESC *)&val->pInputElementDescs[_i]);
+        }
     } else {
         val->pInputElementDescs = NULL;
     }
@@ -12828,8 +12844,10 @@ npt_decode_D3D12_VIEW_INSTANCING_DESC(struct npt_cs_decoder *dec, D3D12_VIEW_INS
         _has_cnt_pViewInstanceLocations = 1;
         val->pViewInstanceLocations = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_VIEW_INSTANCE_LOCATION), _cnt_pViewInstanceLocations ? _cnt_pViewInstanceLocations : 1);
         if (!val->pViewInstanceLocations) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pViewInstanceLocations; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pViewInstanceLocations; _i++) {
+            memset((D3D12_VIEW_INSTANCE_LOCATION *)&val->pViewInstanceLocations[_i], 0, sizeof(D3D12_VIEW_INSTANCE_LOCATION));
             npt_decode_D3D12_VIEW_INSTANCE_LOCATION(dec, (D3D12_VIEW_INSTANCE_LOCATION *)&val->pViewInstanceLocations[_i]);
+        }
     } else {
         val->pViewInstanceLocations = NULL;
     }
@@ -14502,8 +14520,10 @@ npt_decode_D3D12_ROOT_DESCRIPTOR_TABLE(struct npt_cs_decoder *dec, D3D12_ROOT_DE
         _has_cnt_pDescriptorRanges = 1;
         val->pDescriptorRanges = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_DESCRIPTOR_RANGE), _cnt_pDescriptorRanges ? _cnt_pDescriptorRanges : 1);
         if (!val->pDescriptorRanges) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pDescriptorRanges; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pDescriptorRanges; _i++) {
+            memset((D3D12_DESCRIPTOR_RANGE *)&val->pDescriptorRanges[_i], 0, sizeof(D3D12_DESCRIPTOR_RANGE));
             npt_decode_D3D12_DESCRIPTOR_RANGE(dec, (D3D12_DESCRIPTOR_RANGE *)&val->pDescriptorRanges[_i]);
+        }
     } else {
         val->pDescriptorRanges = NULL;
     }
@@ -14802,8 +14822,10 @@ npt_decode_D3D12_ROOT_SIGNATURE_DESC(struct npt_cs_decoder *dec, D3D12_ROOT_SIGN
         _has_cnt_pParameters = 1;
         val->pParameters = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_ROOT_PARAMETER), _cnt_pParameters ? _cnt_pParameters : 1);
         if (!val->pParameters) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pParameters; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pParameters; _i++) {
+            memset((D3D12_ROOT_PARAMETER *)&val->pParameters[_i], 0, sizeof(D3D12_ROOT_PARAMETER));
             npt_decode_D3D12_ROOT_PARAMETER(dec, (D3D12_ROOT_PARAMETER *)&val->pParameters[_i]);
+        }
     } else {
         val->pParameters = NULL;
     }
@@ -14813,8 +14835,10 @@ npt_decode_D3D12_ROOT_SIGNATURE_DESC(struct npt_cs_decoder *dec, D3D12_ROOT_SIGN
         _has_cnt_pStaticSamplers = 1;
         val->pStaticSamplers = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_STATIC_SAMPLER_DESC), _cnt_pStaticSamplers ? _cnt_pStaticSamplers : 1);
         if (!val->pStaticSamplers) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pStaticSamplers; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pStaticSamplers; _i++) {
+            memset((D3D12_STATIC_SAMPLER_DESC *)&val->pStaticSamplers[_i], 0, sizeof(D3D12_STATIC_SAMPLER_DESC));
             npt_decode_D3D12_STATIC_SAMPLER_DESC(dec, (D3D12_STATIC_SAMPLER_DESC *)&val->pStaticSamplers[_i]);
+        }
     } else {
         val->pStaticSamplers = NULL;
     }
@@ -14901,8 +14925,10 @@ npt_decode_D3D12_ROOT_DESCRIPTOR_TABLE1(struct npt_cs_decoder *dec, D3D12_ROOT_D
         _has_cnt_pDescriptorRanges = 1;
         val->pDescriptorRanges = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_DESCRIPTOR_RANGE1), _cnt_pDescriptorRanges ? _cnt_pDescriptorRanges : 1);
         if (!val->pDescriptorRanges) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pDescriptorRanges; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pDescriptorRanges; _i++) {
+            memset((D3D12_DESCRIPTOR_RANGE1 *)&val->pDescriptorRanges[_i], 0, sizeof(D3D12_DESCRIPTOR_RANGE1));
             npt_decode_D3D12_DESCRIPTOR_RANGE1(dec, (D3D12_DESCRIPTOR_RANGE1 *)&val->pDescriptorRanges[_i]);
+        }
     } else {
         val->pDescriptorRanges = NULL;
     }
@@ -15057,8 +15083,10 @@ npt_decode_D3D12_ROOT_SIGNATURE_DESC1(struct npt_cs_decoder *dec, D3D12_ROOT_SIG
         _has_cnt_pParameters = 1;
         val->pParameters = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_ROOT_PARAMETER1), _cnt_pParameters ? _cnt_pParameters : 1);
         if (!val->pParameters) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pParameters; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pParameters; _i++) {
+            memset((D3D12_ROOT_PARAMETER1 *)&val->pParameters[_i], 0, sizeof(D3D12_ROOT_PARAMETER1));
             npt_decode_D3D12_ROOT_PARAMETER1(dec, (D3D12_ROOT_PARAMETER1 *)&val->pParameters[_i]);
+        }
     } else {
         val->pParameters = NULL;
     }
@@ -15068,8 +15096,10 @@ npt_decode_D3D12_ROOT_SIGNATURE_DESC1(struct npt_cs_decoder *dec, D3D12_ROOT_SIG
         _has_cnt_pStaticSamplers = 1;
         val->pStaticSamplers = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_STATIC_SAMPLER_DESC), _cnt_pStaticSamplers ? _cnt_pStaticSamplers : 1);
         if (!val->pStaticSamplers) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pStaticSamplers; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pStaticSamplers; _i++) {
+            memset((D3D12_STATIC_SAMPLER_DESC *)&val->pStaticSamplers[_i], 0, sizeof(D3D12_STATIC_SAMPLER_DESC));
             npt_decode_D3D12_STATIC_SAMPLER_DESC(dec, (D3D12_STATIC_SAMPLER_DESC *)&val->pStaticSamplers[_i]);
+        }
     } else {
         val->pStaticSamplers = NULL;
     }
@@ -15134,8 +15164,10 @@ npt_decode_D3D12_ROOT_SIGNATURE_DESC2(struct npt_cs_decoder *dec, D3D12_ROOT_SIG
         _has_cnt_pParameters = 1;
         val->pParameters = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_ROOT_PARAMETER1), _cnt_pParameters ? _cnt_pParameters : 1);
         if (!val->pParameters) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pParameters; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pParameters; _i++) {
+            memset((D3D12_ROOT_PARAMETER1 *)&val->pParameters[_i], 0, sizeof(D3D12_ROOT_PARAMETER1));
             npt_decode_D3D12_ROOT_PARAMETER1(dec, (D3D12_ROOT_PARAMETER1 *)&val->pParameters[_i]);
+        }
     } else {
         val->pParameters = NULL;
     }
@@ -15145,8 +15177,10 @@ npt_decode_D3D12_ROOT_SIGNATURE_DESC2(struct npt_cs_decoder *dec, D3D12_ROOT_SIG
         _has_cnt_pStaticSamplers = 1;
         val->pStaticSamplers = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_STATIC_SAMPLER_DESC1), _cnt_pStaticSamplers ? _cnt_pStaticSamplers : 1);
         if (!val->pStaticSamplers) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pStaticSamplers; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pStaticSamplers; _i++) {
+            memset((D3D12_STATIC_SAMPLER_DESC1 *)&val->pStaticSamplers[_i], 0, sizeof(D3D12_STATIC_SAMPLER_DESC1));
             npt_decode_D3D12_STATIC_SAMPLER_DESC1(dec, (D3D12_STATIC_SAMPLER_DESC1 *)&val->pStaticSamplers[_i]);
+        }
     } else {
         val->pStaticSamplers = NULL;
     }
@@ -15314,8 +15348,10 @@ npt_decode_D3D12_DISCARD_REGION(struct npt_cs_decoder *dec, D3D12_DISCARD_REGION
         _has_cnt_pRects = 1;
         val->pRects = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_RECT), _cnt_pRects ? _cnt_pRects : 1);
         if (!val->pRects) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pRects; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pRects; _i++) {
+            memset((D3D12_RECT *)&val->pRects[_i], 0, sizeof(D3D12_RECT));
             npt_decode_D3D12_RECT(dec, (D3D12_RECT *)&val->pRects[_i]);
+        }
     } else {
         val->pRects = NULL;
     }
@@ -15810,8 +15846,10 @@ npt_decode_D3D12_COMMAND_SIGNATURE_DESC(struct npt_cs_decoder *dec, D3D12_COMMAN
         _has_cnt_pArgumentDescs = 1;
         val->pArgumentDescs = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_INDIRECT_ARGUMENT_DESC), _cnt_pArgumentDescs ? _cnt_pArgumentDescs : 1);
         if (!val->pArgumentDescs) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pArgumentDescs; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pArgumentDescs; _i++) {
+            memset((D3D12_INDIRECT_ARGUMENT_DESC *)&val->pArgumentDescs[_i], 0, sizeof(D3D12_INDIRECT_ARGUMENT_DESC));
             npt_decode_D3D12_INDIRECT_ARGUMENT_DESC(dec, (D3D12_INDIRECT_ARGUMENT_DESC *)&val->pArgumentDescs[_i]);
+        }
     } else {
         val->pArgumentDescs = NULL;
     }
@@ -16308,8 +16346,10 @@ npt_decode_D3D12_DXIL_LIBRARY_DESC(struct npt_cs_decoder *dec, D3D12_DXIL_LIBRAR
         _has_cnt_pExports = 1;
         val->pExports = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_EXPORT_DESC), _cnt_pExports ? _cnt_pExports : 1);
         if (!val->pExports) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pExports; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pExports; _i++) {
+            memset((D3D12_EXPORT_DESC *)&val->pExports[_i], 0, sizeof(D3D12_EXPORT_DESC));
             npt_decode_D3D12_EXPORT_DESC(dec, (D3D12_EXPORT_DESC *)&val->pExports[_i]);
+        }
     } else {
         val->pExports = NULL;
     }
@@ -16362,8 +16402,10 @@ npt_decode_D3D12_EXISTING_COLLECTION_DESC(struct npt_cs_decoder *dec, D3D12_EXIS
         _has_cnt_pExports = 1;
         val->pExports = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_EXPORT_DESC), _cnt_pExports ? _cnt_pExports : 1);
         if (!val->pExports) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pExports; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pExports; _i++) {
+            memset((D3D12_EXPORT_DESC *)&val->pExports[_i], 0, sizeof(D3D12_EXPORT_DESC));
             npt_decode_D3D12_EXPORT_DESC(dec, (D3D12_EXPORT_DESC *)&val->pExports[_i]);
+        }
     } else {
         val->pExports = NULL;
     }
@@ -16417,6 +16459,7 @@ npt_decode_D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION(struct npt_cs_decoder *dec, D3
     if (npt_decode_simple_pointer(dec)) {
         val->pSubobjectToAssociate = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_STATE_SUBOBJECT));
         if (!val->pSubobjectToAssociate) return;
+        memset((D3D12_STATE_SUBOBJECT *)val->pSubobjectToAssociate, 0, sizeof(D3D12_STATE_SUBOBJECT));
         npt_decode_D3D12_STATE_SUBOBJECT(dec, (D3D12_STATE_SUBOBJECT *)val->pSubobjectToAssociate);
     } else {
         val->pSubobjectToAssociate = NULL;
@@ -16765,6 +16808,7 @@ npt_decode_D3D12_NODE_OUTPUT_OVERRIDES(struct npt_cs_decoder *dec, D3D12_NODE_OU
     if (npt_decode_simple_pointer(dec)) {
         val->pNewName = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_NODE_ID));
         if (!val->pNewName) return;
+        memset((D3D12_NODE_ID *)val->pNewName, 0, sizeof(D3D12_NODE_ID));
         npt_decode_D3D12_NODE_ID(dec, (D3D12_NODE_ID *)val->pNewName);
     } else {
         val->pNewName = NULL;
@@ -16772,6 +16816,7 @@ npt_decode_D3D12_NODE_OUTPUT_OVERRIDES(struct npt_cs_decoder *dec, D3D12_NODE_OU
     if (npt_decode_simple_pointer(dec)) {
         val->pAllowSparseNodes = npt_cs_decoder_alloc_temp(dec, sizeof(BOOL));
         if (!val->pAllowSparseNodes) return;
+        memset((BOOL *)val->pAllowSparseNodes, 0, sizeof(BOOL));
         npt_decode_BOOL(dec, (BOOL *)val->pAllowSparseNodes);
     } else {
         val->pAllowSparseNodes = NULL;
@@ -16779,6 +16824,7 @@ npt_decode_D3D12_NODE_OUTPUT_OVERRIDES(struct npt_cs_decoder *dec, D3D12_NODE_OU
     if (npt_decode_simple_pointer(dec)) {
         val->pMaxRecords = npt_cs_decoder_alloc_temp(dec, sizeof(UINT));
         if (!val->pMaxRecords) return;
+        memset((UINT *)val->pMaxRecords, 0, sizeof(UINT));
         npt_decode_UINT(dec, (UINT *)val->pMaxRecords);
     } else {
         val->pMaxRecords = NULL;
@@ -16786,6 +16832,7 @@ npt_decode_D3D12_NODE_OUTPUT_OVERRIDES(struct npt_cs_decoder *dec, D3D12_NODE_OU
     if (npt_decode_simple_pointer(dec)) {
         val->pMaxRecordsSharedWithOutputIndex = npt_cs_decoder_alloc_temp(dec, sizeof(UINT));
         if (!val->pMaxRecordsSharedWithOutputIndex) return;
+        memset((UINT *)val->pMaxRecordsSharedWithOutputIndex, 0, sizeof(UINT));
         npt_decode_UINT(dec, (UINT *)val->pMaxRecordsSharedWithOutputIndex);
     } else {
         val->pMaxRecordsSharedWithOutputIndex = NULL;
@@ -16865,6 +16912,7 @@ npt_decode_D3D12_BROADCASTING_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12
     if (npt_decode_simple_pointer(dec)) {
         val->pLocalRootArgumentsTableIndex = npt_cs_decoder_alloc_temp(dec, sizeof(UINT));
         if (!val->pLocalRootArgumentsTableIndex) return;
+        memset((UINT *)val->pLocalRootArgumentsTableIndex, 0, sizeof(UINT));
         npt_decode_UINT(dec, (UINT *)val->pLocalRootArgumentsTableIndex);
     } else {
         val->pLocalRootArgumentsTableIndex = NULL;
@@ -16872,6 +16920,7 @@ npt_decode_D3D12_BROADCASTING_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12
     if (npt_decode_simple_pointer(dec)) {
         val->pProgramEntry = npt_cs_decoder_alloc_temp(dec, sizeof(BOOL));
         if (!val->pProgramEntry) return;
+        memset((BOOL *)val->pProgramEntry, 0, sizeof(BOOL));
         npt_decode_BOOL(dec, (BOOL *)val->pProgramEntry);
     } else {
         val->pProgramEntry = NULL;
@@ -16879,6 +16928,7 @@ npt_decode_D3D12_BROADCASTING_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12
     if (npt_decode_simple_pointer(dec)) {
         val->pNewName = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_NODE_ID));
         if (!val->pNewName) return;
+        memset((D3D12_NODE_ID *)val->pNewName, 0, sizeof(D3D12_NODE_ID));
         npt_decode_D3D12_NODE_ID(dec, (D3D12_NODE_ID *)val->pNewName);
     } else {
         val->pNewName = NULL;
@@ -16886,6 +16936,7 @@ npt_decode_D3D12_BROADCASTING_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12
     if (npt_decode_simple_pointer(dec)) {
         val->pShareInputOf = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_NODE_ID));
         if (!val->pShareInputOf) return;
+        memset((D3D12_NODE_ID *)val->pShareInputOf, 0, sizeof(D3D12_NODE_ID));
         npt_decode_D3D12_NODE_ID(dec, (D3D12_NODE_ID *)val->pShareInputOf);
     } else {
         val->pShareInputOf = NULL;
@@ -16914,8 +16965,10 @@ npt_decode_D3D12_BROADCASTING_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12
         _has_cnt_pOutputOverrides = 1;
         val->pOutputOverrides = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_NODE_OUTPUT_OVERRIDES), _cnt_pOutputOverrides ? _cnt_pOutputOverrides : 1);
         if (!val->pOutputOverrides) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pOutputOverrides; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pOutputOverrides; _i++) {
+            memset((D3D12_NODE_OUTPUT_OVERRIDES *)&val->pOutputOverrides[_i], 0, sizeof(D3D12_NODE_OUTPUT_OVERRIDES));
             npt_decode_D3D12_NODE_OUTPUT_OVERRIDES(dec, (D3D12_NODE_OUTPUT_OVERRIDES *)&val->pOutputOverrides[_i]);
+        }
     } else {
         val->pOutputOverrides = NULL;
     }
@@ -16981,6 +17034,7 @@ npt_decode_D3D12_COALESCING_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12_C
     if (npt_decode_simple_pointer(dec)) {
         val->pLocalRootArgumentsTableIndex = npt_cs_decoder_alloc_temp(dec, sizeof(UINT));
         if (!val->pLocalRootArgumentsTableIndex) return;
+        memset((UINT *)val->pLocalRootArgumentsTableIndex, 0, sizeof(UINT));
         npt_decode_UINT(dec, (UINT *)val->pLocalRootArgumentsTableIndex);
     } else {
         val->pLocalRootArgumentsTableIndex = NULL;
@@ -16988,6 +17042,7 @@ npt_decode_D3D12_COALESCING_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12_C
     if (npt_decode_simple_pointer(dec)) {
         val->pProgramEntry = npt_cs_decoder_alloc_temp(dec, sizeof(BOOL));
         if (!val->pProgramEntry) return;
+        memset((BOOL *)val->pProgramEntry, 0, sizeof(BOOL));
         npt_decode_BOOL(dec, (BOOL *)val->pProgramEntry);
     } else {
         val->pProgramEntry = NULL;
@@ -16995,6 +17050,7 @@ npt_decode_D3D12_COALESCING_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12_C
     if (npt_decode_simple_pointer(dec)) {
         val->pNewName = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_NODE_ID));
         if (!val->pNewName) return;
+        memset((D3D12_NODE_ID *)val->pNewName, 0, sizeof(D3D12_NODE_ID));
         npt_decode_D3D12_NODE_ID(dec, (D3D12_NODE_ID *)val->pNewName);
     } else {
         val->pNewName = NULL;
@@ -17002,6 +17058,7 @@ npt_decode_D3D12_COALESCING_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12_C
     if (npt_decode_simple_pointer(dec)) {
         val->pShareInputOf = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_NODE_ID));
         if (!val->pShareInputOf) return;
+        memset((D3D12_NODE_ID *)val->pShareInputOf, 0, sizeof(D3D12_NODE_ID));
         npt_decode_D3D12_NODE_ID(dec, (D3D12_NODE_ID *)val->pShareInputOf);
     } else {
         val->pShareInputOf = NULL;
@@ -17012,8 +17069,10 @@ npt_decode_D3D12_COALESCING_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12_C
         _has_cnt_pOutputOverrides = 1;
         val->pOutputOverrides = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_NODE_OUTPUT_OVERRIDES), _cnt_pOutputOverrides ? _cnt_pOutputOverrides : 1);
         if (!val->pOutputOverrides) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pOutputOverrides; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pOutputOverrides; _i++) {
+            memset((D3D12_NODE_OUTPUT_OVERRIDES *)&val->pOutputOverrides[_i], 0, sizeof(D3D12_NODE_OUTPUT_OVERRIDES));
             npt_decode_D3D12_NODE_OUTPUT_OVERRIDES(dec, (D3D12_NODE_OUTPUT_OVERRIDES *)&val->pOutputOverrides[_i]);
+        }
     } else {
         val->pOutputOverrides = NULL;
     }
@@ -17075,6 +17134,7 @@ npt_decode_D3D12_THREAD_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12_THREA
     if (npt_decode_simple_pointer(dec)) {
         val->pLocalRootArgumentsTableIndex = npt_cs_decoder_alloc_temp(dec, sizeof(UINT));
         if (!val->pLocalRootArgumentsTableIndex) return;
+        memset((UINT *)val->pLocalRootArgumentsTableIndex, 0, sizeof(UINT));
         npt_decode_UINT(dec, (UINT *)val->pLocalRootArgumentsTableIndex);
     } else {
         val->pLocalRootArgumentsTableIndex = NULL;
@@ -17082,6 +17142,7 @@ npt_decode_D3D12_THREAD_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12_THREA
     if (npt_decode_simple_pointer(dec)) {
         val->pProgramEntry = npt_cs_decoder_alloc_temp(dec, sizeof(BOOL));
         if (!val->pProgramEntry) return;
+        memset((BOOL *)val->pProgramEntry, 0, sizeof(BOOL));
         npt_decode_BOOL(dec, (BOOL *)val->pProgramEntry);
     } else {
         val->pProgramEntry = NULL;
@@ -17089,6 +17150,7 @@ npt_decode_D3D12_THREAD_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12_THREA
     if (npt_decode_simple_pointer(dec)) {
         val->pNewName = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_NODE_ID));
         if (!val->pNewName) return;
+        memset((D3D12_NODE_ID *)val->pNewName, 0, sizeof(D3D12_NODE_ID));
         npt_decode_D3D12_NODE_ID(dec, (D3D12_NODE_ID *)val->pNewName);
     } else {
         val->pNewName = NULL;
@@ -17096,6 +17158,7 @@ npt_decode_D3D12_THREAD_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12_THREA
     if (npt_decode_simple_pointer(dec)) {
         val->pShareInputOf = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_NODE_ID));
         if (!val->pShareInputOf) return;
+        memset((D3D12_NODE_ID *)val->pShareInputOf, 0, sizeof(D3D12_NODE_ID));
         npt_decode_D3D12_NODE_ID(dec, (D3D12_NODE_ID *)val->pShareInputOf);
     } else {
         val->pShareInputOf = NULL;
@@ -17106,8 +17169,10 @@ npt_decode_D3D12_THREAD_LAUNCH_OVERRIDES(struct npt_cs_decoder *dec, D3D12_THREA
         _has_cnt_pOutputOverrides = 1;
         val->pOutputOverrides = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_NODE_OUTPUT_OVERRIDES), _cnt_pOutputOverrides ? _cnt_pOutputOverrides : 1);
         if (!val->pOutputOverrides) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pOutputOverrides; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pOutputOverrides; _i++) {
+            memset((D3D12_NODE_OUTPUT_OVERRIDES *)&val->pOutputOverrides[_i], 0, sizeof(D3D12_NODE_OUTPUT_OVERRIDES));
             npt_decode_D3D12_NODE_OUTPUT_OVERRIDES(dec, (D3D12_NODE_OUTPUT_OVERRIDES *)&val->pOutputOverrides[_i]);
+        }
     } else {
         val->pOutputOverrides = NULL;
     }
@@ -17169,6 +17234,7 @@ npt_decode_D3D12_COMMON_COMPUTE_NODE_OVERRIDES(struct npt_cs_decoder *dec, D3D12
     if (npt_decode_simple_pointer(dec)) {
         val->pLocalRootArgumentsTableIndex = npt_cs_decoder_alloc_temp(dec, sizeof(UINT));
         if (!val->pLocalRootArgumentsTableIndex) return;
+        memset((UINT *)val->pLocalRootArgumentsTableIndex, 0, sizeof(UINT));
         npt_decode_UINT(dec, (UINT *)val->pLocalRootArgumentsTableIndex);
     } else {
         val->pLocalRootArgumentsTableIndex = NULL;
@@ -17176,6 +17242,7 @@ npt_decode_D3D12_COMMON_COMPUTE_NODE_OVERRIDES(struct npt_cs_decoder *dec, D3D12
     if (npt_decode_simple_pointer(dec)) {
         val->pProgramEntry = npt_cs_decoder_alloc_temp(dec, sizeof(BOOL));
         if (!val->pProgramEntry) return;
+        memset((BOOL *)val->pProgramEntry, 0, sizeof(BOOL));
         npt_decode_BOOL(dec, (BOOL *)val->pProgramEntry);
     } else {
         val->pProgramEntry = NULL;
@@ -17183,6 +17250,7 @@ npt_decode_D3D12_COMMON_COMPUTE_NODE_OVERRIDES(struct npt_cs_decoder *dec, D3D12
     if (npt_decode_simple_pointer(dec)) {
         val->pNewName = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_NODE_ID));
         if (!val->pNewName) return;
+        memset((D3D12_NODE_ID *)val->pNewName, 0, sizeof(D3D12_NODE_ID));
         npt_decode_D3D12_NODE_ID(dec, (D3D12_NODE_ID *)val->pNewName);
     } else {
         val->pNewName = NULL;
@@ -17190,6 +17258,7 @@ npt_decode_D3D12_COMMON_COMPUTE_NODE_OVERRIDES(struct npt_cs_decoder *dec, D3D12
     if (npt_decode_simple_pointer(dec)) {
         val->pShareInputOf = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_NODE_ID));
         if (!val->pShareInputOf) return;
+        memset((D3D12_NODE_ID *)val->pShareInputOf, 0, sizeof(D3D12_NODE_ID));
         npt_decode_D3D12_NODE_ID(dec, (D3D12_NODE_ID *)val->pShareInputOf);
     } else {
         val->pShareInputOf = NULL;
@@ -17200,8 +17269,10 @@ npt_decode_D3D12_COMMON_COMPUTE_NODE_OVERRIDES(struct npt_cs_decoder *dec, D3D12
         _has_cnt_pOutputOverrides = 1;
         val->pOutputOverrides = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_NODE_OUTPUT_OVERRIDES), _cnt_pOutputOverrides ? _cnt_pOutputOverrides : 1);
         if (!val->pOutputOverrides) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pOutputOverrides; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pOutputOverrides; _i++) {
+            memset((D3D12_NODE_OUTPUT_OVERRIDES *)&val->pOutputOverrides[_i], 0, sizeof(D3D12_NODE_OUTPUT_OVERRIDES));
             npt_decode_D3D12_NODE_OUTPUT_OVERRIDES(dec, (D3D12_NODE_OUTPUT_OVERRIDES *)&val->pOutputOverrides[_i]);
+        }
     } else {
         val->pOutputOverrides = NULL;
     }
@@ -17319,6 +17390,7 @@ npt_decode_D3D12_SHADER_NODE(struct npt_cs_decoder *dec, D3D12_SHADER_NODE *val)
     if (npt_decode_simple_pointer(dec)) {
         val->pBroadcastingLaunchOverrides = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_BROADCASTING_LAUNCH_OVERRIDES));
         if (!val->pBroadcastingLaunchOverrides) return;
+        memset((D3D12_BROADCASTING_LAUNCH_OVERRIDES *)val->pBroadcastingLaunchOverrides, 0, sizeof(D3D12_BROADCASTING_LAUNCH_OVERRIDES));
         npt_decode_D3D12_BROADCASTING_LAUNCH_OVERRIDES(dec, (D3D12_BROADCASTING_LAUNCH_OVERRIDES *)val->pBroadcastingLaunchOverrides);
     } else {
         val->pBroadcastingLaunchOverrides = NULL;
@@ -17329,6 +17401,7 @@ npt_decode_D3D12_SHADER_NODE(struct npt_cs_decoder *dec, D3D12_SHADER_NODE *val)
     if (npt_decode_simple_pointer(dec)) {
         val->pCoalescingLaunchOverrides = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_COALESCING_LAUNCH_OVERRIDES));
         if (!val->pCoalescingLaunchOverrides) return;
+        memset((D3D12_COALESCING_LAUNCH_OVERRIDES *)val->pCoalescingLaunchOverrides, 0, sizeof(D3D12_COALESCING_LAUNCH_OVERRIDES));
         npt_decode_D3D12_COALESCING_LAUNCH_OVERRIDES(dec, (D3D12_COALESCING_LAUNCH_OVERRIDES *)val->pCoalescingLaunchOverrides);
     } else {
         val->pCoalescingLaunchOverrides = NULL;
@@ -17339,6 +17412,7 @@ npt_decode_D3D12_SHADER_NODE(struct npt_cs_decoder *dec, D3D12_SHADER_NODE *val)
     if (npt_decode_simple_pointer(dec)) {
         val->pThreadLaunchOverrides = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_THREAD_LAUNCH_OVERRIDES));
         if (!val->pThreadLaunchOverrides) return;
+        memset((D3D12_THREAD_LAUNCH_OVERRIDES *)val->pThreadLaunchOverrides, 0, sizeof(D3D12_THREAD_LAUNCH_OVERRIDES));
         npt_decode_D3D12_THREAD_LAUNCH_OVERRIDES(dec, (D3D12_THREAD_LAUNCH_OVERRIDES *)val->pThreadLaunchOverrides);
     } else {
         val->pThreadLaunchOverrides = NULL;
@@ -17349,6 +17423,7 @@ npt_decode_D3D12_SHADER_NODE(struct npt_cs_decoder *dec, D3D12_SHADER_NODE *val)
     if (npt_decode_simple_pointer(dec)) {
         val->pCommonComputeNodeOverrides = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_COMMON_COMPUTE_NODE_OVERRIDES));
         if (!val->pCommonComputeNodeOverrides) return;
+        memset((D3D12_COMMON_COMPUTE_NODE_OVERRIDES *)val->pCommonComputeNodeOverrides, 0, sizeof(D3D12_COMMON_COMPUTE_NODE_OVERRIDES));
         npt_decode_D3D12_COMMON_COMPUTE_NODE_OVERRIDES(dec, (D3D12_COMMON_COMPUTE_NODE_OVERRIDES *)val->pCommonComputeNodeOverrides);
     } else {
         val->pCommonComputeNodeOverrides = NULL;
@@ -17472,8 +17547,10 @@ npt_decode_D3D12_WORK_GRAPH_DESC(struct npt_cs_decoder *dec, D3D12_WORK_GRAPH_DE
         _has_cnt_pEntrypoints = 1;
         val->pEntrypoints = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_NODE_ID), _cnt_pEntrypoints ? _cnt_pEntrypoints : 1);
         if (!val->pEntrypoints) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pEntrypoints; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pEntrypoints; _i++) {
+            memset((D3D12_NODE_ID *)&val->pEntrypoints[_i], 0, sizeof(D3D12_NODE_ID));
             npt_decode_D3D12_NODE_ID(dec, (D3D12_NODE_ID *)&val->pEntrypoints[_i]);
+        }
     } else {
         val->pEntrypoints = NULL;
     }
@@ -17483,8 +17560,10 @@ npt_decode_D3D12_WORK_GRAPH_DESC(struct npt_cs_decoder *dec, D3D12_WORK_GRAPH_DE
         _has_cnt_pExplicitlyDefinedNodes = 1;
         val->pExplicitlyDefinedNodes = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_NODE), _cnt_pExplicitlyDefinedNodes ? _cnt_pExplicitlyDefinedNodes : 1);
         if (!val->pExplicitlyDefinedNodes) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pExplicitlyDefinedNodes; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pExplicitlyDefinedNodes; _i++) {
+            memset((D3D12_NODE *)&val->pExplicitlyDefinedNodes[_i], 0, sizeof(D3D12_NODE));
             npt_decode_D3D12_NODE(dec, (D3D12_NODE *)&val->pExplicitlyDefinedNodes[_i]);
+        }
     } else {
         val->pExplicitlyDefinedNodes = NULL;
     }
@@ -17596,6 +17675,7 @@ npt_decode_D3D12_GENERIC_PROGRAM_DESC(struct npt_cs_decoder *dec, D3D12_GENERIC_
         for (uint32_t _i = 0; _i < (uint32_t)_cnt_ppSubobjects; _i++) {
             D3D12_STATE_SUBOBJECT *_elem = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_STATE_SUBOBJECT));
             if (!_elem) return;
+            memset(_elem, 0, sizeof(*_elem));
             npt_decode_D3D12_STATE_SUBOBJECT(dec, _elem);
             ((D3D12_STATE_SUBOBJECT **)val->ppSubobjects)[_i] = _elem;
         }
@@ -18052,6 +18132,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pStateObjectConfig = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_STATE_OBJECT_CONFIG));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pStateObjectConfig) return;
+        memset((D3D12_STATE_OBJECT_CONFIG *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pStateObjectConfig, 0, sizeof(D3D12_STATE_OBJECT_CONFIG));
         npt_decode_D3D12_STATE_OBJECT_CONFIG(dec, (D3D12_STATE_OBJECT_CONFIG *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pStateObjectConfig);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pStateObjectConfig = NULL;
@@ -18062,6 +18143,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pGlobalRootSignature = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_GLOBAL_ROOT_SIGNATURE));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pGlobalRootSignature) return;
+        memset((D3D12_GLOBAL_ROOT_SIGNATURE *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pGlobalRootSignature, 0, sizeof(D3D12_GLOBAL_ROOT_SIGNATURE));
         npt_decode_D3D12_GLOBAL_ROOT_SIGNATURE(dec, (D3D12_GLOBAL_ROOT_SIGNATURE *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pGlobalRootSignature);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pGlobalRootSignature = NULL;
@@ -18072,6 +18154,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pLocalRootSignature = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_LOCAL_ROOT_SIGNATURE));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pLocalRootSignature) return;
+        memset((D3D12_LOCAL_ROOT_SIGNATURE *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pLocalRootSignature, 0, sizeof(D3D12_LOCAL_ROOT_SIGNATURE));
         npt_decode_D3D12_LOCAL_ROOT_SIGNATURE(dec, (D3D12_LOCAL_ROOT_SIGNATURE *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pLocalRootSignature);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pLocalRootSignature = NULL;
@@ -18082,6 +18165,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pNodeMask = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_NODE_MASK));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pNodeMask) return;
+        memset((D3D12_NODE_MASK *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pNodeMask, 0, sizeof(D3D12_NODE_MASK));
         npt_decode_D3D12_NODE_MASK(dec, (D3D12_NODE_MASK *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pNodeMask);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pNodeMask = NULL;
@@ -18092,6 +18176,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDxilLibrary = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_DXIL_LIBRARY_DESC));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDxilLibrary) return;
+        memset((D3D12_DXIL_LIBRARY_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDxilLibrary, 0, sizeof(D3D12_DXIL_LIBRARY_DESC));
         npt_decode_D3D12_DXIL_LIBRARY_DESC(dec, (D3D12_DXIL_LIBRARY_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDxilLibrary);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDxilLibrary = NULL;
@@ -18102,6 +18187,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pExistingCollection = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_EXISTING_COLLECTION_DESC));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pExistingCollection) return;
+        memset((D3D12_EXISTING_COLLECTION_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pExistingCollection, 0, sizeof(D3D12_EXISTING_COLLECTION_DESC));
         npt_decode_D3D12_EXISTING_COLLECTION_DESC(dec, (D3D12_EXISTING_COLLECTION_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pExistingCollection);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pExistingCollection = NULL;
@@ -18112,6 +18198,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSubobjectToExportsAssociation = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSubobjectToExportsAssociation) return;
+        memset((D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSubobjectToExportsAssociation, 0, sizeof(D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION));
         npt_decode_D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION(dec, (D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSubobjectToExportsAssociation);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSubobjectToExportsAssociation = NULL;
@@ -18122,6 +18209,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDxilSubobjectToExportsAssociation = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_DXIL_SUBOBJECT_TO_EXPORTS_ASSOCIATION));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDxilSubobjectToExportsAssociation) return;
+        memset((D3D12_DXIL_SUBOBJECT_TO_EXPORTS_ASSOCIATION *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDxilSubobjectToExportsAssociation, 0, sizeof(D3D12_DXIL_SUBOBJECT_TO_EXPORTS_ASSOCIATION));
         npt_decode_D3D12_DXIL_SUBOBJECT_TO_EXPORTS_ASSOCIATION(dec, (D3D12_DXIL_SUBOBJECT_TO_EXPORTS_ASSOCIATION *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDxilSubobjectToExportsAssociation);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDxilSubobjectToExportsAssociation = NULL;
@@ -18132,6 +18220,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingShaderConfig = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_RAYTRACING_SHADER_CONFIG));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingShaderConfig) return;
+        memset((D3D12_RAYTRACING_SHADER_CONFIG *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingShaderConfig, 0, sizeof(D3D12_RAYTRACING_SHADER_CONFIG));
         npt_decode_D3D12_RAYTRACING_SHADER_CONFIG(dec, (D3D12_RAYTRACING_SHADER_CONFIG *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingShaderConfig);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingShaderConfig = NULL;
@@ -18142,6 +18231,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingPipelineConfig = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_RAYTRACING_PIPELINE_CONFIG));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingPipelineConfig) return;
+        memset((D3D12_RAYTRACING_PIPELINE_CONFIG *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingPipelineConfig, 0, sizeof(D3D12_RAYTRACING_PIPELINE_CONFIG));
         npt_decode_D3D12_RAYTRACING_PIPELINE_CONFIG(dec, (D3D12_RAYTRACING_PIPELINE_CONFIG *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingPipelineConfig);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingPipelineConfig = NULL;
@@ -18152,6 +18242,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pHitGroup = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_HIT_GROUP_DESC));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pHitGroup) return;
+        memset((D3D12_HIT_GROUP_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pHitGroup, 0, sizeof(D3D12_HIT_GROUP_DESC));
         npt_decode_D3D12_HIT_GROUP_DESC(dec, (D3D12_HIT_GROUP_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pHitGroup);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pHitGroup = NULL;
@@ -18162,6 +18253,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingPipelineConfig1 = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_RAYTRACING_PIPELINE_CONFIG1));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingPipelineConfig1) return;
+        memset((D3D12_RAYTRACING_PIPELINE_CONFIG1 *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingPipelineConfig1, 0, sizeof(D3D12_RAYTRACING_PIPELINE_CONFIG1));
         npt_decode_D3D12_RAYTRACING_PIPELINE_CONFIG1(dec, (D3D12_RAYTRACING_PIPELINE_CONFIG1 *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingPipelineConfig1);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRaytracingPipelineConfig1 = NULL;
@@ -18172,6 +18264,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pWorkGraph = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_WORK_GRAPH_DESC));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pWorkGraph) return;
+        memset((D3D12_WORK_GRAPH_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pWorkGraph, 0, sizeof(D3D12_WORK_GRAPH_DESC));
         npt_decode_D3D12_WORK_GRAPH_DESC(dec, (D3D12_WORK_GRAPH_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pWorkGraph);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pWorkGraph = NULL;
@@ -18182,6 +18275,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pStreamOutput = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_STREAM_OUTPUT_DESC));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pStreamOutput) return;
+        memset((D3D12_STREAM_OUTPUT_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pStreamOutput, 0, sizeof(D3D12_STREAM_OUTPUT_DESC));
         npt_decode_D3D12_STREAM_OUTPUT_DESC(dec, (D3D12_STREAM_OUTPUT_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pStreamOutput);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pStreamOutput = NULL;
@@ -18192,6 +18286,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pBlend = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_BLEND_DESC));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pBlend) return;
+        memset((D3D12_BLEND_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pBlend, 0, sizeof(D3D12_BLEND_DESC));
         npt_decode_D3D12_BLEND_DESC(dec, (D3D12_BLEND_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pBlend);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pBlend = NULL;
@@ -18202,6 +18297,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSampleMask = npt_cs_decoder_alloc_temp(dec, sizeof(UINT));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSampleMask) return;
+        memset((UINT *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSampleMask, 0, sizeof(UINT));
         npt_decode_UINT(dec, (UINT *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSampleMask);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSampleMask = NULL;
@@ -18212,6 +18308,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRasterizer = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_RASTERIZER_DESC));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRasterizer) return;
+        memset((D3D12_RASTERIZER_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRasterizer, 0, sizeof(D3D12_RASTERIZER_DESC));
         npt_decode_D3D12_RASTERIZER_DESC(dec, (D3D12_RASTERIZER_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRasterizer);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRasterizer = NULL;
@@ -18222,6 +18319,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_DEPTH_STENCIL_DESC));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil) return;
+        memset((D3D12_DEPTH_STENCIL_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil, 0, sizeof(D3D12_DEPTH_STENCIL_DESC));
         npt_decode_D3D12_DEPTH_STENCIL_DESC(dec, (D3D12_DEPTH_STENCIL_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil = NULL;
@@ -18232,6 +18330,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pInputLayout = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_INPUT_LAYOUT_DESC));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pInputLayout) return;
+        memset((D3D12_INPUT_LAYOUT_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pInputLayout, 0, sizeof(D3D12_INPUT_LAYOUT_DESC));
         npt_decode_D3D12_INPUT_LAYOUT_DESC(dec, (D3D12_INPUT_LAYOUT_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pInputLayout);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pInputLayout = NULL;
@@ -18242,6 +18341,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pIBStripCutValue = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_INDEX_BUFFER_STRIP_CUT_VALUE));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pIBStripCutValue) return;
+        memset((D3D12_INDEX_BUFFER_STRIP_CUT_VALUE *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pIBStripCutValue, 0, sizeof(D3D12_INDEX_BUFFER_STRIP_CUT_VALUE));
         npt_decode_D3D12_INDEX_BUFFER_STRIP_CUT_VALUE(dec, (D3D12_INDEX_BUFFER_STRIP_CUT_VALUE *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pIBStripCutValue);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pIBStripCutValue = NULL;
@@ -18252,6 +18352,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pPrimitiveTopology = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_PRIMITIVE_TOPOLOGY_TYPE));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pPrimitiveTopology) return;
+        memset((D3D12_PRIMITIVE_TOPOLOGY_TYPE *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pPrimitiveTopology, 0, sizeof(D3D12_PRIMITIVE_TOPOLOGY_TYPE));
         npt_decode_D3D12_PRIMITIVE_TOPOLOGY_TYPE(dec, (D3D12_PRIMITIVE_TOPOLOGY_TYPE *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pPrimitiveTopology);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pPrimitiveTopology = NULL;
@@ -18262,6 +18363,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRenderTargetFormats = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_RT_FORMAT_ARRAY));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRenderTargetFormats) return;
+        memset((D3D12_RT_FORMAT_ARRAY *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRenderTargetFormats, 0, sizeof(D3D12_RT_FORMAT_ARRAY));
         npt_decode_D3D12_RT_FORMAT_ARRAY(dec, (D3D12_RT_FORMAT_ARRAY *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRenderTargetFormats);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pRenderTargetFormats = NULL;
@@ -18272,6 +18374,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencilFormat = npt_cs_decoder_alloc_temp(dec, sizeof(DXGI_FORMAT));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencilFormat) return;
+        memset((DXGI_FORMAT *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencilFormat, 0, sizeof(DXGI_FORMAT));
         npt_decode_DXGI_FORMAT(dec, (DXGI_FORMAT *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencilFormat);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencilFormat = NULL;
@@ -18282,6 +18385,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSampleDesc = npt_cs_decoder_alloc_temp(dec, sizeof(DXGI_SAMPLE_DESC));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSampleDesc) return;
+        memset((DXGI_SAMPLE_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSampleDesc, 0, sizeof(DXGI_SAMPLE_DESC));
         npt_decode_DXGI_SAMPLE_DESC(dec, (DXGI_SAMPLE_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSampleDesc);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pSampleDesc = NULL;
@@ -18292,6 +18396,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pFlags = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_PIPELINE_STATE_FLAGS));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pFlags) return;
+        memset((D3D12_PIPELINE_STATE_FLAGS *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pFlags, 0, sizeof(D3D12_PIPELINE_STATE_FLAGS));
         npt_decode_D3D12_PIPELINE_STATE_FLAGS(dec, (D3D12_PIPELINE_STATE_FLAGS *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pFlags);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pFlags = NULL;
@@ -18302,6 +18407,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil1 = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_DEPTH_STENCIL_DESC1));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil1) return;
+        memset((D3D12_DEPTH_STENCIL_DESC1 *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil1, 0, sizeof(D3D12_DEPTH_STENCIL_DESC1));
         npt_decode_D3D12_DEPTH_STENCIL_DESC1(dec, (D3D12_DEPTH_STENCIL_DESC1 *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil1);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil1 = NULL;
@@ -18312,6 +18418,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pViewInstancing = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_VIEW_INSTANCING_DESC));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pViewInstancing) return;
+        memset((D3D12_VIEW_INSTANCING_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pViewInstancing, 0, sizeof(D3D12_VIEW_INSTANCING_DESC));
         npt_decode_D3D12_VIEW_INSTANCING_DESC(dec, (D3D12_VIEW_INSTANCING_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pViewInstancing);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pViewInstancing = NULL;
@@ -18322,6 +18429,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pGenericProgram = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_GENERIC_PROGRAM_DESC));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pGenericProgram) return;
+        memset((D3D12_GENERIC_PROGRAM_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pGenericProgram, 0, sizeof(D3D12_GENERIC_PROGRAM_DESC));
         npt_decode_D3D12_GENERIC_PROGRAM_DESC(dec, (D3D12_GENERIC_PROGRAM_DESC *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pGenericProgram);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pGenericProgram = NULL;
@@ -18332,6 +18440,7 @@ npt_decode_D3D12_STATE_SUBOBJECT(struct npt_cs_decoder *dec, D3D12_STATE_SUBOBJE
     if (npt_decode_simple_pointer(dec)) {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil2 = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_DEPTH_STENCIL_DESC2));
         if (!((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil2) return;
+        memset((D3D12_DEPTH_STENCIL_DESC2 *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil2, 0, sizeof(D3D12_DEPTH_STENCIL_DESC2));
         npt_decode_D3D12_DEPTH_STENCIL_DESC2(dec, (D3D12_DEPTH_STENCIL_DESC2 *)((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil2);
     } else {
         ((D3D12_STATE_SUBOBJECT__anon_1 *)&val->pDesc)->pDepthStencil2 = NULL;
@@ -18426,56 +18535,6 @@ static inline void
 npt_decode_D3D12_DEPTH_STENCIL_FORMAT(struct npt_cs_decoder *dec, D3D12_DEPTH_STENCIL_FORMAT *val)
 {
     npt_decode_DXGI_FORMAT(dec, &val->DepthStencilFormat);
-}
-
-/* D3D12_STATE_OBJECT_DESC (struct) */
-
-static inline size_t
-npt_sizeof_D3D12_STATE_OBJECT_DESC(const D3D12_STATE_OBJECT_DESC *val, int max_mode)
-{
-    size_t size = 0;
-    size += npt_sizeof_D3D12_STATE_OBJECT_TYPE(&val->Type, max_mode);
-    size += npt_sizeof_UINT(&val->NumSubobjects, max_mode);
-    size += npt_sizeof_array_count(val->pSubobjects ? val->NumSubobjects : 0);
-    for (uint32_t _i = 0; _i < (val->pSubobjects ? val->NumSubobjects : 0); _i++)
-        size += npt_sizeof_D3D12_STATE_SUBOBJECT(&val->pSubobjects[_i], max_mode);
-    return size;
-}
-
-static inline void
-npt_encode_D3D12_STATE_OBJECT_DESC(struct npt_cs_encoder *enc, const D3D12_STATE_OBJECT_DESC *val)
-{
-    npt_encode_D3D12_STATE_OBJECT_TYPE(enc, &val->Type);
-    npt_encode_UINT(enc, &val->NumSubobjects);
-    if (val->pSubobjects) {
-        npt_encode_array_count(enc, npt_counted_pointer_wire_count(val->pSubobjects, (uint64_t)(val->NumSubobjects)));
-        for (uint32_t _i = 0; _i < (uint32_t)(val->NumSubobjects); _i++)
-            npt_encode_D3D12_STATE_SUBOBJECT(enc, &val->pSubobjects[_i]);
-    } else {
-        npt_encode_array_count(enc, 0);
-    }
-}
-
-static inline void
-npt_decode_D3D12_STATE_OBJECT_DESC(struct npt_cs_decoder *dec, D3D12_STATE_OBJECT_DESC *val)
-{
-    uint64_t _cnt_pSubobjects = 0; int _has_cnt_pSubobjects = -1;
-    npt_decode_D3D12_STATE_OBJECT_TYPE(dec, &val->Type);
-    npt_decode_UINT(dec, &val->NumSubobjects);
-    _has_cnt_pSubobjects = 0;
-    if (npt_decode_counted_pointer_count(dec, &_cnt_pSubobjects)) {
-        _has_cnt_pSubobjects = 1;
-        val->pSubobjects = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_STATE_SUBOBJECT), _cnt_pSubobjects ? _cnt_pSubobjects : 1);
-        if (!val->pSubobjects) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pSubobjects; _i++)
-            npt_decode_D3D12_STATE_SUBOBJECT(dec, (D3D12_STATE_SUBOBJECT *)&val->pSubobjects[_i]);
-    } else {
-        val->pSubobjects = NULL;
-    }
-    /* A counted array must hold every element the callee walks. */
-    if ((_has_cnt_pSubobjects > 0 && _cnt_pSubobjects < (uint64_t)(val->NumSubobjects)) ||
-        (_has_cnt_pSubobjects == 0 && (uint64_t)(val->NumSubobjects) != 0))
-        npt_cs_decoder_set_fatal(dec);
 }
 
 /* D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE (struct) */
@@ -18955,6 +19014,10 @@ static inline void
 npt_decode_D3D12_RAYTRACING_GEOMETRY_DESC(struct npt_cs_decoder *dec, D3D12_RAYTRACING_GEOMETRY_DESC *val)
 {
     npt_decode_D3D12_RAYTRACING_GEOMETRY_TYPE(dec, &val->Type);
+    if (val->Type != D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES &&
+        val->Type != D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS) {
+        npt_cs_decoder_set_fatal(dec); return;
+    }
     npt_decode_D3D12_RAYTRACING_GEOMETRY_FLAGS(dec, &val->Flags);
     if (val->Type == D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES) {
     npt_decode_D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC(dec, &val->Triangles);
@@ -19047,6 +19110,12 @@ npt_decode_D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS(struct npt_cs_de
     npt_decode_D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(dec, &val->Flags);
     npt_decode_UINT(dec, &val->NumDescs);
     npt_decode_D3D12_ELEMENTS_LAYOUT(dec, &val->DescsLayout);
+    if ((val->Type != D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL &&
+         val->Type != D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL) ||
+        (val->DescsLayout != D3D12_ELEMENTS_LAYOUT_ARRAY &&
+         val->DescsLayout != D3D12_ELEMENTS_LAYOUT_ARRAY_OF_POINTERS)) {
+        npt_cs_decoder_set_fatal(dec); return;
+    }
     if (val->Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL) {
     npt_decode_D3D12_GPU_VIRTUAL_ADDRESS(dec, &val->InstanceDescs);
     }
@@ -19056,8 +19125,10 @@ npt_decode_D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS(struct npt_cs_de
         _has_cnt_pGeometryDescs = 1;
         val->pGeometryDescs = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_RAYTRACING_GEOMETRY_DESC), _cnt_pGeometryDescs ? _cnt_pGeometryDescs : 1);
         if (!val->pGeometryDescs) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pGeometryDescs; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pGeometryDescs; _i++) {
+            memset((D3D12_RAYTRACING_GEOMETRY_DESC *)&val->pGeometryDescs[_i], 0, sizeof(D3D12_RAYTRACING_GEOMETRY_DESC));
             npt_decode_D3D12_RAYTRACING_GEOMETRY_DESC(dec, (D3D12_RAYTRACING_GEOMETRY_DESC *)&val->pGeometryDescs[_i]);
+        }
     } else {
         val->pGeometryDescs = NULL;
     }
@@ -19071,6 +19142,7 @@ npt_decode_D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS(struct npt_cs_de
         for (uint32_t _i = 0; _i < (uint32_t)_cnt_ppGeometryDescs; _i++) {
             D3D12_RAYTRACING_GEOMETRY_DESC *_elem = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_RAYTRACING_GEOMETRY_DESC));
             if (!_elem) return;
+            memset(_elem, 0, sizeof(*_elem));
             npt_decode_D3D12_RAYTRACING_GEOMETRY_DESC(dec, _elem);
             ((D3D12_RAYTRACING_GEOMETRY_DESC **)val->ppGeometryDescs)[_i] = _elem;
         }
@@ -19294,6 +19366,7 @@ npt_decode_D3D12_AUTO_BREADCRUMB_NODE(struct npt_cs_decoder *dec, D3D12_AUTO_BRE
     if (npt_decode_simple_pointer(dec)) {
         val->pLastBreadcrumbValue = npt_cs_decoder_alloc_temp(dec, sizeof(UINT32));
         if (!val->pLastBreadcrumbValue) return;
+        memset((UINT32 *)val->pLastBreadcrumbValue, 0, sizeof(UINT32));
         npt_decode_UINT32(dec, (UINT32 *)val->pLastBreadcrumbValue);
     } else {
         val->pLastBreadcrumbValue = NULL;
@@ -19302,6 +19375,7 @@ npt_decode_D3D12_AUTO_BREADCRUMB_NODE(struct npt_cs_decoder *dec, D3D12_AUTO_BRE
     if (npt_decode_simple_pointer(dec)) {
         val->pCommandHistory = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_AUTO_BREADCRUMB_OP));
         if (!val->pCommandHistory) return;
+        memset((D3D12_AUTO_BREADCRUMB_OP *)val->pCommandHistory, 0, sizeof(D3D12_AUTO_BREADCRUMB_OP));
         npt_decode_D3D12_AUTO_BREADCRUMB_OP(dec, (D3D12_AUTO_BREADCRUMB_OP *)val->pCommandHistory);
     } else {
         val->pCommandHistory = NULL;
@@ -19310,6 +19384,7 @@ npt_decode_D3D12_AUTO_BREADCRUMB_NODE(struct npt_cs_decoder *dec, D3D12_AUTO_BRE
     if (npt_decode_simple_pointer(dec)) {
         val->pNext = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_AUTO_BREADCRUMB_NODE));
         if (!val->pNext) return;
+        memset((D3D12_AUTO_BREADCRUMB_NODE *)val->pNext, 0, sizeof(D3D12_AUTO_BREADCRUMB_NODE));
         npt_decode_D3D12_AUTO_BREADCRUMB_NODE(dec, (D3D12_AUTO_BREADCRUMB_NODE *)val->pNext);
     } else {
         val->pNext = NULL;
@@ -19518,6 +19593,7 @@ npt_decode_D3D12_AUTO_BREADCRUMB_NODE1(struct npt_cs_decoder *dec, D3D12_AUTO_BR
     if (npt_decode_simple_pointer(dec)) {
         val->pLastBreadcrumbValue = npt_cs_decoder_alloc_temp(dec, sizeof(UINT));
         if (!val->pLastBreadcrumbValue) return;
+        memset((UINT *)val->pLastBreadcrumbValue, 0, sizeof(UINT));
         npt_decode_UINT(dec, (UINT *)val->pLastBreadcrumbValue);
     } else {
         val->pLastBreadcrumbValue = NULL;
@@ -19526,6 +19602,7 @@ npt_decode_D3D12_AUTO_BREADCRUMB_NODE1(struct npt_cs_decoder *dec, D3D12_AUTO_BR
     if (npt_decode_simple_pointer(dec)) {
         val->pCommandHistory = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_AUTO_BREADCRUMB_OP));
         if (!val->pCommandHistory) return;
+        memset((D3D12_AUTO_BREADCRUMB_OP *)val->pCommandHistory, 0, sizeof(D3D12_AUTO_BREADCRUMB_OP));
         npt_decode_D3D12_AUTO_BREADCRUMB_OP(dec, (D3D12_AUTO_BREADCRUMB_OP *)val->pCommandHistory);
     } else {
         val->pCommandHistory = NULL;
@@ -19534,6 +19611,7 @@ npt_decode_D3D12_AUTO_BREADCRUMB_NODE1(struct npt_cs_decoder *dec, D3D12_AUTO_BR
     if (npt_decode_simple_pointer(dec)) {
         val->pNext = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_AUTO_BREADCRUMB_NODE1));
         if (!val->pNext) return;
+        memset((D3D12_AUTO_BREADCRUMB_NODE1 *)val->pNext, 0, sizeof(D3D12_AUTO_BREADCRUMB_NODE1));
         npt_decode_D3D12_AUTO_BREADCRUMB_NODE1(dec, (D3D12_AUTO_BREADCRUMB_NODE1 *)val->pNext);
     } else {
         val->pNext = NULL;
@@ -19543,6 +19621,7 @@ npt_decode_D3D12_AUTO_BREADCRUMB_NODE1(struct npt_cs_decoder *dec, D3D12_AUTO_BR
     if (npt_decode_simple_pointer(dec)) {
         val->pBreadcrumbContexts = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_DRED_BREADCRUMB_CONTEXT));
         if (!val->pBreadcrumbContexts) return;
+        memset((D3D12_DRED_BREADCRUMB_CONTEXT *)val->pBreadcrumbContexts, 0, sizeof(D3D12_DRED_BREADCRUMB_CONTEXT));
         npt_decode_D3D12_DRED_BREADCRUMB_CONTEXT(dec, (D3D12_DRED_BREADCRUMB_CONTEXT *)val->pBreadcrumbContexts);
     } else {
         val->pBreadcrumbContexts = NULL;
@@ -19578,6 +19657,7 @@ npt_decode_D3D12_DEVICE_REMOVED_EXTENDED_DATA(struct npt_cs_decoder *dec, D3D12_
     if (npt_decode_simple_pointer(dec)) {
         val->pHeadAutoBreadcrumbNode = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_AUTO_BREADCRUMB_NODE));
         if (!val->pHeadAutoBreadcrumbNode) return;
+        memset((D3D12_AUTO_BREADCRUMB_NODE *)val->pHeadAutoBreadcrumbNode, 0, sizeof(D3D12_AUTO_BREADCRUMB_NODE));
         npt_decode_D3D12_AUTO_BREADCRUMB_NODE(dec, (D3D12_AUTO_BREADCRUMB_NODE *)val->pHeadAutoBreadcrumbNode);
     } else {
         val->pHeadAutoBreadcrumbNode = NULL;
@@ -19661,6 +19741,7 @@ npt_decode_D3D12_DRED_ALLOCATION_NODE(struct npt_cs_decoder *dec, D3D12_DRED_ALL
     if (npt_decode_simple_pointer(dec)) {
         val->pNext = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_DRED_ALLOCATION_NODE));
         if (!val->pNext) return;
+        memset((D3D12_DRED_ALLOCATION_NODE *)val->pNext, 0, sizeof(D3D12_DRED_ALLOCATION_NODE));
         npt_decode_D3D12_DRED_ALLOCATION_NODE(dec, (D3D12_DRED_ALLOCATION_NODE *)val->pNext);
     } else {
         val->pNext = NULL;
@@ -19746,6 +19827,7 @@ npt_decode_D3D12_DRED_ALLOCATION_NODE1(struct npt_cs_decoder *dec, D3D12_DRED_AL
     if (npt_decode_simple_pointer(dec)) {
         val->pNext = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_DRED_ALLOCATION_NODE1));
         if (!val->pNext) return;
+        memset((D3D12_DRED_ALLOCATION_NODE1 *)val->pNext, 0, sizeof(D3D12_DRED_ALLOCATION_NODE1));
         npt_decode_D3D12_DRED_ALLOCATION_NODE1(dec, (D3D12_DRED_ALLOCATION_NODE1 *)val->pNext);
     } else {
         val->pNext = NULL;
@@ -19783,6 +19865,7 @@ npt_decode_D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT(struct npt_cs_decoder *dec, D3D12_
     if (npt_decode_simple_pointer(dec)) {
         val->pHeadAutoBreadcrumbNode = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_AUTO_BREADCRUMB_NODE));
         if (!val->pHeadAutoBreadcrumbNode) return;
+        memset((D3D12_AUTO_BREADCRUMB_NODE *)val->pHeadAutoBreadcrumbNode, 0, sizeof(D3D12_AUTO_BREADCRUMB_NODE));
         npt_decode_D3D12_AUTO_BREADCRUMB_NODE(dec, (D3D12_AUTO_BREADCRUMB_NODE *)val->pHeadAutoBreadcrumbNode);
     } else {
         val->pHeadAutoBreadcrumbNode = NULL;
@@ -19815,6 +19898,7 @@ npt_decode_D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT1(struct npt_cs_decoder *dec, D3D12
     if (npt_decode_simple_pointer(dec)) {
         val->pHeadAutoBreadcrumbNode = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_AUTO_BREADCRUMB_NODE1));
         if (!val->pHeadAutoBreadcrumbNode) return;
+        memset((D3D12_AUTO_BREADCRUMB_NODE1 *)val->pHeadAutoBreadcrumbNode, 0, sizeof(D3D12_AUTO_BREADCRUMB_NODE1));
         npt_decode_D3D12_AUTO_BREADCRUMB_NODE1(dec, (D3D12_AUTO_BREADCRUMB_NODE1 *)val->pHeadAutoBreadcrumbNode);
     } else {
         val->pHeadAutoBreadcrumbNode = NULL;
@@ -19855,6 +19939,7 @@ npt_decode_D3D12_DRED_PAGE_FAULT_OUTPUT(struct npt_cs_decoder *dec, D3D12_DRED_P
     if (npt_decode_simple_pointer(dec)) {
         val->pHeadExistingAllocationNode = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_DRED_ALLOCATION_NODE));
         if (!val->pHeadExistingAllocationNode) return;
+        memset((D3D12_DRED_ALLOCATION_NODE *)val->pHeadExistingAllocationNode, 0, sizeof(D3D12_DRED_ALLOCATION_NODE));
         npt_decode_D3D12_DRED_ALLOCATION_NODE(dec, (D3D12_DRED_ALLOCATION_NODE *)val->pHeadExistingAllocationNode);
     } else {
         val->pHeadExistingAllocationNode = NULL;
@@ -19863,6 +19948,7 @@ npt_decode_D3D12_DRED_PAGE_FAULT_OUTPUT(struct npt_cs_decoder *dec, D3D12_DRED_P
     if (npt_decode_simple_pointer(dec)) {
         val->pHeadRecentFreedAllocationNode = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_DRED_ALLOCATION_NODE));
         if (!val->pHeadRecentFreedAllocationNode) return;
+        memset((D3D12_DRED_ALLOCATION_NODE *)val->pHeadRecentFreedAllocationNode, 0, sizeof(D3D12_DRED_ALLOCATION_NODE));
         npt_decode_D3D12_DRED_ALLOCATION_NODE(dec, (D3D12_DRED_ALLOCATION_NODE *)val->pHeadRecentFreedAllocationNode);
     } else {
         val->pHeadRecentFreedAllocationNode = NULL;
@@ -19903,6 +19989,7 @@ npt_decode_D3D12_DRED_PAGE_FAULT_OUTPUT1(struct npt_cs_decoder *dec, D3D12_DRED_
     if (npt_decode_simple_pointer(dec)) {
         val->pHeadExistingAllocationNode = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_DRED_ALLOCATION_NODE1));
         if (!val->pHeadExistingAllocationNode) return;
+        memset((D3D12_DRED_ALLOCATION_NODE1 *)val->pHeadExistingAllocationNode, 0, sizeof(D3D12_DRED_ALLOCATION_NODE1));
         npt_decode_D3D12_DRED_ALLOCATION_NODE1(dec, (D3D12_DRED_ALLOCATION_NODE1 *)val->pHeadExistingAllocationNode);
     } else {
         val->pHeadExistingAllocationNode = NULL;
@@ -19911,6 +19998,7 @@ npt_decode_D3D12_DRED_PAGE_FAULT_OUTPUT1(struct npt_cs_decoder *dec, D3D12_DRED_
     if (npt_decode_simple_pointer(dec)) {
         val->pHeadRecentFreedAllocationNode = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_DRED_ALLOCATION_NODE1));
         if (!val->pHeadRecentFreedAllocationNode) return;
+        memset((D3D12_DRED_ALLOCATION_NODE1 *)val->pHeadRecentFreedAllocationNode, 0, sizeof(D3D12_DRED_ALLOCATION_NODE1));
         npt_decode_D3D12_DRED_ALLOCATION_NODE1(dec, (D3D12_DRED_ALLOCATION_NODE1 *)val->pHeadRecentFreedAllocationNode);
     } else {
         val->pHeadRecentFreedAllocationNode = NULL;
@@ -19953,6 +20041,7 @@ npt_decode_D3D12_DRED_PAGE_FAULT_OUTPUT2(struct npt_cs_decoder *dec, D3D12_DRED_
     if (npt_decode_simple_pointer(dec)) {
         val->pHeadExistingAllocationNode = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_DRED_ALLOCATION_NODE1));
         if (!val->pHeadExistingAllocationNode) return;
+        memset((D3D12_DRED_ALLOCATION_NODE1 *)val->pHeadExistingAllocationNode, 0, sizeof(D3D12_DRED_ALLOCATION_NODE1));
         npt_decode_D3D12_DRED_ALLOCATION_NODE1(dec, (D3D12_DRED_ALLOCATION_NODE1 *)val->pHeadExistingAllocationNode);
     } else {
         val->pHeadExistingAllocationNode = NULL;
@@ -19961,6 +20050,7 @@ npt_decode_D3D12_DRED_PAGE_FAULT_OUTPUT2(struct npt_cs_decoder *dec, D3D12_DRED_
     if (npt_decode_simple_pointer(dec)) {
         val->pHeadRecentFreedAllocationNode = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_DRED_ALLOCATION_NODE1));
         if (!val->pHeadRecentFreedAllocationNode) return;
+        memset((D3D12_DRED_ALLOCATION_NODE1 *)val->pHeadRecentFreedAllocationNode, 0, sizeof(D3D12_DRED_ALLOCATION_NODE1));
         npt_decode_D3D12_DRED_ALLOCATION_NODE1(dec, (D3D12_DRED_ALLOCATION_NODE1 *)val->pHeadRecentFreedAllocationNode);
     } else {
         val->pHeadRecentFreedAllocationNode = NULL;
@@ -20187,6 +20277,7 @@ npt_decode_D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_TYPES(struct npt_cs_dec
     if (npt_decode_simple_pointer(dec)) {
         val->pTypes = npt_cs_decoder_alloc_temp(dec, sizeof(GUID));
         if (!val->pTypes) return;
+        memset((GUID *)val->pTypes, 0, sizeof(GUID));
         npt_decode_GUID(dec, (GUID *)val->pTypes);
     } else {
         val->pTypes = NULL;
@@ -20410,8 +20501,10 @@ npt_decode_D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_PARAMETERS(struct npt_cs_deco
         _has_cnt_pSubresourceParameters = 1;
         val->pSubresourceParameters = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_SUBRESOURCE_PARAMETERS), _cnt_pSubresourceParameters ? _cnt_pSubresourceParameters : 1);
         if (!val->pSubresourceParameters) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pSubresourceParameters; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pSubresourceParameters; _i++) {
+            memset((D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_SUBRESOURCE_PARAMETERS *)&val->pSubresourceParameters[_i], 0, sizeof(D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_SUBRESOURCE_PARAMETERS));
             npt_decode_D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_SUBRESOURCE_PARAMETERS(dec, (D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_SUBRESOURCE_PARAMETERS *)&val->pSubresourceParameters[_i]);
+        }
     } else {
         val->pSubresourceParameters = NULL;
     }
@@ -20852,6 +20945,7 @@ npt_decode_D3D12_MULTI_NODE_CPU_INPUT(struct npt_cs_decoder *dec, D3D12_MULTI_NO
     if (npt_decode_simple_pointer(dec)) {
         val->pNodeInputs = npt_cs_decoder_alloc_temp(dec, sizeof(D3D12_NODE_CPU_INPUT));
         if (!val->pNodeInputs) return;
+        memset((D3D12_NODE_CPU_INPUT *)val->pNodeInputs, 0, sizeof(D3D12_NODE_CPU_INPUT));
         npt_decode_D3D12_NODE_CPU_INPUT(dec, (D3D12_NODE_CPU_INPUT *)val->pNodeInputs);
     } else {
         val->pNodeInputs = NULL;
@@ -21256,8 +21350,10 @@ npt_decode_D3D12_BARRIER_GROUP(struct npt_cs_decoder *dec, D3D12_BARRIER_GROUP *
         _has_cnt_pGlobalBarriers = 1;
         val->pGlobalBarriers = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_GLOBAL_BARRIER), _cnt_pGlobalBarriers ? _cnt_pGlobalBarriers : 1);
         if (!val->pGlobalBarriers) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pGlobalBarriers; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pGlobalBarriers; _i++) {
+            memset((D3D12_GLOBAL_BARRIER *)&val->pGlobalBarriers[_i], 0, sizeof(D3D12_GLOBAL_BARRIER));
             npt_decode_D3D12_GLOBAL_BARRIER(dec, (D3D12_GLOBAL_BARRIER *)&val->pGlobalBarriers[_i]);
+        }
     } else {
         val->pGlobalBarriers = NULL;
     }
@@ -21268,8 +21364,10 @@ npt_decode_D3D12_BARRIER_GROUP(struct npt_cs_decoder *dec, D3D12_BARRIER_GROUP *
         _has_cnt_pTextureBarriers = 1;
         val->pTextureBarriers = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_TEXTURE_BARRIER), _cnt_pTextureBarriers ? _cnt_pTextureBarriers : 1);
         if (!val->pTextureBarriers) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pTextureBarriers; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pTextureBarriers; _i++) {
+            memset((D3D12_TEXTURE_BARRIER *)&val->pTextureBarriers[_i], 0, sizeof(D3D12_TEXTURE_BARRIER));
             npt_decode_D3D12_TEXTURE_BARRIER(dec, (D3D12_TEXTURE_BARRIER *)&val->pTextureBarriers[_i]);
+        }
     } else {
         val->pTextureBarriers = NULL;
     }
@@ -21280,8 +21378,10 @@ npt_decode_D3D12_BARRIER_GROUP(struct npt_cs_decoder *dec, D3D12_BARRIER_GROUP *
         _has_cnt_pBufferBarriers = 1;
         val->pBufferBarriers = npt_cs_decoder_alloc_temp_array(dec, sizeof(D3D12_BUFFER_BARRIER), _cnt_pBufferBarriers ? _cnt_pBufferBarriers : 1);
         if (!val->pBufferBarriers) return;
-        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pBufferBarriers; _i++)
+        for (uint32_t _i = 0; _i < (uint32_t)_cnt_pBufferBarriers; _i++) {
+            memset((D3D12_BUFFER_BARRIER *)&val->pBufferBarriers[_i], 0, sizeof(D3D12_BUFFER_BARRIER));
             npt_decode_D3D12_BUFFER_BARRIER(dec, (D3D12_BUFFER_BARRIER *)&val->pBufferBarriers[_i]);
+        }
     } else {
         val->pBufferBarriers = NULL;
     }
@@ -21449,6 +21549,7 @@ npt_decode_SIZE(struct npt_cs_decoder *dec, SIZE *val)
  * host-only replace pass. */
 #define NPT_CODEC_IS_HOST 0
 #include "npt_protocol_codec_D3D12_PIPELINE_STATE_STREAM_DESC.h"
+#include "npt_protocol_codec_D3D12_STATE_OBJECT_DESC.h"
 #undef NPT_CODEC_IS_HOST
 
 #pragma GCC diagnostic pop

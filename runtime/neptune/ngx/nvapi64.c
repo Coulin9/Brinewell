@@ -579,10 +579,188 @@ NvAPI_D3D12_QueryCpuVisibleVidmem(void *dev, uint64_t *total, uint64_t *free_byt
 static NvAPI_Status
 NvAPI_D3D12_IsNvShaderExtnOpCodeSupported(void *dev, NvU32 opcode, bool *supported)
 {
-   (void)opcode;
+   const char *debug = getenv("NPT_DEBUG");
+   const char *ngx_debug = getenv("BRINEWELL_NGX_DEBUG");
+   if ((debug && strstr(debug, "ngx")) || (ngx_debug && *ngx_debug)) {
+      char message[96];
+      snprintf(message, sizeof(message), "nvapi64: IsNvShaderExtnOpCodeSupported opcode=0x%08x\n", opcode);
+#if defined(_WIN32)
+      OutputDebugStringA(message);
+#else
+      fputs(message, stderr);
+#endif
+   }
    if (!dev || !supported) return NVAPI_INVALID_ARGUMENT;
    *supported = false;
    return NVAPI_OK;
+}
+
+
+/* Minimal DXR ABI, kept independent of the Windows D3D12 headers. */
+#ifdef _WIN32
+#define NVAPI_STDCALL __stdcall
+#else
+#define NVAPI_STDCALL
+#endif
+
+typedef struct { uint32_t a; uint16_t b, c; uint8_t d[8]; } nvapi_guid;
+typedef struct { uint64_t start, stride; } nvapi_gpu_address_stride;
+typedef struct {
+   uint64_t transform;
+   uint32_t index_format, vertex_format, index_count, vertex_count;
+   uint64_t index_buffer;
+   nvapi_gpu_address_stride vertex_buffer;
+} nvapi_d3d12_rt_geom_triangles_desc;
+typedef struct { uint64_t count; nvapi_gpu_address_stride aabbs; } nvapi_d3d12_rt_geom_aabbs_desc;
+typedef struct {
+   uint32_t type, flags;
+   union { nvapi_d3d12_rt_geom_triangles_desc triangles; nvapi_d3d12_rt_geom_aabbs_desc aabbs; };
+} nvapi_d3d12_rt_geom_desc;
+typedef struct {
+   uint32_t type, flags, num_descs, descs_layout;
+   union { uint64_t instance_descs; const nvapi_d3d12_rt_geom_desc *geometry_descs; };
+} nvapi_d3d12_build_rt_as_inputs;
+typedef struct {
+   uint64_t dest;
+   nvapi_d3d12_build_rt_as_inputs inputs;
+   uint64_t source, scratch;
+} nvapi_d3d12_build_rt_as_desc;
+typedef struct {
+   uint32_t type, flags, num_descs, descs_layout, geometry_stride;
+   union { uint64_t instance_descs; const void *geometry_descs; const void *const *geometry_ptrs; };
+} nvapi_d3d12_build_rt_as_inputs_ex;
+typedef struct {
+   uint64_t dest;
+   nvapi_d3d12_build_rt_as_inputs_ex inputs;
+   uint64_t source, scratch;
+} nvapi_d3d12_build_rt_as_desc_ex;
+typedef struct { uint64_t result, scratch, update_scratch; } nvapi_rt_prebuild_info;
+typedef struct { uint32_t version; const nvapi_d3d12_build_rt_as_inputs_ex *desc; nvapi_rt_prebuild_info *info; } nvapi_rt_prebuild_params;
+typedef struct { uint32_t version; const nvapi_d3d12_build_rt_as_desc_ex *desc; uint32_t count; const void *postbuild; } nvapi_rt_build_params;
+#define NVAPI_RT_PREBUILD_VER (0x10000u | sizeof(nvapi_rt_prebuild_params))
+#define NVAPI_RT_BUILD_VER (0x10000u | sizeof(nvapi_rt_build_params))
+_Static_assert(sizeof(void *) == 8, "DXR requires 64-bit pointers");
+_Static_assert(sizeof(nvapi_d3d12_rt_geom_triangles_desc) == 48, "triangles ABI");
+_Static_assert(sizeof(nvapi_d3d12_rt_geom_aabbs_desc) == 24, "AABBs ABI");
+_Static_assert(sizeof(nvapi_d3d12_rt_geom_desc) == 56, "geometry ABI");
+_Static_assert(offsetof(nvapi_d3d12_rt_geom_desc, triangles) == 8, "geometry union ABI");
+_Static_assert(sizeof(nvapi_d3d12_build_rt_as_inputs) == 24, "inputs ABI");
+_Static_assert(sizeof(nvapi_d3d12_build_rt_as_desc) == 48, "build ABI");
+_Static_assert(sizeof(nvapi_d3d12_build_rt_as_inputs_ex) == 32, "extended inputs ABI");
+_Static_assert(offsetof(nvapi_d3d12_build_rt_as_inputs_ex, instance_descs) == 24, "extended union ABI");
+_Static_assert(sizeof(nvapi_d3d12_build_rt_as_desc_ex) == 56, "extended build ABI");
+_Static_assert(NVAPI_RT_PREBUILD_VER == 0x10018u, "prebuild version ABI");
+_Static_assert(NVAPI_RT_BUILD_VER == 0x10020u, "build version ABI");
+
+static const nvapi_guid nvapi_iid_device5 = {0x8b4f173b, 0x2fea, 0x4b80, {0x8f,0x58,0x43,0x07,0x19,0x1a,0xb9,0x5d}};
+static const nvapi_guid nvapi_iid_cmd4 = {0x8754318e, 0xd3a9, 0x4541, {0x98,0xcf,0x64,0x5b,0x50,0xdc,0x48,0x74}};
+typedef int32_t (NVAPI_STDCALL *nvapi_com_qi)(void *, const nvapi_guid *, void **);
+typedef uint32_t (NVAPI_STDCALL *nvapi_com_release)(void *);
+typedef void (NVAPI_STDCALL *nvapi_prebuild_fn)(void *, const nvapi_d3d12_build_rt_as_inputs *, nvapi_rt_prebuild_info *);
+typedef void (NVAPI_STDCALL *nvapi_build_fn)(void *, const nvapi_d3d12_build_rt_as_desc *, uint32_t, const void *);
+
+static void **nvapi_vtable(void *object) { return *(void ***)object; }
+static void nvapi_release(void *object) { ((nvapi_com_release)nvapi_vtable(object)[2])(object); }
+static void *nvapi_query(void *object, const nvapi_guid *iid)
+{
+   void *out = NULL;
+   int32_t hr = ((nvapi_com_qi)nvapi_vtable(object)[0])(object, iid, &out);
+   return hr < 0 ? NULL : out;
+}
+
+static NvAPI_Status
+nvapi_rt_convert(const nvapi_d3d12_build_rt_as_inputs_ex *in,
+                 nvapi_d3d12_build_rt_as_inputs *out,
+                 nvapi_d3d12_rt_geom_desc stack[16], nvapi_d3d12_rt_geom_desc **heap)
+{
+   memset(out, 0, sizeof(*out));
+   *heap = NULL;
+   if (in->type > 1) return NVAPI_INVALID_ARGUMENT;
+   out->type = in->type;
+   out->flags = in->flags & 0x3f;
+   out->num_descs = in->num_descs;
+   if (!in->type) {
+      out->descs_layout = 0;
+      out->instance_descs = in->instance_descs;
+      return NVAPI_OK;
+   }
+   if (in->descs_layout > 1) return NVAPI_INVALID_ARGUMENT;
+   if (!in->num_descs) return NVAPI_OK;
+   if (!in->geometry_descs) return NVAPI_INVALID_ARGUMENT;
+   if (!in->descs_layout && (in->geometry_stride < sizeof(*stack) ||
+       (size_t)(in->num_descs - 1) > SIZE_MAX / in->geometry_stride))
+      return NVAPI_INVALID_ARGUMENT;
+   nvapi_d3d12_rt_geom_desc *geoms = stack;
+   if (in->num_descs > 16) {
+      size_t bytes = (size_t)in->num_descs * sizeof(*geoms);
+      if (bytes / sizeof(*geoms) != in->num_descs) return NVAPI_ERROR;
+      geoms = malloc(bytes);
+      if (!geoms) return NVAPI_ERROR;
+      *heap = geoms;
+   }
+   for (uint32_t i = 0; i < in->num_descs; ++i) {
+      const void *src = in->descs_layout ? in->geometry_ptrs[i] :
+         (const uint8_t *)in->geometry_descs + (size_t)i * in->geometry_stride;
+      uint32_t type;
+      if (!src) return NVAPI_INVALID_ARGUMENT;
+      memcpy(&type, src, sizeof(type));
+      if (type > 1) return NVAPI_INVALID_ARGUMENT;
+      memset(&geoms[i], 0, sizeof(geoms[i]));
+      memcpy(&geoms[i], src, type ? 8 + sizeof(geoms[i].aabbs) : sizeof(geoms[i]));
+      geoms[i].flags &= 3;
+   }
+   out->geometry_descs = geoms;
+   return NVAPI_OK;
+}
+
+static NvAPI_Status
+NvAPI_D3D12_GetRaytracingCaps(void *device, uint32_t type, void *data, size_t size)
+{
+   if (!device || !data || size != sizeof(uint32_t) || type > 6) return NVAPI_INVALID_ARGUMENT;
+   *(uint32_t *)data = 0;
+   return NVAPI_OK;
+}
+
+static NvAPI_Status
+NvAPI_D3D12_GetRaytracingAccelerationStructurePrebuildInfoEx(void *device, const nvapi_rt_prebuild_params *params)
+{
+   if (!device || !params) return NVAPI_INVALID_ARGUMENT;
+   if (params->version != NVAPI_RT_PREBUILD_VER) return NVAPI_INCOMPATIBLE_STRUCT_VERSION;
+   if (!params->desc || !params->info) return NVAPI_INVALID_ARGUMENT;
+   void *dev5 = nvapi_query(device, &nvapi_iid_device5);
+   if (!dev5) return NVAPI_ERROR;
+   nvapi_d3d12_rt_geom_desc stack[16], *heap;
+   nvapi_d3d12_build_rt_as_inputs inputs;
+   NvAPI_Status status = nvapi_rt_convert(params->desc, &inputs, stack, &heap);
+   if (status == NVAPI_OK) {
+      memset(params->info, 0, sizeof(*params->info));
+      ((nvapi_prebuild_fn)nvapi_vtable(dev5)[63])(dev5, &inputs, params->info);
+   }
+   free(heap);
+   nvapi_release(dev5);
+   return status;
+}
+
+static NvAPI_Status
+NvAPI_D3D12_BuildRaytracingAccelerationStructureEx(void *command_list, const nvapi_rt_build_params *params)
+{
+   if (!command_list || !params) return NVAPI_INVALID_ARGUMENT;
+   if (params->version != NVAPI_RT_BUILD_VER) return NVAPI_INCOMPATIBLE_STRUCT_VERSION;
+   if (!params->desc || (params->count && !params->postbuild)) return NVAPI_INVALID_ARGUMENT;
+   void *cmd4 = nvapi_query(command_list, &nvapi_iid_cmd4);
+   if (!cmd4) return NVAPI_ERROR;
+   nvapi_d3d12_rt_geom_desc stack[16], *heap;
+   nvapi_d3d12_build_rt_as_desc desc = {0};
+   NvAPI_Status status = nvapi_rt_convert(&params->desc->inputs, &desc.inputs, stack, &heap);
+   if (status == NVAPI_OK) {
+      desc.dest = params->desc->dest;
+      desc.source = params->desc->source;
+      desc.scratch = params->desc->scratch;
+      ((nvapi_build_fn)nvapi_vtable(cmd4)[72])(cmd4, &desc, params->count, params->postbuild);
+   }
+   free(heap);
+   nvapi_release(cmd4);
+   return status;
 }
 
 void *nvapi_QueryInterface(NvU32 id);
@@ -591,6 +769,9 @@ void *
 nvapi_QueryInterface(NvU32 id)
 {
    switch (id) {
+   case 0x85a6c2a0: return (void *)&NvAPI_D3D12_GetRaytracingCaps;
+   case 0x8d025b77: return (void *)&NvAPI_D3D12_GetRaytracingAccelerationStructurePrebuildInfoEx;
+   case 0xe24ead45: return (void *)&NvAPI_D3D12_BuildRaytracingAccelerationStructureEx;
    case 0x0150e828:
       return (void *)&NvAPI_Initialize;
    case 0xd22bdd7e:

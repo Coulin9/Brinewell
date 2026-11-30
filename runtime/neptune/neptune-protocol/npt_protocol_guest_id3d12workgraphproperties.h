@@ -40,11 +40,10 @@ npt_sizeof_ID3D12WorkGraphProperties_GetNumWorkGraphs(void)
 }
 
 static inline void
-npt_encode_ID3D12WorkGraphProperties_GetNumWorkGraphs(struct npt_cs_encoder *enc,
+npt_encode_ID3D12WorkGraphProperties_GetNumWorkGraphs_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                       uint32_t cmd_flags,
                                                       npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12WorkGraphProperties_GetNumWorkGraphs();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12WorkGraphProperties,
                                  NPT_METHOD_ID3D12WorkGraphProperties_GetNumWorkGraphs),
@@ -53,6 +52,19 @@ npt_encode_ID3D12WorkGraphProperties_GetNumWorkGraphs(struct npt_cs_encoder *enc
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_ID3D12WorkGraphProperties_GetNumWorkGraphs(struct npt_cs_encoder *enc,
+                                                      uint32_t cmd_flags,
+                                                      npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNumWorkGraphs();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12WorkGraphProperties_GetNumWorkGraphs_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -99,23 +111,41 @@ npt_submit_ID3D12WorkGraphProperties_GetNumWorkGraphs(struct npt_ring *ring,
                                                       struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNumWorkGraphs();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12WorkGraphProperties_GetNumWorkGraphs_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12WorkGraphProperties_GetNumWorkGraphs(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNumWorkGraphs();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12WorkGraphProperties_GetNumWorkGraphs_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12WorkGraphProperties_GetNumWorkGraphs: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -173,12 +203,11 @@ npt_sizeof_ID3D12WorkGraphProperties_GetWorkGraphIndex(const WCHAR * pProgramNam
 }
 
 static inline void
-npt_encode_ID3D12WorkGraphProperties_GetWorkGraphIndex(struct npt_cs_encoder *enc,
+npt_encode_ID3D12WorkGraphProperties_GetWorkGraphIndex_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                        uint32_t cmd_flags,
                                                        npt_object_id object_id,
                                                        const WCHAR * pProgramName)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12WorkGraphProperties_GetWorkGraphIndex(pProgramName);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12WorkGraphProperties,
                                  NPT_METHOD_ID3D12WorkGraphProperties_GetWorkGraphIndex),
@@ -194,6 +223,20 @@ npt_encode_ID3D12WorkGraphProperties_GetWorkGraphIndex(struct npt_cs_encoder *en
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D12WorkGraphProperties_GetWorkGraphIndex(struct npt_cs_encoder *enc,
+                                                       uint32_t cmd_flags,
+                                                       npt_object_id object_id,
+                                                       const WCHAR * pProgramName)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetWorkGraphIndex(pProgramName);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12WorkGraphProperties_GetWorkGraphIndex_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pProgramName);
 }
 
 static inline size_t
@@ -242,23 +285,41 @@ npt_submit_ID3D12WorkGraphProperties_GetWorkGraphIndex(struct npt_ring *ring,
                                                        struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetWorkGraphIndex(pProgramName);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12WorkGraphProperties_GetWorkGraphIndex_reply(pProgramName)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12WorkGraphProperties_GetWorkGraphIndex(enc, cmd_flags, object_id, pProgramName);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetWorkGraphIndex(pProgramName);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12WorkGraphProperties_GetWorkGraphIndex_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pProgramName);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12WorkGraphProperties_GetWorkGraphIndex: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -312,12 +373,11 @@ npt_sizeof_ID3D12WorkGraphProperties_GetNumNodes(const UINT WorkGraphIndex)
 }
 
 static inline void
-npt_encode_ID3D12WorkGraphProperties_GetNumNodes(struct npt_cs_encoder *enc,
+npt_encode_ID3D12WorkGraphProperties_GetNumNodes_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                  uint32_t cmd_flags,
                                                  npt_object_id object_id,
                                                  UINT WorkGraphIndex)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12WorkGraphProperties_GetNumNodes(WorkGraphIndex);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12WorkGraphProperties,
                                  NPT_METHOD_ID3D12WorkGraphProperties_GetNumNodes),
@@ -327,6 +387,20 @@ npt_encode_ID3D12WorkGraphProperties_GetNumNodes(struct npt_cs_encoder *enc,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT(enc, &WorkGraphIndex);
+}
+
+static inline void
+npt_encode_ID3D12WorkGraphProperties_GetNumNodes(struct npt_cs_encoder *enc,
+                                                 uint32_t cmd_flags,
+                                                 npt_object_id object_id,
+                                                 UINT WorkGraphIndex)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNumNodes(WorkGraphIndex);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12WorkGraphProperties_GetNumNodes_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, WorkGraphIndex);
 }
 
 static inline size_t
@@ -375,23 +449,41 @@ npt_submit_ID3D12WorkGraphProperties_GetNumNodes(struct npt_ring *ring,
                                                  struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNumNodes(WorkGraphIndex);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12WorkGraphProperties_GetNumNodes_reply(WorkGraphIndex)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12WorkGraphProperties_GetNumNodes(enc, cmd_flags, object_id, WorkGraphIndex);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNumNodes(WorkGraphIndex);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12WorkGraphProperties_GetNumNodes_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, WorkGraphIndex);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12WorkGraphProperties_GetNumNodes: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -447,13 +539,12 @@ npt_sizeof_ID3D12WorkGraphProperties_GetNodeID(const UINT WorkGraphIndex,const U
 }
 
 static inline void
-npt_encode_ID3D12WorkGraphProperties_GetNodeID(struct npt_cs_encoder *enc,
+npt_encode_ID3D12WorkGraphProperties_GetNodeID_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                uint32_t cmd_flags,
                                                npt_object_id object_id,
                                                UINT WorkGraphIndex,
                                                UINT NodeIndex)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12WorkGraphProperties_GetNodeID(WorkGraphIndex,NodeIndex);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12WorkGraphProperties,
                                  NPT_METHOD_ID3D12WorkGraphProperties_GetNodeID),
@@ -464,6 +555,21 @@ npt_encode_ID3D12WorkGraphProperties_GetNodeID(struct npt_cs_encoder *enc,
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT(enc, &WorkGraphIndex);
     npt_encode_UINT(enc, &NodeIndex);
+}
+
+static inline void
+npt_encode_ID3D12WorkGraphProperties_GetNodeID(struct npt_cs_encoder *enc,
+                                               uint32_t cmd_flags,
+                                               npt_object_id object_id,
+                                               UINT WorkGraphIndex,
+                                               UINT NodeIndex)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNodeID(WorkGraphIndex,NodeIndex);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12WorkGraphProperties_GetNodeID_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, WorkGraphIndex, NodeIndex);
 }
 
 static inline size_t
@@ -515,23 +621,41 @@ npt_submit_ID3D12WorkGraphProperties_GetNodeID(struct npt_ring *ring,
                                                struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNodeID(WorkGraphIndex,NodeIndex);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12WorkGraphProperties_GetNodeID_reply(WorkGraphIndex,NodeIndex)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12WorkGraphProperties_GetNodeID(enc, cmd_flags, object_id, WorkGraphIndex, NodeIndex);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNodeID(WorkGraphIndex,NodeIndex);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12WorkGraphProperties_GetNodeID_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, WorkGraphIndex, NodeIndex);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12WorkGraphProperties_GetNodeID: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -589,13 +713,12 @@ npt_sizeof_ID3D12WorkGraphProperties_GetNodeIndex(const UINT WorkGraphIndex,cons
 }
 
 static inline void
-npt_encode_ID3D12WorkGraphProperties_GetNodeIndex(struct npt_cs_encoder *enc,
+npt_encode_ID3D12WorkGraphProperties_GetNodeIndex_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                   uint32_t cmd_flags,
                                                   npt_object_id object_id,
                                                   UINT WorkGraphIndex,
                                                   D3D12_NODE_ID NodeID)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12WorkGraphProperties_GetNodeIndex(WorkGraphIndex,NodeID);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12WorkGraphProperties,
                                  NPT_METHOD_ID3D12WorkGraphProperties_GetNodeIndex),
@@ -606,6 +729,21 @@ npt_encode_ID3D12WorkGraphProperties_GetNodeIndex(struct npt_cs_encoder *enc,
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT(enc, &WorkGraphIndex);
     npt_encode_D3D12_NODE_ID(enc, &NodeID);
+}
+
+static inline void
+npt_encode_ID3D12WorkGraphProperties_GetNodeIndex(struct npt_cs_encoder *enc,
+                                                  uint32_t cmd_flags,
+                                                  npt_object_id object_id,
+                                                  UINT WorkGraphIndex,
+                                                  D3D12_NODE_ID NodeID)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNodeIndex(WorkGraphIndex,NodeID);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12WorkGraphProperties_GetNodeIndex_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, WorkGraphIndex, NodeID);
 }
 
 static inline size_t
@@ -656,23 +794,41 @@ npt_submit_ID3D12WorkGraphProperties_GetNodeIndex(struct npt_ring *ring,
                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNodeIndex(WorkGraphIndex,NodeID);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12WorkGraphProperties_GetNodeIndex_reply(WorkGraphIndex,NodeID)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12WorkGraphProperties_GetNodeIndex(enc, cmd_flags, object_id, WorkGraphIndex, NodeID);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNodeIndex(WorkGraphIndex,NodeID);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12WorkGraphProperties_GetNodeIndex_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, WorkGraphIndex, NodeID);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12WorkGraphProperties_GetNodeIndex: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -730,13 +886,12 @@ npt_sizeof_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex(const U
 }
 
 static inline void
-npt_encode_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex(struct npt_cs_encoder *enc,
+npt_encode_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                          uint32_t cmd_flags,
                                                                          npt_object_id object_id,
                                                                          UINT WorkGraphIndex,
                                                                          UINT NodeIndex)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex(WorkGraphIndex,NodeIndex);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12WorkGraphProperties,
                                  NPT_METHOD_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex),
@@ -747,6 +902,21 @@ npt_encode_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex(struct 
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT(enc, &WorkGraphIndex);
     npt_encode_UINT(enc, &NodeIndex);
+}
+
+static inline void
+npt_encode_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex(struct npt_cs_encoder *enc,
+                                                                         uint32_t cmd_flags,
+                                                                         npt_object_id object_id,
+                                                                         UINT WorkGraphIndex,
+                                                                         UINT NodeIndex)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex(WorkGraphIndex,NodeIndex);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, WorkGraphIndex, NodeIndex);
 }
 
 static inline size_t
@@ -797,23 +967,41 @@ npt_submit_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex(struct 
                                                                          struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex(WorkGraphIndex,NodeIndex);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex_reply(WorkGraphIndex,NodeIndex)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex(enc, cmd_flags, object_id, WorkGraphIndex, NodeIndex);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex(WorkGraphIndex,NodeIndex);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, WorkGraphIndex, NodeIndex);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12WorkGraphProperties_GetNodeLocalRootArgumentsTableIndex: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -869,12 +1057,11 @@ npt_sizeof_ID3D12WorkGraphProperties_GetNumEntrypoints(const UINT WorkGraphIndex
 }
 
 static inline void
-npt_encode_ID3D12WorkGraphProperties_GetNumEntrypoints(struct npt_cs_encoder *enc,
+npt_encode_ID3D12WorkGraphProperties_GetNumEntrypoints_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                        uint32_t cmd_flags,
                                                        npt_object_id object_id,
                                                        UINT WorkGraphIndex)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12WorkGraphProperties_GetNumEntrypoints(WorkGraphIndex);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12WorkGraphProperties,
                                  NPT_METHOD_ID3D12WorkGraphProperties_GetNumEntrypoints),
@@ -884,6 +1071,20 @@ npt_encode_ID3D12WorkGraphProperties_GetNumEntrypoints(struct npt_cs_encoder *en
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT(enc, &WorkGraphIndex);
+}
+
+static inline void
+npt_encode_ID3D12WorkGraphProperties_GetNumEntrypoints(struct npt_cs_encoder *enc,
+                                                       uint32_t cmd_flags,
+                                                       npt_object_id object_id,
+                                                       UINT WorkGraphIndex)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNumEntrypoints(WorkGraphIndex);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12WorkGraphProperties_GetNumEntrypoints_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, WorkGraphIndex);
 }
 
 static inline size_t
@@ -932,23 +1133,41 @@ npt_submit_ID3D12WorkGraphProperties_GetNumEntrypoints(struct npt_ring *ring,
                                                        struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNumEntrypoints(WorkGraphIndex);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12WorkGraphProperties_GetNumEntrypoints_reply(WorkGraphIndex)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12WorkGraphProperties_GetNumEntrypoints(enc, cmd_flags, object_id, WorkGraphIndex);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetNumEntrypoints(WorkGraphIndex);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12WorkGraphProperties_GetNumEntrypoints_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, WorkGraphIndex);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12WorkGraphProperties_GetNumEntrypoints: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1004,13 +1223,12 @@ npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointID(const UINT WorkGraphIndex,c
 }
 
 static inline void
-npt_encode_ID3D12WorkGraphProperties_GetEntrypointID(struct npt_cs_encoder *enc,
+npt_encode_ID3D12WorkGraphProperties_GetEntrypointID_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                      uint32_t cmd_flags,
                                                      npt_object_id object_id,
                                                      UINT WorkGraphIndex,
                                                      UINT EntrypointIndex)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointID(WorkGraphIndex,EntrypointIndex);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12WorkGraphProperties,
                                  NPT_METHOD_ID3D12WorkGraphProperties_GetEntrypointID),
@@ -1021,6 +1239,21 @@ npt_encode_ID3D12WorkGraphProperties_GetEntrypointID(struct npt_cs_encoder *enc,
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT(enc, &WorkGraphIndex);
     npt_encode_UINT(enc, &EntrypointIndex);
+}
+
+static inline void
+npt_encode_ID3D12WorkGraphProperties_GetEntrypointID(struct npt_cs_encoder *enc,
+                                                     uint32_t cmd_flags,
+                                                     npt_object_id object_id,
+                                                     UINT WorkGraphIndex,
+                                                     UINT EntrypointIndex)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointID(WorkGraphIndex,EntrypointIndex);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12WorkGraphProperties_GetEntrypointID_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, WorkGraphIndex, EntrypointIndex);
 }
 
 static inline size_t
@@ -1072,23 +1305,41 @@ npt_submit_ID3D12WorkGraphProperties_GetEntrypointID(struct npt_ring *ring,
                                                      struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointID(WorkGraphIndex,EntrypointIndex);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointID_reply(WorkGraphIndex,EntrypointIndex)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12WorkGraphProperties_GetEntrypointID(enc, cmd_flags, object_id, WorkGraphIndex, EntrypointIndex);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointID(WorkGraphIndex,EntrypointIndex);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12WorkGraphProperties_GetEntrypointID_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, WorkGraphIndex, EntrypointIndex);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12WorkGraphProperties_GetEntrypointID: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1146,13 +1397,12 @@ npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointIndex(const UINT WorkGraphInde
 }
 
 static inline void
-npt_encode_ID3D12WorkGraphProperties_GetEntrypointIndex(struct npt_cs_encoder *enc,
+npt_encode_ID3D12WorkGraphProperties_GetEntrypointIndex_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                         uint32_t cmd_flags,
                                                         npt_object_id object_id,
                                                         UINT WorkGraphIndex,
                                                         D3D12_NODE_ID NodeID)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointIndex(WorkGraphIndex,NodeID);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12WorkGraphProperties,
                                  NPT_METHOD_ID3D12WorkGraphProperties_GetEntrypointIndex),
@@ -1163,6 +1413,21 @@ npt_encode_ID3D12WorkGraphProperties_GetEntrypointIndex(struct npt_cs_encoder *e
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT(enc, &WorkGraphIndex);
     npt_encode_D3D12_NODE_ID(enc, &NodeID);
+}
+
+static inline void
+npt_encode_ID3D12WorkGraphProperties_GetEntrypointIndex(struct npt_cs_encoder *enc,
+                                                        uint32_t cmd_flags,
+                                                        npt_object_id object_id,
+                                                        UINT WorkGraphIndex,
+                                                        D3D12_NODE_ID NodeID)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointIndex(WorkGraphIndex,NodeID);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12WorkGraphProperties_GetEntrypointIndex_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, WorkGraphIndex, NodeID);
 }
 
 static inline size_t
@@ -1213,23 +1478,41 @@ npt_submit_ID3D12WorkGraphProperties_GetEntrypointIndex(struct npt_ring *ring,
                                                         struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointIndex(WorkGraphIndex,NodeID);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointIndex_reply(WorkGraphIndex,NodeID)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12WorkGraphProperties_GetEntrypointIndex(enc, cmd_flags, object_id, WorkGraphIndex, NodeID);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointIndex(WorkGraphIndex,NodeID);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12WorkGraphProperties_GetEntrypointIndex_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, WorkGraphIndex, NodeID);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12WorkGraphProperties_GetEntrypointIndex: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1287,13 +1570,12 @@ npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes(const UINT W
 }
 
 static inline void
-npt_encode_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes(struct npt_cs_encoder *enc,
+npt_encode_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                     uint32_t cmd_flags,
                                                                     npt_object_id object_id,
                                                                     UINT WorkGraphIndex,
                                                                     UINT EntrypointIndex)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes(WorkGraphIndex,EntrypointIndex);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12WorkGraphProperties,
                                  NPT_METHOD_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes),
@@ -1304,6 +1586,21 @@ npt_encode_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes(struct npt_c
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT(enc, &WorkGraphIndex);
     npt_encode_UINT(enc, &EntrypointIndex);
+}
+
+static inline void
+npt_encode_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes(struct npt_cs_encoder *enc,
+                                                                    uint32_t cmd_flags,
+                                                                    npt_object_id object_id,
+                                                                    UINT WorkGraphIndex,
+                                                                    UINT EntrypointIndex)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes(WorkGraphIndex,EntrypointIndex);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, WorkGraphIndex, EntrypointIndex);
 }
 
 static inline size_t
@@ -1354,23 +1651,41 @@ npt_submit_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes(struct npt_r
                                                                     struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes(WorkGraphIndex,EntrypointIndex);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes_reply(WorkGraphIndex,EntrypointIndex)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes(enc, cmd_flags, object_id, WorkGraphIndex, EntrypointIndex);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes(WorkGraphIndex,EntrypointIndex);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, WorkGraphIndex, EntrypointIndex);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12WorkGraphProperties_GetEntrypointRecordSizeInBytes: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1427,13 +1742,12 @@ npt_sizeof_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements(const UINT W
 }
 
 static inline void
-npt_encode_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements(struct npt_cs_encoder *enc,
+npt_encode_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                     uint32_t cmd_flags,
                                                                     npt_object_id object_id,
                                                                     UINT WorkGraphIndex,
                                                                     D3D12_WORK_GRAPH_MEMORY_REQUIREMENTS * pWorkGraphMemoryRequirements)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements(WorkGraphIndex,pWorkGraphMemoryRequirements);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12WorkGraphProperties,
                                  NPT_METHOD_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements),
@@ -1444,6 +1758,21 @@ npt_encode_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements(struct npt_c
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT(enc, &WorkGraphIndex);
 /* skip pWorkGraphMemoryRequirements (output only) */
+}
+
+static inline void
+npt_encode_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements(struct npt_cs_encoder *enc,
+                                                                    uint32_t cmd_flags,
+                                                                    npt_object_id object_id,
+                                                                    UINT WorkGraphIndex,
+                                                                    D3D12_WORK_GRAPH_MEMORY_REQUIREMENTS * pWorkGraphMemoryRequirements)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements(WorkGraphIndex,pWorkGraphMemoryRequirements);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, WorkGraphIndex, pWorkGraphMemoryRequirements);
 }
 
 static inline size_t
@@ -1497,23 +1826,41 @@ npt_submit_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements(struct npt_r
                                                                     struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements(WorkGraphIndex,pWorkGraphMemoryRequirements);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements_reply(WorkGraphIndex,pWorkGraphMemoryRequirements)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements(enc, cmd_flags, object_id, WorkGraphIndex, pWorkGraphMemoryRequirements);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements(WorkGraphIndex,pWorkGraphMemoryRequirements);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, WorkGraphIndex, pWorkGraphMemoryRequirements);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12WorkGraphProperties_GetWorkGraphMemoryRequirements: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

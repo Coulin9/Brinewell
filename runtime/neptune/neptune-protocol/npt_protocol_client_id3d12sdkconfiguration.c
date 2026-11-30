@@ -123,6 +123,7 @@ npt_id3d12sdkconfiguration1_default_CreateDeviceFactory(void *self, UINT SDKVers
     if (ppvFactory)
         ppvFactory = (void **)&_raw_ppvFactory;
     npt_async_ID3D12SDKConfiguration1_CreateDeviceFactory(npt_com_self_ring(self),npt_com_self_id(self),SDKVersion,SDKPath,riid,ppvFactory);
+    bool _wrap_oom = false;
     if (_orig_ppvFactory) {
         if (_raw_ppvFactory)
             *_orig_ppvFactory = (void *)npt_com_get_or_wrap(
@@ -132,6 +133,21 @@ npt_id3d12sdkconfiguration1_default_CreateDeviceFactory(void *self, UINT SDKVers
                 (struct npt_com_base *)self);
         else
             *_orig_ppvFactory = NULL;
+        if (_raw_ppvFactory && !*_orig_ppvFactory) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppvFactory);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppvFactory) {
+            if (*_orig_ppvFactory) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppvFactory;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppvFactory = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the

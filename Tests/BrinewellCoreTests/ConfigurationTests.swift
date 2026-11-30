@@ -16,6 +16,60 @@ final class ConfigurationTests: XCTestCase {
         try body(directory)
     }
 
+    func testHostCapabilitiesLegacyAndRoundTrip() throws {
+        let legacy = Data(#"{"logicalCPUCount":8,"physicalMemoryBytes":1024,"architecture":"arm64"}"#.utf8)
+        let decoded = try JSONDecoder().decode(HostCapabilities.self, from: legacy)
+        XCTAssertFalse(decoded.supportsHardwareRaytracing)
+        XCTAssertEqual(decoded.logicalCPUCount, 8)
+
+        let host = HostCapabilities(logicalCPUCount: 8, physicalMemoryBytes: 1024, architecture: "arm64",
+                                    metalDeviceName: "GPU", fastestCoreCount: 4, supportsHardwareRaytracing: true)
+        let roundTrip = try JSONDecoder().decode(HostCapabilities.self, from: JSONEncoder().encode(host))
+        XCTAssertTrue(roundTrip.supportsHardwareRaytracing)
+        XCTAssertEqual(roundTrip.logicalCPUCount, host.logicalCPUCount)
+        XCTAssertEqual(roundTrip.physicalMemoryBytes, host.physicalMemoryBytes)
+        XCTAssertEqual(roundTrip.architecture, host.architecture)
+        XCTAssertEqual(roundTrip.metalDeviceName, host.metalDeviceName)
+        XCTAssertEqual(roundTrip.fastestCoreCount, host.fastestCoreCount)
+    }
+
+    func testRaytracingGate() {
+        let cases: [(Bool, [String: String], Bool)] = [
+            (true, [:], true),
+            (false, [:], false),
+            (false, ["D3DM_SUPPORT_DXR": "1"], false),
+            (true, ["DMN_RAYTRACING": "0"], false),
+            (true, ["D3DM_SUPPORT_DXR": "0"], false),
+            (true, ["NPT_CAPSET_RAYTRACING": "0"], false),
+        ]
+        for (hardware, environment, expected) in cases {
+            XCTAssertEqual(raytracingEnabled(hardwareSupported: hardware, launchEnvironment: environment), expected)
+        }
+        for key in ["DMN_RAYTRACING", "D3DM_SUPPORT_DXR", "NPT_CAPSET_RAYTRACING"] {
+            for value in ["0", "false", "OFF", "No"] {
+                XCTAssertFalse(raytracingEnabled(hardwareSupported: true, launchEnvironment: [key: value]))
+            }
+            XCTAssertTrue(raytracingEnabled(hardwareSupported: true, launchEnvironment: [key: "1"]))
+        }
+    }
+
+    func testRaytracingCapsetMaskIsDisableOnly() {
+        for mask in ["0xff", "0XFF", "255", "0", " 0xff "] {
+            XCTAssertFalse(raytracingEnabled(hardwareSupported: true, launchEnvironment: ["NPT_CAPSET_CAPS": mask]), mask)
+        }
+        for mask in ["0x1ff", "0X1FF", "511", "4294967295", "0300", "\t0x100\n"] {
+            let environment = ["NPT_CAPSET_CAPS": mask]
+            XCTAssertTrue(raytracingEnabled(hardwareSupported: true, launchEnvironment: environment), mask)
+            XCTAssertFalse(raytracingEnabled(hardwareSupported: false, launchEnvironment: environment), mask)
+            for key in ["DMN_RAYTRACING", "D3DM_SUPPORT_DXR", "NPT_CAPSET_RAYTRACING"] {
+                XCTAssertFalse(raytracingEnabled(hardwareSupported: true, launchEnvironment: environment.merging([key: "0"]) { _, new in new }), "\(mask) \(key)")
+            }
+        }
+        for mask in ["", "0x", "garbage", "0xffjunk", "4294967296", "0x100000000", "+1", "-1", "\u{00a0}0", "0\u{000b}", "0 0", "0x+1"] {
+            XCTAssertTrue(raytracingEnabled(hardwareSupported: true, launchEnvironment: ["NPT_CAPSET_CAPS": mask]), mask)
+        }
+    }
+
     func testLowResourceDefaultsRemainValid() throws {
         for capabilities in [host(cpus: 1, memoryGiB: 0), host(cpus: 2, memoryGiB: 4)] {
             let configuration = VMConfiguration.defaults(for: capabilities)

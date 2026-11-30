@@ -98,6 +98,7 @@ npt_idxgidevicesubobject_default_GetDevice(void *self, const IID * riid, void **
     if (ppDevice)
         ppDevice = (void **)&_raw_ppDevice;
     HRESULT _ret = npt_call_IDXGIDeviceSubObject_GetDevice(npt_com_self_ring(self),npt_com_self_id(self),riid,ppDevice,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -107,11 +108,23 @@ npt_idxgidevicesubobject_default_GetDevice(void *self, const IID * riid, void **
                 npt_com_self_device(self), &_refs[_ref_i], riid);
         else
             *_orig_ppDevice = NULL;
-        if (*_orig_ppDevice)
-            npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIDeviceSubObject, NPT_METHOD_IDXGIDeviceSubObject_GetDevice), riid,
-                               *_orig_ppDevice);
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppDevice)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppDevice) {
+            if (*_orig_ppDevice) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDevice;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDevice = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
+    if (_orig_ppDevice && *_orig_ppDevice)
+        npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIDeviceSubObject, NPT_METHOD_IDXGIDeviceSubObject_GetDevice), riid, *_orig_ppDevice);
     return _ret;
 }
 

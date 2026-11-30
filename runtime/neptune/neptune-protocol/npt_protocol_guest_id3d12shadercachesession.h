@@ -55,7 +55,7 @@ npt_sizeof_ID3D12ShaderCacheSession_FindValue(const void * pKey,const UINT KeySi
 }
 
 static inline void
-npt_encode_ID3D12ShaderCacheSession_FindValue(struct npt_cs_encoder *enc,
+npt_encode_ID3D12ShaderCacheSession_FindValue_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                               uint32_t cmd_flags,
                                               npt_object_id object_id,
                                               const void * pKey,
@@ -63,7 +63,6 @@ npt_encode_ID3D12ShaderCacheSession_FindValue(struct npt_cs_encoder *enc,
                                               void * pValue,
                                               UINT * pValueSize)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12ShaderCacheSession_FindValue(pKey,KeySize,pValue,pValueSize);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12ShaderCacheSession,
                                  NPT_METHOD_ID3D12ShaderCacheSession_FindValue),
@@ -82,6 +81,23 @@ npt_encode_ID3D12ShaderCacheSession_FindValue(struct npt_cs_encoder *enc,
 /* skip pValue (output only) */
     if (npt_encode_simple_pointer(enc, pValueSize))
         npt_encode_UINT(enc, pValueSize);
+}
+
+static inline void
+npt_encode_ID3D12ShaderCacheSession_FindValue(struct npt_cs_encoder *enc,
+                                              uint32_t cmd_flags,
+                                              npt_object_id object_id,
+                                              const void * pKey,
+                                              UINT KeySize,
+                                              void * pValue,
+                                              UINT * pValueSize)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12ShaderCacheSession_FindValue(pKey,KeySize,pValue,pValueSize);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12ShaderCacheSession_FindValue_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pKey, KeySize, pValue, pValueSize);
 }
 
 static inline size_t
@@ -155,23 +171,41 @@ npt_submit_ID3D12ShaderCacheSession_FindValue(struct npt_ring *ring,
                                               struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12ShaderCacheSession_FindValue(pKey,KeySize,pValue,pValueSize);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12ShaderCacheSession_FindValue_reply(pKey,KeySize,pValue,pValueSize)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12ShaderCacheSession_FindValue(enc, cmd_flags, object_id, pKey, KeySize, pValue, pValueSize);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12ShaderCacheSession_FindValue(pKey,KeySize,pValue,pValueSize);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12ShaderCacheSession_FindValue_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pKey, KeySize, pValue, pValueSize);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12ShaderCacheSession_FindValue: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -247,7 +281,7 @@ npt_sizeof_ID3D12ShaderCacheSession_StoreValue(const void * pKey,const UINT KeyS
 }
 
 static inline void
-npt_encode_ID3D12ShaderCacheSession_StoreValue(struct npt_cs_encoder *enc,
+npt_encode_ID3D12ShaderCacheSession_StoreValue_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                uint32_t cmd_flags,
                                                npt_object_id object_id,
                                                const void * pKey,
@@ -255,7 +289,6 @@ npt_encode_ID3D12ShaderCacheSession_StoreValue(struct npt_cs_encoder *enc,
                                                const void * pValue,
                                                UINT ValueSize)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12ShaderCacheSession_StoreValue(pKey,KeySize,pValue,ValueSize);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12ShaderCacheSession,
                                  NPT_METHOD_ID3D12ShaderCacheSession_StoreValue),
@@ -278,6 +311,23 @@ npt_encode_ID3D12ShaderCacheSession_StoreValue(struct npt_cs_encoder *enc,
         npt_encode_array_count(enc, 0);
     }
     npt_encode_UINT(enc, &ValueSize);
+}
+
+static inline void
+npt_encode_ID3D12ShaderCacheSession_StoreValue(struct npt_cs_encoder *enc,
+                                               uint32_t cmd_flags,
+                                               npt_object_id object_id,
+                                               const void * pKey,
+                                               UINT KeySize,
+                                               const void * pValue,
+                                               UINT ValueSize)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12ShaderCacheSession_StoreValue(pKey,KeySize,pValue,ValueSize);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12ShaderCacheSession_StoreValue_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pKey, KeySize, pValue, ValueSize);
 }
 
 static inline size_t
@@ -332,23 +382,41 @@ npt_submit_ID3D12ShaderCacheSession_StoreValue(struct npt_ring *ring,
                                                struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12ShaderCacheSession_StoreValue(pKey,KeySize,pValue,ValueSize);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12ShaderCacheSession_StoreValue_reply(pKey,KeySize,pValue,ValueSize)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12ShaderCacheSession_StoreValue(enc, cmd_flags, object_id, pKey, KeySize, pValue, ValueSize);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12ShaderCacheSession_StoreValue(pKey,KeySize,pValue,ValueSize);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12ShaderCacheSession_StoreValue_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pKey, KeySize, pValue, ValueSize);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12ShaderCacheSession_StoreValue: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -405,11 +473,10 @@ npt_sizeof_ID3D12ShaderCacheSession_SetDeleteOnDestroy(void)
 }
 
 static inline void
-npt_encode_ID3D12ShaderCacheSession_SetDeleteOnDestroy(struct npt_cs_encoder *enc,
+npt_encode_ID3D12ShaderCacheSession_SetDeleteOnDestroy_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                        uint32_t cmd_flags,
                                                        npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12ShaderCacheSession_SetDeleteOnDestroy();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12ShaderCacheSession,
                                  NPT_METHOD_ID3D12ShaderCacheSession_SetDeleteOnDestroy),
@@ -418,6 +485,19 @@ npt_encode_ID3D12ShaderCacheSession_SetDeleteOnDestroy(struct npt_cs_encoder *en
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_ID3D12ShaderCacheSession_SetDeleteOnDestroy(struct npt_cs_encoder *enc,
+                                                       uint32_t cmd_flags,
+                                                       npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12ShaderCacheSession_SetDeleteOnDestroy();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12ShaderCacheSession_SetDeleteOnDestroy_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -439,23 +519,41 @@ npt_submit_ID3D12ShaderCacheSession_SetDeleteOnDestroy(struct npt_ring *ring,
                                                        struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12ShaderCacheSession_SetDeleteOnDestroy();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12ShaderCacheSession_SetDeleteOnDestroy_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12ShaderCacheSession_SetDeleteOnDestroy(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12ShaderCacheSession_SetDeleteOnDestroy();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12ShaderCacheSession_SetDeleteOnDestroy_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12ShaderCacheSession_SetDeleteOnDestroy: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -500,11 +598,10 @@ npt_sizeof_ID3D12ShaderCacheSession_GetDesc(void)
 }
 
 static inline void
-npt_encode_ID3D12ShaderCacheSession_GetDesc(struct npt_cs_encoder *enc,
+npt_encode_ID3D12ShaderCacheSession_GetDesc_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                             uint32_t cmd_flags,
                                             npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12ShaderCacheSession_GetDesc();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12ShaderCacheSession,
                                  NPT_METHOD_ID3D12ShaderCacheSession_GetDesc),
@@ -513,6 +610,19 @@ npt_encode_ID3D12ShaderCacheSession_GetDesc(struct npt_cs_encoder *enc,
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_ID3D12ShaderCacheSession_GetDesc(struct npt_cs_encoder *enc,
+                                            uint32_t cmd_flags,
+                                            npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12ShaderCacheSession_GetDesc();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12ShaderCacheSession_GetDesc_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -560,23 +670,41 @@ npt_submit_ID3D12ShaderCacheSession_GetDesc(struct npt_ring *ring,
                                             struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12ShaderCacheSession_GetDesc();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12ShaderCacheSession_GetDesc_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12ShaderCacheSession_GetDesc(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12ShaderCacheSession_GetDesc();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12ShaderCacheSession_GetDesc_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12ShaderCacheSession_GetDesc: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

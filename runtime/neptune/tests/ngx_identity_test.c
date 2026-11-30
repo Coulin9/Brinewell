@@ -958,6 +958,124 @@ test_nvapi()
    CHECK(unload2() == 0);
 }
 
+
+/* These local declarations intentionally model the public 64-bit wire ABI. */
+typedef struct { uint32_t type, flags; uint8_t payload[48]; } rt_geom;
+typedef struct { uint32_t type, flags, count, layout; union { uint64_t instances; const rt_geom *geoms; }; } rt_inputs;
+typedef struct { uint32_t type, flags, count, layout, stride; union { uint64_t instances; const void *geoms; const void *const *ptrs; }; } rt_inputs_ex;
+typedef struct { uint64_t dest; rt_inputs inputs; uint64_t source, scratch; } rt_desc;
+typedef struct { uint64_t dest; rt_inputs_ex inputs; uint64_t source, scratch; } rt_desc_ex;
+typedef struct { uint64_t result, scratch, update; } rt_info;
+typedef struct { uint32_t version; const rt_inputs_ex *desc; rt_info *info; } rt_pre_params;
+typedef struct { uint32_t version; const rt_desc_ex *desc; uint32_t count; const void *post; } rt_build_params;
+typedef struct { void **vtable; int refs, calls, command, fail; } rt_mock;
+static uint32_t rt_expected_count, rt_expected_type, rt_expected_layout;
+static uint64_t rt_expected_instances;
+static const void *rt_expected_post;
+static const uint8_t *rt_expected_geoms[20];
+static int32_t rt_qi(void *self, const void *iid, void **out)
+{
+   rt_mock *m = self;
+   const uint8_t dev[16] = {0x3b,0x17,0x4f,0x8b,0xea,0x2f,0x80,0x4b,0x8f,0x58,0x43,0x07,0x19,0x1a,0xb9,0x5d};
+   const uint8_t cmd[16] = {0x8e,0x31,0x54,0x87,0xa9,0xd3,0x41,0x45,0x98,0xcf,0x64,0x5b,0x50,0xdc,0x48,0x74};
+   CHECK(!memcmp(iid, m->command ? cmd : dev, 16));
+   if (m->fail) { *out = NULL; return -1; }
+   ++m->refs; *out = self; return 0;
+}
+static uint32_t rt_release(void *self) { rt_mock *m = self; return --m->refs; }
+static void rt_check_inputs(const rt_inputs *in)
+{
+   CHECK(in->type == rt_expected_type && in->flags == 4 && in->count == rt_expected_count);
+   CHECK(in->layout == rt_expected_layout);
+   if (!in->type) { CHECK(in->instances == rt_expected_instances); return; }
+   if (!in->count) { CHECK(!in->geoms); return; }
+   for (uint32_t i = 0; i < in->count; i++) {
+      rt_geom expected;
+      memcpy(&expected, rt_expected_geoms[i], sizeof(expected));
+      expected.flags &= 3;
+      if (expected.type == 1) memset(expected.payload + 24, 0, 24);
+      CHECK(!memcmp(&in->geoms[i], &expected, sizeof(expected)));
+   }
+}
+static void rt_prebuild(void *self, const rt_inputs *in, rt_info *info)
+{
+   rt_mock *m = self; ++m->calls;
+   CHECK(!info->result && !info->scratch && !info->update);
+   rt_check_inputs(in);
+   info->result = 4096; info->scratch = 1024; info->update = 512;
+}
+static void rt_build(void *self, const rt_desc *desc, uint32_t count, const void *post)
+{
+   rt_mock *m = self; ++m->calls;
+   CHECK(desc->dest == 11 && desc->source == 22 && desc->scratch == 33);
+   CHECK(count == 1 && post == rt_expected_post);
+   rt_check_inputs(&desc->inputs);
+}
+static void test_raytracing(void)
+{
+   typedef int32_t (*caps_fn)(void *, uint32_t, void *, size_t);
+   typedef int32_t (*pre_fn)(void *, const rt_pre_params *);
+   typedef int32_t (*build_fn)(void *, const rt_build_params *);
+   caps_fn caps = (caps_fn)nvapi_QueryInterface(0x85a6c2a0);
+   pre_fn pre = (pre_fn)nvapi_QueryInterface(0x8d025b77);
+   build_fn build = (build_fn)nvapi_QueryInterface(0xe24ead45);
+   CHECK(caps && pre && build);
+   void *devvt[75] = {0}, *cmdvt[75] = {0};
+   devvt[0] = cmdvt[0] = (void *)rt_qi;
+   devvt[2] = cmdvt[2] = (void *)rt_release;
+   devvt[63] = (void *)rt_prebuild; cmdvt[72] = (void *)rt_build;
+   rt_mock dev = {devvt, 1, 0, 0, 0}, cmd = {cmdvt, 1, 0, 1, 0};
+   uint32_t cap = 99;
+   for (uint32_t i = 0; i < 7; i++) { cap = 99; CHECK(caps(&dev, i, &cap, 4) == 0 && !cap); }
+   CHECK(caps(NULL, 0, &cap, 4) == -5 && caps(&dev, 0, NULL, 4) == -5);
+   CHECK(caps(&dev, 7, &cap, 4) == -5 && caps(&dev, 0, &cap, 3) == -5);
+   rt_inputs_ex in = { .type = 0, .flags = 4, .count = 0x80, .stride = 0x68 };
+   rt_info info = {1, 1, 1};
+   rt_pre_params pp = {0x10018, &in, &info};
+   rt_desc_ex desc = { .dest = 11, .source = 22, .scratch = 33 };
+   uint64_t post = 42;
+   rt_build_params bp = {0x10020, &desc, 1, &post};
+   rt_expected_type = 0; rt_expected_count = 0x80; rt_expected_layout = 0; rt_expected_instances = 0;
+   CHECK(pre(&dev, &pp) == 0 && info.result == 4096 && info.scratch == 1024 && info.update == 512);
+   rt_expected_post = &post;
+   const uint32_t unused_layouts[] = {1, 0xdeadbeef};
+   for (unsigned i = 0; i < 2; i++) {
+      in.layout = unused_layouts[i];
+      desc.inputs = in;
+      CHECK(pre(&dev, &pp) == 0);
+      CHECK(build(&cmd, &bp) == 0);
+   }
+   CHECK(pre(NULL, &pp) == -5 && pre(&dev, NULL) == -5);
+   pp.version = 0; CHECK(pre(&dev, &pp) == -9); pp.version = 0x10018;
+   CHECK(build(NULL, &bp) == -5 && build(&cmd, NULL) == -5);
+   bp.version = 0; CHECK(build(&cmd, &bp) == -9); bp.version = 0x10020;
+   bp.post = NULL; CHECK(build(&cmd, &bp) == -5); bp.post = &post;
+   dev.fail = 1; CHECK(pre(&dev, &pp) == -1); dev.fail = 0;
+   cmd.fail = 1; CHECK(build(&cmd, &bp) == -1); cmd.fail = 0;
+   uint8_t storage[20][0xa8]; const void *ptrs[20];
+   rt_expected_type = 1; rt_expected_layout = 0; rt_expected_post = &post;
+   for (unsigned mode = 0; mode < 3; mode++) {
+      uint32_t stride = mode == 1 ? 0xa8 : 0x68, count = mode == 1 ? 20 : 2;
+      uint8_t *base = &storage[0][0]; memset(storage, 0x5a, sizeof(storage));
+      for (uint32_t i = 0; i < count; i++) {
+         uint8_t *g = base + i * stride; uint32_t type = i % 2, flags = 0xff;
+         memcpy(g, &type, 4); memcpy(g + 4, &flags, 4); ptrs[i] = g; rt_expected_geoms[i] = g;
+      }
+      in.type = 1; in.flags = 0x1c4; in.count = count; in.layout = mode == 2; in.stride = stride;
+      if (in.layout) in.ptrs = ptrs; else in.geoms = base;
+      rt_expected_count = count; desc.inputs = in;
+      CHECK(pre(&dev, &pp) == 0 && info.result == 4096);
+      CHECK(build(&cmd, &bp) == 0);
+   }
+   in.layout = 0; in.stride = 55; in.geoms = storage;
+   CHECK(pre(&dev, &pp) == -5); desc.inputs = in; CHECK(build(&cmd, &bp) == -5);
+   in.stride = 0x68; uint32_t bad = 2; memcpy(storage, &bad, 4);
+   CHECK(pre(&dev, &pp) == -5); desc.inputs = in; CHECK(build(&cmd, &bp) == -5);
+   in.layout = 1; in.ptrs = ptrs; ptrs[0] = NULL;
+   CHECK(pre(&dev, &pp) == -5); desc.inputs = in; CHECK(build(&cmd, &bp) == -5);
+   CHECK(dev.refs == 1 && cmd.refs == 1 && dev.calls == 6 && cmd.calls == 5);
+}
+
 int
 main()
 {
@@ -965,6 +1083,7 @@ main()
    test_desc_spoof();
    test_visibility_gates();
    test_nvapi();
+   test_raytracing();
    test_nvapi_extra();
    test_reflex();
    test_kmt();

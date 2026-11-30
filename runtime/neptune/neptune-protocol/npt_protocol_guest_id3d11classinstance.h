@@ -47,12 +47,11 @@ cmd_size += sizeof(uint64_t);  /* ppLinkage: guest id */
 }
 
 static inline void
-npt_encode_ID3D11ClassInstance_GetClassLinkage(struct npt_cs_encoder *enc,
+npt_encode_ID3D11ClassInstance_GetClassLinkage_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                uint32_t cmd_flags,
                                                npt_object_id object_id,
                                                ID3D11ClassLinkage ** ppLinkage)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11ClassInstance_GetClassLinkage(ppLinkage);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11ClassInstance,
                                  NPT_METHOD_ID3D11ClassInstance_GetClassLinkage),
@@ -69,6 +68,20 @@ npt_encode_ID3D11ClassInstance_GetClassLinkage(struct npt_cs_encoder *enc,
     }
     npt_encode_uint64_t(enc, &_gid_ppLinkage);
 }
+}
+
+static inline void
+npt_encode_ID3D11ClassInstance_GetClassLinkage(struct npt_cs_encoder *enc,
+                                               uint32_t cmd_flags,
+                                               npt_object_id object_id,
+                                               ID3D11ClassLinkage ** ppLinkage)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11ClassInstance_GetClassLinkage(ppLinkage);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11ClassInstance_GetClassLinkage_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, ppLinkage);
 }
 
 static inline size_t
@@ -126,23 +139,44 @@ npt_submit_ID3D11ClassInstance_GetClassLinkage(struct npt_ring *ring,
                                                struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11ClassInstance_GetClassLinkage(ppLinkage);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11ClassInstance_GetClassLinkage_reply(ppLinkage)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11ClassInstance_GetClassLinkage(enc, cmd_flags, object_id, ppLinkage);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11ClassInstance_GetClassLinkage(ppLinkage);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11ClassInstance_GetClassLinkage_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, ppLinkage);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11ClassInstance_GetClassLinkage: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppLinkage) *ppLinkage = NULL;
     }
 }
 
@@ -184,12 +218,11 @@ npt_sizeof_ID3D11ClassInstance_GetDesc(const D3D11_CLASS_INSTANCE_DESC * pDesc)
 }
 
 static inline void
-npt_encode_ID3D11ClassInstance_GetDesc(struct npt_cs_encoder *enc,
+npt_encode_ID3D11ClassInstance_GetDesc_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                        uint32_t cmd_flags,
                                        npt_object_id object_id,
                                        D3D11_CLASS_INSTANCE_DESC * pDesc)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11ClassInstance_GetDesc(pDesc);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11ClassInstance,
                                  NPT_METHOD_ID3D11ClassInstance_GetDesc),
@@ -199,6 +232,20 @@ npt_encode_ID3D11ClassInstance_GetDesc(struct npt_cs_encoder *enc,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pDesc (output only) */
+}
+
+static inline void
+npt_encode_ID3D11ClassInstance_GetDesc(struct npt_cs_encoder *enc,
+                                       uint32_t cmd_flags,
+                                       npt_object_id object_id,
+                                       D3D11_CLASS_INSTANCE_DESC * pDesc)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11ClassInstance_GetDesc(pDesc);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11ClassInstance_GetDesc_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDesc);
 }
 
 static inline size_t
@@ -250,23 +297,41 @@ npt_submit_ID3D11ClassInstance_GetDesc(struct npt_ring *ring,
                                        struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11ClassInstance_GetDesc(pDesc);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11ClassInstance_GetDesc_reply(pDesc)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11ClassInstance_GetDesc(enc, cmd_flags, object_id, pDesc);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11ClassInstance_GetDesc(pDesc);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11ClassInstance_GetDesc_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDesc);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11ClassInstance_GetDesc: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -319,13 +384,12 @@ npt_sizeof_ID3D11ClassInstance_GetInstanceName(const CHAR * pInstanceName,const 
 }
 
 static inline void
-npt_encode_ID3D11ClassInstance_GetInstanceName(struct npt_cs_encoder *enc,
+npt_encode_ID3D11ClassInstance_GetInstanceName_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                uint32_t cmd_flags,
                                                npt_object_id object_id,
                                                CHAR * pInstanceName,
                                                SIZE_T * pBufferLength)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11ClassInstance_GetInstanceName(pInstanceName,pBufferLength);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11ClassInstance,
                                  NPT_METHOD_ID3D11ClassInstance_GetInstanceName),
@@ -337,6 +401,21 @@ npt_encode_ID3D11ClassInstance_GetInstanceName(struct npt_cs_encoder *enc,
 /* skip pInstanceName (output only) */
     if (npt_encode_simple_pointer(enc, pBufferLength))
         npt_encode_SIZE_T(enc, pBufferLength);
+}
+
+static inline void
+npt_encode_ID3D11ClassInstance_GetInstanceName(struct npt_cs_encoder *enc,
+                                               uint32_t cmd_flags,
+                                               npt_object_id object_id,
+                                               CHAR * pInstanceName,
+                                               SIZE_T * pBufferLength)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11ClassInstance_GetInstanceName(pInstanceName,pBufferLength);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11ClassInstance_GetInstanceName_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pInstanceName, pBufferLength);
 }
 
 static inline size_t
@@ -405,23 +484,41 @@ npt_submit_ID3D11ClassInstance_GetInstanceName(struct npt_ring *ring,
                                                struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11ClassInstance_GetInstanceName(pInstanceName,pBufferLength);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11ClassInstance_GetInstanceName_reply(pInstanceName,pBufferLength)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11ClassInstance_GetInstanceName(enc, cmd_flags, object_id, pInstanceName, pBufferLength);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11ClassInstance_GetInstanceName(pInstanceName,pBufferLength);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11ClassInstance_GetInstanceName_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pInstanceName, pBufferLength);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11ClassInstance_GetInstanceName: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -476,13 +573,12 @@ npt_sizeof_ID3D11ClassInstance_GetTypeName(const CHAR * pTypeName,const SIZE_T *
 }
 
 static inline void
-npt_encode_ID3D11ClassInstance_GetTypeName(struct npt_cs_encoder *enc,
+npt_encode_ID3D11ClassInstance_GetTypeName_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                            uint32_t cmd_flags,
                                            npt_object_id object_id,
                                            CHAR * pTypeName,
                                            SIZE_T * pBufferLength)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11ClassInstance_GetTypeName(pTypeName,pBufferLength);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11ClassInstance,
                                  NPT_METHOD_ID3D11ClassInstance_GetTypeName),
@@ -494,6 +590,21 @@ npt_encode_ID3D11ClassInstance_GetTypeName(struct npt_cs_encoder *enc,
 /* skip pTypeName (output only) */
     if (npt_encode_simple_pointer(enc, pBufferLength))
         npt_encode_SIZE_T(enc, pBufferLength);
+}
+
+static inline void
+npt_encode_ID3D11ClassInstance_GetTypeName(struct npt_cs_encoder *enc,
+                                           uint32_t cmd_flags,
+                                           npt_object_id object_id,
+                                           CHAR * pTypeName,
+                                           SIZE_T * pBufferLength)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11ClassInstance_GetTypeName(pTypeName,pBufferLength);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11ClassInstance_GetTypeName_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pTypeName, pBufferLength);
 }
 
 static inline size_t
@@ -562,23 +673,41 @@ npt_submit_ID3D11ClassInstance_GetTypeName(struct npt_ring *ring,
                                            struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11ClassInstance_GetTypeName(pTypeName,pBufferLength);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11ClassInstance_GetTypeName_reply(pTypeName,pBufferLength)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11ClassInstance_GetTypeName(enc, cmd_flags, object_id, pTypeName, pBufferLength);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11ClassInstance_GetTypeName(pTypeName,pBufferLength);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11ClassInstance_GetTypeName_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pTypeName, pBufferLength);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11ClassInstance_GetTypeName: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

@@ -40,11 +40,10 @@ npt_sizeof_ID3D12DeviceFactory_InitializeFromGlobalState(void)
 }
 
 static inline void
-npt_encode_ID3D12DeviceFactory_InitializeFromGlobalState(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceFactory_InitializeFromGlobalState_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                          uint32_t cmd_flags,
                                                          npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceFactory_InitializeFromGlobalState();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceFactory,
                                  NPT_METHOD_ID3D12DeviceFactory_InitializeFromGlobalState),
@@ -53,6 +52,19 @@ npt_encode_ID3D12DeviceFactory_InitializeFromGlobalState(struct npt_cs_encoder *
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_ID3D12DeviceFactory_InitializeFromGlobalState(struct npt_cs_encoder *enc,
+                                                         uint32_t cmd_flags,
+                                                         npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceFactory_InitializeFromGlobalState();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceFactory_InitializeFromGlobalState_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -99,23 +111,41 @@ npt_submit_ID3D12DeviceFactory_InitializeFromGlobalState(struct npt_ring *ring,
                                                          struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceFactory_InitializeFromGlobalState();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceFactory_InitializeFromGlobalState_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceFactory_InitializeFromGlobalState(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceFactory_InitializeFromGlobalState();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceFactory_InitializeFromGlobalState_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceFactory_InitializeFromGlobalState: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -165,11 +195,10 @@ npt_sizeof_ID3D12DeviceFactory_ApplyToGlobalState(void)
 }
 
 static inline void
-npt_encode_ID3D12DeviceFactory_ApplyToGlobalState(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceFactory_ApplyToGlobalState_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                   uint32_t cmd_flags,
                                                   npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceFactory_ApplyToGlobalState();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceFactory,
                                  NPT_METHOD_ID3D12DeviceFactory_ApplyToGlobalState),
@@ -178,6 +207,19 @@ npt_encode_ID3D12DeviceFactory_ApplyToGlobalState(struct npt_cs_encoder *enc,
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_ID3D12DeviceFactory_ApplyToGlobalState(struct npt_cs_encoder *enc,
+                                                  uint32_t cmd_flags,
+                                                  npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceFactory_ApplyToGlobalState();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceFactory_ApplyToGlobalState_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -224,23 +266,41 @@ npt_submit_ID3D12DeviceFactory_ApplyToGlobalState(struct npt_ring *ring,
                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceFactory_ApplyToGlobalState();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceFactory_ApplyToGlobalState_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceFactory_ApplyToGlobalState(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceFactory_ApplyToGlobalState();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceFactory_ApplyToGlobalState_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceFactory_ApplyToGlobalState: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -292,12 +352,11 @@ npt_sizeof_ID3D12DeviceFactory_SetFlags(const D3D12_DEVICE_FACTORY_FLAGS flags)
 }
 
 static inline void
-npt_encode_ID3D12DeviceFactory_SetFlags(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceFactory_SetFlags_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                         uint32_t cmd_flags,
                                         npt_object_id object_id,
                                         D3D12_DEVICE_FACTORY_FLAGS flags)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceFactory_SetFlags(flags);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceFactory,
                                  NPT_METHOD_ID3D12DeviceFactory_SetFlags),
@@ -307,6 +366,20 @@ npt_encode_ID3D12DeviceFactory_SetFlags(struct npt_cs_encoder *enc,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_D3D12_DEVICE_FACTORY_FLAGS(enc, &flags);
+}
+
+static inline void
+npt_encode_ID3D12DeviceFactory_SetFlags(struct npt_cs_encoder *enc,
+                                        uint32_t cmd_flags,
+                                        npt_object_id object_id,
+                                        D3D12_DEVICE_FACTORY_FLAGS flags)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceFactory_SetFlags(flags);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceFactory_SetFlags_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, flags);
 }
 
 static inline size_t
@@ -355,23 +428,41 @@ npt_submit_ID3D12DeviceFactory_SetFlags(struct npt_ring *ring,
                                         struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceFactory_SetFlags(flags);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceFactory_SetFlags_reply(flags)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceFactory_SetFlags(enc, cmd_flags, object_id, flags);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceFactory_SetFlags(flags);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceFactory_SetFlags_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, flags);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceFactory_SetFlags: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -423,11 +514,10 @@ npt_sizeof_ID3D12DeviceFactory_GetFlags(void)
 }
 
 static inline void
-npt_encode_ID3D12DeviceFactory_GetFlags(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceFactory_GetFlags_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                         uint32_t cmd_flags,
                                         npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceFactory_GetFlags();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceFactory,
                                  NPT_METHOD_ID3D12DeviceFactory_GetFlags),
@@ -436,6 +526,19 @@ npt_encode_ID3D12DeviceFactory_GetFlags(struct npt_cs_encoder *enc,
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_ID3D12DeviceFactory_GetFlags(struct npt_cs_encoder *enc,
+                                        uint32_t cmd_flags,
+                                        npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceFactory_GetFlags();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceFactory_GetFlags_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -482,23 +585,41 @@ npt_submit_ID3D12DeviceFactory_GetFlags(struct npt_ring *ring,
                                         struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceFactory_GetFlags();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceFactory_GetFlags_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceFactory_GetFlags(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceFactory_GetFlags();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceFactory_GetFlags_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceFactory_GetFlags: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -564,14 +685,13 @@ cmd_size += sizeof(uint64_t);  /* ppv: guest id */
 }
 
 static inline void
-npt_encode_ID3D12DeviceFactory_GetConfigurationInterface(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceFactory_GetConfigurationInterface_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                          uint32_t cmd_flags,
                                                          npt_object_id object_id,
                                                          const CLSID * clsid,
                                                          const IID * iid,
                                                          void ** ppv)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceFactory_GetConfigurationInterface(clsid,iid,ppv);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceFactory,
                                  NPT_METHOD_ID3D12DeviceFactory_GetConfigurationInterface),
@@ -592,6 +712,22 @@ npt_encode_ID3D12DeviceFactory_GetConfigurationInterface(struct npt_cs_encoder *
     }
     npt_encode_uint64_t(enc, &_gid_ppv);
 }
+}
+
+static inline void
+npt_encode_ID3D12DeviceFactory_GetConfigurationInterface(struct npt_cs_encoder *enc,
+                                                         uint32_t cmd_flags,
+                                                         npt_object_id object_id,
+                                                         const CLSID * clsid,
+                                                         const IID * iid,
+                                                         void ** ppv)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceFactory_GetConfigurationInterface(clsid,iid,ppv);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceFactory_GetConfigurationInterface_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, clsid, iid, ppv);
 }
 
 static inline size_t
@@ -656,23 +792,44 @@ npt_submit_ID3D12DeviceFactory_GetConfigurationInterface(struct npt_ring *ring,
                                                          struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceFactory_GetConfigurationInterface(clsid,iid,ppv);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceFactory_GetConfigurationInterface_reply(clsid,iid,ppv)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceFactory_GetConfigurationInterface(enc, cmd_flags, object_id, clsid, iid, ppv);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceFactory_GetConfigurationInterface(clsid,iid,ppv);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceFactory_GetConfigurationInterface_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, clsid, iid, ppv);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceFactory_GetConfigurationInterface: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppv) *ppv = NULL;
     }
 }
 
@@ -736,7 +893,7 @@ npt_sizeof_ID3D12DeviceFactory_EnableExperimentalFeatures(const UINT NumFeatures
 }
 
 static inline void
-npt_encode_ID3D12DeviceFactory_EnableExperimentalFeatures(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceFactory_EnableExperimentalFeatures_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                           uint32_t cmd_flags,
                                                           npt_object_id object_id,
                                                           UINT NumFeatures,
@@ -744,7 +901,6 @@ npt_encode_ID3D12DeviceFactory_EnableExperimentalFeatures(struct npt_cs_encoder 
                                                           void * pConfigurationStructs,
                                                           UINT * pConfigurationStructSizes)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceFactory_EnableExperimentalFeatures(NumFeatures,pIIDs,pConfigurationStructs,pConfigurationStructSizes);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceFactory,
                                  NPT_METHOD_ID3D12DeviceFactory_EnableExperimentalFeatures),
@@ -773,6 +929,23 @@ npt_encode_ID3D12DeviceFactory_EnableExperimentalFeatures(struct npt_cs_encoder 
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D12DeviceFactory_EnableExperimentalFeatures(struct npt_cs_encoder *enc,
+                                                          uint32_t cmd_flags,
+                                                          npt_object_id object_id,
+                                                          UINT NumFeatures,
+                                                          const IID * pIIDs,
+                                                          void * pConfigurationStructs,
+                                                          UINT * pConfigurationStructSizes)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceFactory_EnableExperimentalFeatures(NumFeatures,pIIDs,pConfigurationStructs,pConfigurationStructSizes);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceFactory_EnableExperimentalFeatures_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, NumFeatures, pIIDs, pConfigurationStructs, pConfigurationStructSizes);
 }
 
 static inline size_t
@@ -827,23 +1000,41 @@ npt_submit_ID3D12DeviceFactory_EnableExperimentalFeatures(struct npt_ring *ring,
                                                           struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceFactory_EnableExperimentalFeatures(NumFeatures,pIIDs,pConfigurationStructs,pConfigurationStructSizes);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceFactory_EnableExperimentalFeatures_reply(NumFeatures,pIIDs,pConfigurationStructs,pConfigurationStructSizes)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceFactory_EnableExperimentalFeatures(enc, cmd_flags, object_id, NumFeatures, pIIDs, pConfigurationStructs, pConfigurationStructSizes);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceFactory_EnableExperimentalFeatures(NumFeatures,pIIDs,pConfigurationStructs,pConfigurationStructSizes);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceFactory_EnableExperimentalFeatures_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, NumFeatures, pIIDs, pConfigurationStructs, pConfigurationStructSizes);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceFactory_EnableExperimentalFeatures: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -916,7 +1107,7 @@ cmd_size += sizeof(uint64_t);  /* ppvDevice: guest id */
 }
 
 static inline void
-npt_encode_ID3D12DeviceFactory_CreateDevice(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceFactory_CreateDevice_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                             uint32_t cmd_flags,
                                             npt_object_id object_id,
                                             IUnknown * adapter,
@@ -924,7 +1115,6 @@ npt_encode_ID3D12DeviceFactory_CreateDevice(struct npt_cs_encoder *enc,
                                             const IID * riid,
                                             void ** ppvDevice)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceFactory_CreateDevice(adapter,FeatureLevel,riid,ppvDevice);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceFactory,
                                  NPT_METHOD_ID3D12DeviceFactory_CreateDevice),
@@ -945,6 +1135,23 @@ npt_encode_ID3D12DeviceFactory_CreateDevice(struct npt_cs_encoder *enc,
     }
     npt_encode_uint64_t(enc, &_gid_ppvDevice);
 }
+}
+
+static inline void
+npt_encode_ID3D12DeviceFactory_CreateDevice(struct npt_cs_encoder *enc,
+                                            uint32_t cmd_flags,
+                                            npt_object_id object_id,
+                                            IUnknown * adapter,
+                                            D3D_FEATURE_LEVEL FeatureLevel,
+                                            const IID * riid,
+                                            void ** ppvDevice)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceFactory_CreateDevice(adapter,FeatureLevel,riid,ppvDevice);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceFactory_CreateDevice_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, adapter, FeatureLevel, riid, ppvDevice);
 }
 
 static inline size_t
@@ -1001,23 +1208,44 @@ npt_submit_ID3D12DeviceFactory_CreateDevice(struct npt_ring *ring,
                                             struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceFactory_CreateDevice(adapter,FeatureLevel,riid,ppvDevice);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceFactory_CreateDevice_reply(adapter,FeatureLevel,riid,ppvDevice)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceFactory_CreateDevice(enc, cmd_flags, object_id, adapter, FeatureLevel, riid, ppvDevice);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceFactory_CreateDevice(adapter,FeatureLevel,riid,ppvDevice);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceFactory_CreateDevice_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, adapter, FeatureLevel, riid, ppvDevice);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceFactory_CreateDevice: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppvDevice) *ppvDevice = NULL;
     }
 }
 

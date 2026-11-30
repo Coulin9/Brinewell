@@ -94,6 +94,7 @@ npt_id3d11videodevice_default_CreateVideoDecoder(void *self, const D3D11_VIDEO_D
     if (ppDecoder)
         ppDecoder = (ID3D11VideoDecoder **)&_raw_ppDecoder;
     npt_async_ID3D11VideoDevice_CreateVideoDecoder(npt_com_self_ring(self),npt_com_self_id(self),pVideoDesc,pConfig,ppDecoder);
+    bool _wrap_oom = false;
     if (_orig_ppDecoder) {
         if (_raw_ppDecoder)
             *_orig_ppDecoder = (ID3D11VideoDecoder *)npt_com_get_or_wrap(
@@ -103,6 +104,21 @@ npt_id3d11videodevice_default_CreateVideoDecoder(void *self, const D3D11_VIDEO_D
                 (struct npt_com_base *)self);
         else
             *_orig_ppDecoder = NULL;
+        if (_raw_ppDecoder && !*_orig_ppDecoder) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppDecoder);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppDecoder) {
+            if (*_orig_ppDecoder) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDecoder;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDecoder = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -125,6 +141,7 @@ npt_id3d11videodevice_default_CreateVideoProcessor(void *self, ID3D11VideoProces
     if (ppVideoProcessor)
         ppVideoProcessor = (ID3D11VideoProcessor **)&_raw_ppVideoProcessor;
     npt_async_ID3D11VideoDevice_CreateVideoProcessor(npt_com_self_ring(self),npt_com_self_id(self),pEnum,RateConversionIndex,ppVideoProcessor);
+    bool _wrap_oom = false;
     if (_orig_ppVideoProcessor) {
         if (_raw_ppVideoProcessor)
             *_orig_ppVideoProcessor = (ID3D11VideoProcessor *)npt_com_get_or_wrap(
@@ -134,6 +151,21 @@ npt_id3d11videodevice_default_CreateVideoProcessor(void *self, ID3D11VideoProces
                 (struct npt_com_base *)self);
         else
             *_orig_ppVideoProcessor = NULL;
+        if (_raw_ppVideoProcessor && !*_orig_ppVideoProcessor) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppVideoProcessor);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppVideoProcessor) {
+            if (*_orig_ppVideoProcessor) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppVideoProcessor;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppVideoProcessor = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -156,6 +188,7 @@ npt_id3d11videodevice_default_CreateAuthenticatedChannel(void *self, D3D11_AUTHE
     if (ppAuthenticatedChannel)
         ppAuthenticatedChannel = (ID3D11AuthenticatedChannel **)&_raw_ppAuthenticatedChannel;
     npt_async_ID3D11VideoDevice_CreateAuthenticatedChannel(npt_com_self_ring(self),npt_com_self_id(self),ChannelType,ppAuthenticatedChannel);
+    bool _wrap_oom = false;
     if (_orig_ppAuthenticatedChannel) {
         if (_raw_ppAuthenticatedChannel)
             *_orig_ppAuthenticatedChannel = (ID3D11AuthenticatedChannel *)npt_com_get_or_wrap(
@@ -165,6 +198,21 @@ npt_id3d11videodevice_default_CreateAuthenticatedChannel(void *self, D3D11_AUTHE
                 (struct npt_com_base *)self);
         else
             *_orig_ppAuthenticatedChannel = NULL;
+        if (_raw_ppAuthenticatedChannel && !*_orig_ppAuthenticatedChannel) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppAuthenticatedChannel);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppAuthenticatedChannel) {
+            if (*_orig_ppAuthenticatedChannel) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppAuthenticatedChannel;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppAuthenticatedChannel = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -187,6 +235,7 @@ npt_id3d11videodevice_default_CreateCryptoSession(void *self, const GUID * pCryp
     if (ppCryptoSession)
         ppCryptoSession = (ID3D11CryptoSession **)&_raw_ppCryptoSession;
     npt_async_ID3D11VideoDevice_CreateCryptoSession(npt_com_self_ring(self),npt_com_self_id(self),pCryptoType,pDecoderProfile,pKeyExchangeType,ppCryptoSession);
+    bool _wrap_oom = false;
     if (_orig_ppCryptoSession) {
         if (_raw_ppCryptoSession)
             *_orig_ppCryptoSession = (ID3D11CryptoSession *)npt_com_get_or_wrap(
@@ -196,6 +245,21 @@ npt_id3d11videodevice_default_CreateCryptoSession(void *self, const GUID * pCryp
                 (struct npt_com_base *)self);
         else
             *_orig_ppCryptoSession = NULL;
+        if (_raw_ppCryptoSession && !*_orig_ppCryptoSession) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppCryptoSession);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppCryptoSession) {
+            if (*_orig_ppCryptoSession) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppCryptoSession;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppCryptoSession = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -218,6 +282,7 @@ npt_id3d11videodevice_default_CreateVideoDecoderOutputView(void *self, ID3D11Res
     if (ppVDOVView)
         ppVDOVView = (ID3D11VideoDecoderOutputView **)&_raw_ppVDOVView;
     npt_async_ID3D11VideoDevice_CreateVideoDecoderOutputView(npt_com_self_ring(self),npt_com_self_id(self),pResource,pDesc,ppVDOVView);
+    bool _wrap_oom = false;
     if (_orig_ppVDOVView) {
         if (_raw_ppVDOVView)
             *_orig_ppVDOVView = (ID3D11VideoDecoderOutputView *)npt_com_get_or_wrap(
@@ -227,6 +292,21 @@ npt_id3d11videodevice_default_CreateVideoDecoderOutputView(void *self, ID3D11Res
                 (struct npt_com_base *)self);
         else
             *_orig_ppVDOVView = NULL;
+        if (_raw_ppVDOVView && !*_orig_ppVDOVView) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppVDOVView);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppVDOVView) {
+            if (*_orig_ppVDOVView) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppVDOVView;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppVDOVView = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -249,6 +329,7 @@ npt_id3d11videodevice_default_CreateVideoProcessorInputView(void *self, ID3D11Re
     if (ppVPIView)
         ppVPIView = (ID3D11VideoProcessorInputView **)&_raw_ppVPIView;
     npt_async_ID3D11VideoDevice_CreateVideoProcessorInputView(npt_com_self_ring(self),npt_com_self_id(self),pResource,pEnum,pDesc,ppVPIView);
+    bool _wrap_oom = false;
     if (_orig_ppVPIView) {
         if (_raw_ppVPIView)
             *_orig_ppVPIView = (ID3D11VideoProcessorInputView *)npt_com_get_or_wrap(
@@ -258,6 +339,21 @@ npt_id3d11videodevice_default_CreateVideoProcessorInputView(void *self, ID3D11Re
                 (struct npt_com_base *)self);
         else
             *_orig_ppVPIView = NULL;
+        if (_raw_ppVPIView && !*_orig_ppVPIView) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppVPIView);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppVPIView) {
+            if (*_orig_ppVPIView) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppVPIView;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppVPIView = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -280,6 +376,7 @@ npt_id3d11videodevice_default_CreateVideoProcessorOutputView(void *self, ID3D11R
     if (ppVPOView)
         ppVPOView = (ID3D11VideoProcessorOutputView **)&_raw_ppVPOView;
     npt_async_ID3D11VideoDevice_CreateVideoProcessorOutputView(npt_com_self_ring(self),npt_com_self_id(self),pResource,pEnum,pDesc,ppVPOView);
+    bool _wrap_oom = false;
     if (_orig_ppVPOView) {
         if (_raw_ppVPOView)
             *_orig_ppVPOView = (ID3D11VideoProcessorOutputView *)npt_com_get_or_wrap(
@@ -289,6 +386,21 @@ npt_id3d11videodevice_default_CreateVideoProcessorOutputView(void *self, ID3D11R
                 (struct npt_com_base *)self);
         else
             *_orig_ppVPOView = NULL;
+        if (_raw_ppVPOView && !*_orig_ppVPOView) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppVPOView);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppVPOView) {
+            if (*_orig_ppVPOView) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppVPOView;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppVPOView = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -311,6 +423,7 @@ npt_id3d11videodevice_default_CreateVideoProcessorEnumerator(void *self, const D
     if (ppEnum)
         ppEnum = (ID3D11VideoProcessorEnumerator **)&_raw_ppEnum;
     npt_async_ID3D11VideoDevice_CreateVideoProcessorEnumerator(npt_com_self_ring(self),npt_com_self_id(self),pDesc,ppEnum);
+    bool _wrap_oom = false;
     if (_orig_ppEnum) {
         if (_raw_ppEnum)
             *_orig_ppEnum = (ID3D11VideoProcessorEnumerator *)npt_com_get_or_wrap(
@@ -320,6 +433,21 @@ npt_id3d11videodevice_default_CreateVideoProcessorEnumerator(void *self, const D
                 (struct npt_com_base *)self);
         else
             *_orig_ppEnum = NULL;
+        if (_raw_ppEnum && !*_orig_ppEnum) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppEnum);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppEnum) {
+            if (*_orig_ppEnum) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppEnum;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppEnum = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the

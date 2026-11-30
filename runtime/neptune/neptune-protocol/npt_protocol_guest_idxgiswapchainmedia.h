@@ -42,12 +42,11 @@ npt_sizeof_IDXGISwapChainMedia_GetFrameStatisticsMedia(const DXGI_FRAME_STATISTI
 }
 
 static inline void
-npt_encode_IDXGISwapChainMedia_GetFrameStatisticsMedia(struct npt_cs_encoder *enc,
+npt_encode_IDXGISwapChainMedia_GetFrameStatisticsMedia_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                        uint32_t cmd_flags,
                                                        npt_object_id object_id,
                                                        DXGI_FRAME_STATISTICS_MEDIA * pStats)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGISwapChainMedia_GetFrameStatisticsMedia(pStats);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGISwapChainMedia,
                                  NPT_METHOD_IDXGISwapChainMedia_GetFrameStatisticsMedia),
@@ -57,6 +56,20 @@ npt_encode_IDXGISwapChainMedia_GetFrameStatisticsMedia(struct npt_cs_encoder *en
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pStats (output only) */
+}
+
+static inline void
+npt_encode_IDXGISwapChainMedia_GetFrameStatisticsMedia(struct npt_cs_encoder *enc,
+                                                       uint32_t cmd_flags,
+                                                       npt_object_id object_id,
+                                                       DXGI_FRAME_STATISTICS_MEDIA * pStats)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGISwapChainMedia_GetFrameStatisticsMedia(pStats);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGISwapChainMedia_GetFrameStatisticsMedia_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pStats);
 }
 
 static inline size_t
@@ -111,23 +124,41 @@ npt_submit_IDXGISwapChainMedia_GetFrameStatisticsMedia(struct npt_ring *ring,
                                                        struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGISwapChainMedia_GetFrameStatisticsMedia(pStats);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGISwapChainMedia_GetFrameStatisticsMedia_reply(pStats)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGISwapChainMedia_GetFrameStatisticsMedia(enc, cmd_flags, object_id, pStats);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGISwapChainMedia_GetFrameStatisticsMedia(pStats);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGISwapChainMedia_GetFrameStatisticsMedia_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pStats);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGISwapChainMedia_GetFrameStatisticsMedia: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -181,12 +212,11 @@ npt_sizeof_IDXGISwapChainMedia_SetPresentDuration(const UINT Duration)
 }
 
 static inline void
-npt_encode_IDXGISwapChainMedia_SetPresentDuration(struct npt_cs_encoder *enc,
+npt_encode_IDXGISwapChainMedia_SetPresentDuration_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                   uint32_t cmd_flags,
                                                   npt_object_id object_id,
                                                   UINT Duration)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGISwapChainMedia_SetPresentDuration(Duration);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGISwapChainMedia,
                                  NPT_METHOD_IDXGISwapChainMedia_SetPresentDuration),
@@ -196,6 +226,20 @@ npt_encode_IDXGISwapChainMedia_SetPresentDuration(struct npt_cs_encoder *enc,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT(enc, &Duration);
+}
+
+static inline void
+npt_encode_IDXGISwapChainMedia_SetPresentDuration(struct npt_cs_encoder *enc,
+                                                  uint32_t cmd_flags,
+                                                  npt_object_id object_id,
+                                                  UINT Duration)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGISwapChainMedia_SetPresentDuration(Duration);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGISwapChainMedia_SetPresentDuration_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, Duration);
 }
 
 static inline size_t
@@ -244,23 +288,41 @@ npt_submit_IDXGISwapChainMedia_SetPresentDuration(struct npt_ring *ring,
                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGISwapChainMedia_SetPresentDuration(Duration);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGISwapChainMedia_SetPresentDuration_reply(Duration)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGISwapChainMedia_SetPresentDuration(enc, cmd_flags, object_id, Duration);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGISwapChainMedia_SetPresentDuration(Duration);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGISwapChainMedia_SetPresentDuration_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, Duration);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGISwapChainMedia_SetPresentDuration: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -318,14 +380,13 @@ npt_sizeof_IDXGISwapChainMedia_CheckPresentDurationSupport(const UINT DesiredPre
 }
 
 static inline void
-npt_encode_IDXGISwapChainMedia_CheckPresentDurationSupport(struct npt_cs_encoder *enc,
+npt_encode_IDXGISwapChainMedia_CheckPresentDurationSupport_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                            uint32_t cmd_flags,
                                                            npt_object_id object_id,
                                                            UINT DesiredPresentDuration,
                                                            UINT * pClosestSmallerPresentDuration,
                                                            UINT * pClosestLargerPresentDuration)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGISwapChainMedia_CheckPresentDurationSupport(DesiredPresentDuration,pClosestSmallerPresentDuration,pClosestLargerPresentDuration);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGISwapChainMedia,
                                  NPT_METHOD_IDXGISwapChainMedia_CheckPresentDurationSupport),
@@ -337,6 +398,22 @@ npt_encode_IDXGISwapChainMedia_CheckPresentDurationSupport(struct npt_cs_encoder
     npt_encode_UINT(enc, &DesiredPresentDuration);
 /* skip pClosestSmallerPresentDuration (output only) */
 /* skip pClosestLargerPresentDuration (output only) */
+}
+
+static inline void
+npt_encode_IDXGISwapChainMedia_CheckPresentDurationSupport(struct npt_cs_encoder *enc,
+                                                           uint32_t cmd_flags,
+                                                           npt_object_id object_id,
+                                                           UINT DesiredPresentDuration,
+                                                           UINT * pClosestSmallerPresentDuration,
+                                                           UINT * pClosestLargerPresentDuration)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGISwapChainMedia_CheckPresentDurationSupport(DesiredPresentDuration,pClosestSmallerPresentDuration,pClosestLargerPresentDuration);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGISwapChainMedia_CheckPresentDurationSupport_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, DesiredPresentDuration, pClosestSmallerPresentDuration, pClosestLargerPresentDuration);
 }
 
 static inline size_t
@@ -401,23 +478,41 @@ npt_submit_IDXGISwapChainMedia_CheckPresentDurationSupport(struct npt_ring *ring
                                                            struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGISwapChainMedia_CheckPresentDurationSupport(DesiredPresentDuration,pClosestSmallerPresentDuration,pClosestLargerPresentDuration);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGISwapChainMedia_CheckPresentDurationSupport_reply(DesiredPresentDuration,pClosestSmallerPresentDuration,pClosestLargerPresentDuration)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGISwapChainMedia_CheckPresentDurationSupport(enc, cmd_flags, object_id, DesiredPresentDuration, pClosestSmallerPresentDuration, pClosestLargerPresentDuration);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGISwapChainMedia_CheckPresentDurationSupport(DesiredPresentDuration,pClosestSmallerPresentDuration,pClosestLargerPresentDuration);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGISwapChainMedia_CheckPresentDurationSupport_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, DesiredPresentDuration, pClosestSmallerPresentDuration, pClosestLargerPresentDuration);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGISwapChainMedia_CheckPresentDurationSupport: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

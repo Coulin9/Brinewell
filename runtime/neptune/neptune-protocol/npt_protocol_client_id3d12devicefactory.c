@@ -130,6 +130,7 @@ npt_id3d12devicefactory_default_GetConfigurationInterface(void *self, const CLSI
     if (ppv)
         ppv = (void **)&_raw_ppv;
     HRESULT _ret = npt_call_ID3D12DeviceFactory_GetConfigurationInterface(npt_com_self_ring(self),npt_com_self_id(self),clsid,iid,ppv,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -139,8 +140,21 @@ npt_id3d12devicefactory_default_GetConfigurationInterface(void *self, const CLSI
                 npt_com_self_device(self), &_refs[_ref_i], iid);
         else
             *_orig_ppv = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppv)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppv) {
+            if (*_orig_ppv) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppv;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppv = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 
@@ -169,6 +183,7 @@ npt_id3d12devicefactory_default_CreateDevice(void *self, IUnknown * adapter, D3D
     if (ppvDevice)
         ppvDevice = (void **)&_raw_ppvDevice;
     npt_async_ID3D12DeviceFactory_CreateDevice(npt_com_self_ring(self),npt_com_self_id(self),adapter,FeatureLevel,riid,ppvDevice);
+    bool _wrap_oom = false;
     if (_orig_ppvDevice) {
         if (_raw_ppvDevice)
             *_orig_ppvDevice = (void *)npt_com_get_or_wrap(
@@ -178,6 +193,21 @@ npt_id3d12devicefactory_default_CreateDevice(void *self, IUnknown * adapter, D3D
                 (struct npt_com_base *)self);
         else
             *_orig_ppvDevice = NULL;
+        if (_raw_ppvDevice && !*_orig_ppvDevice) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppvDevice);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppvDevice) {
+            if (*_orig_ppvDevice) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppvDevice;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppvDevice = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the

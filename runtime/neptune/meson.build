@@ -38,6 +38,7 @@ npt_common_src = files(
   'npt_shmem_pool.c',
   'npt_resource.c',
   'npt_d3d12_heap.c',
+  'npt_d3d12_shader_identifier.c',
   'npt_shared_texture.c',
   'npt_swapchain.c',
   'npt_swapchain12.c',
@@ -170,6 +171,18 @@ if npt_is_windows and get_option('npt_wine') and cc.get_argument_syntax() == 'gc
     install : false,
     build_by_default : false,
   )
+  npt_shader_identifier_test = executable(
+    'npt-shader-identifier-test',
+    files('tests/shader_identifier_test.c'),
+    include_directories : npt_incs + [include_directories('.')],
+    c_args : npt_c_args + [
+      '-O1', '-UNDEBUG', '-ffunction-sections', '-fdata-sections',
+    ],
+    link_args : ['-Wl,--gc-sections'],
+    dependencies : [cc.find_library('synchronization')],
+    install : false,
+    build_by_default : false,
+  )
   npt_descriptor_copy_test = executable(
     'npt-descriptor-copy-test',
     files('tests/descriptor_copy_test.c'),
@@ -270,6 +283,7 @@ if npt_is_windows and get_option('npt_wine') and cc.get_argument_syntax() == 'gc
     test('npt-backbuffer-format', npt_backbuffer_format_test, suite : ['neptune'])
     test('npt-ngx-bridge', npt_ngx_bridge_test, suite : ['neptune'])
     test('npt-swapchain-state', npt_swapchain_state_test, suite : ['neptune'])
+    test('npt-shader-identifier', npt_shader_identifier_test, suite : ['neptune'])
     test('npt-descriptor-copy', npt_descriptor_copy_test, suite : ['neptune'])
     test('npt-desc-batch', npt_desc_batch_test, suite : ['neptune'])
     test('npt-command-list-type', npt_command_list_type_test, suite : ['neptune'])

@@ -522,6 +522,7 @@ npt_id3d11devicecontext_default_VSGetConstantBuffers(void *self, UINT StartSlot,
         return;
     }
     npt_call_ID3D11DeviceContext_VSGetConstantBuffers(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumBuffers,ppConstantBuffers,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -531,9 +532,22 @@ npt_id3d11devicecontext_default_VSGetConstantBuffers(void *self, UINT StartSlot,
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             ppConstantBuffers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppConstantBuffers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppConstantBuffers; _i++) {
+            if (ppConstantBuffers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppConstantBuffers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppConstantBuffers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -555,6 +569,7 @@ npt_id3d11devicecontext_default_PSGetShaderResources(void *self, UINT StartSlot,
         return;
     }
     npt_call_ID3D11DeviceContext_PSGetShaderResources(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumViews,ppShaderResourceViews,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -564,9 +579,22 @@ npt_id3d11devicecontext_default_PSGetShaderResources(void *self, UINT StartSlot,
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11ShaderResourceView);
         else
             ppShaderResourceViews[_i] = NULL;
+        if (_refs[_ref_i].id && !ppShaderResourceViews[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppShaderResourceViews; _i++) {
+            if (ppShaderResourceViews[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppShaderResourceViews[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppShaderResourceViews[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -598,6 +626,7 @@ npt_id3d11devicecontext_default_PSGetShader(void *self, ID3D11PixelShader ** ppP
     if (ppPixelShader)
         ppPixelShader = (ID3D11PixelShader **)&_raw_ppPixelShader;
     npt_call_ID3D11DeviceContext_PSGetShader(npt_com_self_ring(self),npt_com_self_id(self),ppPixelShader,ppClassInstances,pNumClassInstances,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -607,6 +636,8 @@ npt_id3d11devicecontext_default_PSGetShader(void *self, ID3D11PixelShader ** ppP
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11PixelShader);
         else
             *_orig_ppPixelShader = NULL;
+        if (_refs[_ref_i].id && !*_orig_ppPixelShader)
+            _wrap_oom = true;
     }
     _ref_i++;
     for (UINT _i = 0; _i < _cap_ppClassInstances; _i++, _ref_i++) {
@@ -615,9 +646,29 @@ npt_id3d11devicecontext_default_PSGetShader(void *self, ID3D11PixelShader ** ppP
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11ClassInstance);
         else
             ppClassInstances[_i] = NULL;
+        if (_refs[_ref_i].id && !ppClassInstances[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppPixelShader) {
+            if (*_orig_ppPixelShader) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppPixelShader;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppPixelShader = NULL;
+        }
+        for (UINT _i = 0; _i < _cap_ppClassInstances; _i++) {
+            if (ppClassInstances[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppClassInstances[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppClassInstances[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -639,6 +690,7 @@ npt_id3d11devicecontext_default_PSGetSamplers(void *self, UINT StartSlot, UINT N
         return;
     }
     npt_call_ID3D11DeviceContext_PSGetSamplers(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumSamplers,ppSamplers,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -648,9 +700,22 @@ npt_id3d11devicecontext_default_PSGetSamplers(void *self, UINT StartSlot, UINT N
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11SamplerState);
         else
             ppSamplers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppSamplers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppSamplers; _i++) {
+            if (ppSamplers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppSamplers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppSamplers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -682,6 +747,7 @@ npt_id3d11devicecontext_default_VSGetShader(void *self, ID3D11VertexShader ** pp
     if (ppVertexShader)
         ppVertexShader = (ID3D11VertexShader **)&_raw_ppVertexShader;
     npt_call_ID3D11DeviceContext_VSGetShader(npt_com_self_ring(self),npt_com_self_id(self),ppVertexShader,ppClassInstances,pNumClassInstances,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -691,6 +757,8 @@ npt_id3d11devicecontext_default_VSGetShader(void *self, ID3D11VertexShader ** pp
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11VertexShader);
         else
             *_orig_ppVertexShader = NULL;
+        if (_refs[_ref_i].id && !*_orig_ppVertexShader)
+            _wrap_oom = true;
     }
     _ref_i++;
     for (UINT _i = 0; _i < _cap_ppClassInstances; _i++, _ref_i++) {
@@ -699,9 +767,29 @@ npt_id3d11devicecontext_default_VSGetShader(void *self, ID3D11VertexShader ** pp
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11ClassInstance);
         else
             ppClassInstances[_i] = NULL;
+        if (_refs[_ref_i].id && !ppClassInstances[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppVertexShader) {
+            if (*_orig_ppVertexShader) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppVertexShader;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppVertexShader = NULL;
+        }
+        for (UINT _i = 0; _i < _cap_ppClassInstances; _i++) {
+            if (ppClassInstances[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppClassInstances[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppClassInstances[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -723,6 +811,7 @@ npt_id3d11devicecontext_default_PSGetConstantBuffers(void *self, UINT StartSlot,
         return;
     }
     npt_call_ID3D11DeviceContext_PSGetConstantBuffers(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumBuffers,ppConstantBuffers,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -732,9 +821,22 @@ npt_id3d11devicecontext_default_PSGetConstantBuffers(void *self, UINT StartSlot,
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             ppConstantBuffers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppConstantBuffers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppConstantBuffers; _i++) {
+            if (ppConstantBuffers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppConstantBuffers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppConstantBuffers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -751,6 +853,7 @@ npt_id3d11devicecontext_default_IAGetInputLayout(void *self, ID3D11InputLayout *
     if (ppInputLayout)
         ppInputLayout = (ID3D11InputLayout **)&_raw_ppInputLayout;
     npt_call_ID3D11DeviceContext_IAGetInputLayout(npt_com_self_ring(self),npt_com_self_id(self),ppInputLayout,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -760,8 +863,21 @@ npt_id3d11devicecontext_default_IAGetInputLayout(void *self, ID3D11InputLayout *
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11InputLayout);
         else
             *_orig_ppInputLayout = NULL;
+        if (_refs[_ref_i].id && !*_orig_ppInputLayout)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppInputLayout) {
+            if (*_orig_ppInputLayout) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppInputLayout;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppInputLayout = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -783,6 +899,7 @@ npt_id3d11devicecontext_default_IAGetVertexBuffers(void *self, UINT StartSlot, U
         return;
     }
     npt_call_ID3D11DeviceContext_IAGetVertexBuffers(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumBuffers,ppVertexBuffers,pStrides,pOffsets,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -792,9 +909,22 @@ npt_id3d11devicecontext_default_IAGetVertexBuffers(void *self, UINT StartSlot, U
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             ppVertexBuffers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppVertexBuffers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppVertexBuffers; _i++) {
+            if (ppVertexBuffers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppVertexBuffers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppVertexBuffers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -811,6 +941,7 @@ npt_id3d11devicecontext_default_IAGetIndexBuffer(void *self, ID3D11Buffer ** pIn
     if (pIndexBuffer)
         pIndexBuffer = (ID3D11Buffer **)&_raw_pIndexBuffer;
     npt_call_ID3D11DeviceContext_IAGetIndexBuffer(npt_com_self_ring(self),npt_com_self_id(self),pIndexBuffer,Format,Offset,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -820,8 +951,21 @@ npt_id3d11devicecontext_default_IAGetIndexBuffer(void *self, ID3D11Buffer ** pIn
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             *_orig_pIndexBuffer = NULL;
+        if (_refs[_ref_i].id && !*_orig_pIndexBuffer)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_pIndexBuffer) {
+            if (*_orig_pIndexBuffer) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_pIndexBuffer;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_pIndexBuffer = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -843,6 +987,7 @@ npt_id3d11devicecontext_default_GSGetConstantBuffers(void *self, UINT StartSlot,
         return;
     }
     npt_call_ID3D11DeviceContext_GSGetConstantBuffers(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumBuffers,ppConstantBuffers,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -852,9 +997,22 @@ npt_id3d11devicecontext_default_GSGetConstantBuffers(void *self, UINT StartSlot,
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             ppConstantBuffers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppConstantBuffers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppConstantBuffers; _i++) {
+            if (ppConstantBuffers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppConstantBuffers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppConstantBuffers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -886,6 +1044,7 @@ npt_id3d11devicecontext_default_GSGetShader(void *self, ID3D11GeometryShader ** 
     if (ppGeometryShader)
         ppGeometryShader = (ID3D11GeometryShader **)&_raw_ppGeometryShader;
     npt_call_ID3D11DeviceContext_GSGetShader(npt_com_self_ring(self),npt_com_self_id(self),ppGeometryShader,ppClassInstances,pNumClassInstances,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -895,6 +1054,8 @@ npt_id3d11devicecontext_default_GSGetShader(void *self, ID3D11GeometryShader ** 
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11GeometryShader);
         else
             *_orig_ppGeometryShader = NULL;
+        if (_refs[_ref_i].id && !*_orig_ppGeometryShader)
+            _wrap_oom = true;
     }
     _ref_i++;
     for (UINT _i = 0; _i < _cap_ppClassInstances; _i++, _ref_i++) {
@@ -903,9 +1064,29 @@ npt_id3d11devicecontext_default_GSGetShader(void *self, ID3D11GeometryShader ** 
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11ClassInstance);
         else
             ppClassInstances[_i] = NULL;
+        if (_refs[_ref_i].id && !ppClassInstances[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppGeometryShader) {
+            if (*_orig_ppGeometryShader) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppGeometryShader;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppGeometryShader = NULL;
+        }
+        for (UINT _i = 0; _i < _cap_ppClassInstances; _i++) {
+            if (ppClassInstances[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppClassInstances[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppClassInstances[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -933,6 +1114,7 @@ npt_id3d11devicecontext_default_VSGetShaderResources(void *self, UINT StartSlot,
         return;
     }
     npt_call_ID3D11DeviceContext_VSGetShaderResources(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumViews,ppShaderResourceViews,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -942,9 +1124,22 @@ npt_id3d11devicecontext_default_VSGetShaderResources(void *self, UINT StartSlot,
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11ShaderResourceView);
         else
             ppShaderResourceViews[_i] = NULL;
+        if (_refs[_ref_i].id && !ppShaderResourceViews[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppShaderResourceViews; _i++) {
+            if (ppShaderResourceViews[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppShaderResourceViews[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppShaderResourceViews[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -966,6 +1161,7 @@ npt_id3d11devicecontext_default_VSGetSamplers(void *self, UINT StartSlot, UINT N
         return;
     }
     npt_call_ID3D11DeviceContext_VSGetSamplers(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumSamplers,ppSamplers,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -975,9 +1171,22 @@ npt_id3d11devicecontext_default_VSGetSamplers(void *self, UINT StartSlot, UINT N
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11SamplerState);
         else
             ppSamplers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppSamplers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppSamplers; _i++) {
+            if (ppSamplers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppSamplers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppSamplers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -994,6 +1203,7 @@ npt_id3d11devicecontext_default_GetPredication(void *self, ID3D11Predicate ** pp
     if (ppPredicate)
         ppPredicate = (ID3D11Predicate **)&_raw_ppPredicate;
     npt_call_ID3D11DeviceContext_GetPredication(npt_com_self_ring(self),npt_com_self_id(self),ppPredicate,pPredicateValue,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1003,8 +1213,21 @@ npt_id3d11devicecontext_default_GetPredication(void *self, ID3D11Predicate ** pp
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Predicate);
         else
             *_orig_ppPredicate = NULL;
+        if (_refs[_ref_i].id && !*_orig_ppPredicate)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppPredicate) {
+            if (*_orig_ppPredicate) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppPredicate;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppPredicate = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1026,6 +1249,7 @@ npt_id3d11devicecontext_default_GSGetShaderResources(void *self, UINT StartSlot,
         return;
     }
     npt_call_ID3D11DeviceContext_GSGetShaderResources(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumViews,ppShaderResourceViews,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1035,9 +1259,22 @@ npt_id3d11devicecontext_default_GSGetShaderResources(void *self, UINT StartSlot,
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11ShaderResourceView);
         else
             ppShaderResourceViews[_i] = NULL;
+        if (_refs[_ref_i].id && !ppShaderResourceViews[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppShaderResourceViews; _i++) {
+            if (ppShaderResourceViews[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppShaderResourceViews[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppShaderResourceViews[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1059,6 +1296,7 @@ npt_id3d11devicecontext_default_GSGetSamplers(void *self, UINT StartSlot, UINT N
         return;
     }
     npt_call_ID3D11DeviceContext_GSGetSamplers(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumSamplers,ppSamplers,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1068,9 +1306,22 @@ npt_id3d11devicecontext_default_GSGetSamplers(void *self, UINT StartSlot, UINT N
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11SamplerState);
         else
             ppSamplers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppSamplers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppSamplers; _i++) {
+            if (ppSamplers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppSamplers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppSamplers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1102,6 +1353,7 @@ npt_id3d11devicecontext_default_OMGetRenderTargets(void *self, UINT NumViews, ID
     if (ppDepthStencilView)
         ppDepthStencilView = (ID3D11DepthStencilView **)&_raw_ppDepthStencilView;
     npt_call_ID3D11DeviceContext_OMGetRenderTargets(npt_com_self_ring(self),npt_com_self_id(self),NumViews,ppRenderTargetViews,ppDepthStencilView,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1111,6 +1363,8 @@ npt_id3d11devicecontext_default_OMGetRenderTargets(void *self, UINT NumViews, ID
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11RenderTargetView);
         else
             ppRenderTargetViews[_i] = NULL;
+        if (_refs[_ref_i].id && !ppRenderTargetViews[_i])
+            _wrap_oom = true;
     }
     if (_orig_ppDepthStencilView) {
         if (_refs[_ref_i].id)
@@ -1118,10 +1372,30 @@ npt_id3d11devicecontext_default_OMGetRenderTargets(void *self, UINT NumViews, ID
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11DepthStencilView);
         else
             *_orig_ppDepthStencilView = NULL;
+        if (_refs[_ref_i].id && !*_orig_ppDepthStencilView)
+            _wrap_oom = true;
     }
     _ref_i++;
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppRenderTargetViews; _i++) {
+            if (ppRenderTargetViews[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppRenderTargetViews[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppRenderTargetViews[_i] = NULL;
+        }
+        if (_orig_ppDepthStencilView) {
+            if (*_orig_ppDepthStencilView) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDepthStencilView;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDepthStencilView = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1156,6 +1430,7 @@ npt_id3d11devicecontext_default_OMGetRenderTargetsAndUnorderedAccessViews(void *
     if (ppDepthStencilView)
         ppDepthStencilView = (ID3D11DepthStencilView **)&_raw_ppDepthStencilView;
     npt_call_ID3D11DeviceContext_OMGetRenderTargetsAndUnorderedAccessViews(npt_com_self_ring(self),npt_com_self_id(self),NumRTVs,ppRenderTargetViews,ppDepthStencilView,UAVStartSlot,NumUAVs,ppUnorderedAccessViews,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1165,6 +1440,8 @@ npt_id3d11devicecontext_default_OMGetRenderTargetsAndUnorderedAccessViews(void *
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11RenderTargetView);
         else
             ppRenderTargetViews[_i] = NULL;
+        if (_refs[_ref_i].id && !ppRenderTargetViews[_i])
+            _wrap_oom = true;
     }
     if (_orig_ppDepthStencilView) {
         if (_refs[_ref_i].id)
@@ -1172,6 +1449,8 @@ npt_id3d11devicecontext_default_OMGetRenderTargetsAndUnorderedAccessViews(void *
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11DepthStencilView);
         else
             *_orig_ppDepthStencilView = NULL;
+        if (_refs[_ref_i].id && !*_orig_ppDepthStencilView)
+            _wrap_oom = true;
     }
     _ref_i++;
     for (UINT _i = 0; _i < _cap_ppUnorderedAccessViews; _i++, _ref_i++) {
@@ -1180,9 +1459,36 @@ npt_id3d11devicecontext_default_OMGetRenderTargetsAndUnorderedAccessViews(void *
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11UnorderedAccessView);
         else
             ppUnorderedAccessViews[_i] = NULL;
+        if (_refs[_ref_i].id && !ppUnorderedAccessViews[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppRenderTargetViews; _i++) {
+            if (ppRenderTargetViews[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppRenderTargetViews[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppRenderTargetViews[_i] = NULL;
+        }
+        if (_orig_ppDepthStencilView) {
+            if (*_orig_ppDepthStencilView) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDepthStencilView;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDepthStencilView = NULL;
+        }
+        for (UINT _i = 0; _i < _cap_ppUnorderedAccessViews; _i++) {
+            if (ppUnorderedAccessViews[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppUnorderedAccessViews[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppUnorderedAccessViews[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1199,6 +1505,7 @@ npt_id3d11devicecontext_default_OMGetBlendState(void *self, ID3D11BlendState ** 
     if (ppBlendState)
         ppBlendState = (ID3D11BlendState **)&_raw_ppBlendState;
     npt_call_ID3D11DeviceContext_OMGetBlendState(npt_com_self_ring(self),npt_com_self_id(self),ppBlendState,BlendFactor,pSampleMask,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1208,8 +1515,21 @@ npt_id3d11devicecontext_default_OMGetBlendState(void *self, ID3D11BlendState ** 
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11BlendState);
         else
             *_orig_ppBlendState = NULL;
+        if (_refs[_ref_i].id && !*_orig_ppBlendState)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppBlendState) {
+            if (*_orig_ppBlendState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppBlendState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppBlendState = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1226,6 +1546,7 @@ npt_id3d11devicecontext_default_OMGetDepthStencilState(void *self, ID3D11DepthSt
     if (ppDepthStencilState)
         ppDepthStencilState = (ID3D11DepthStencilState **)&_raw_ppDepthStencilState;
     npt_call_ID3D11DeviceContext_OMGetDepthStencilState(npt_com_self_ring(self),npt_com_self_id(self),ppDepthStencilState,pStencilRef,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1235,8 +1556,21 @@ npt_id3d11devicecontext_default_OMGetDepthStencilState(void *self, ID3D11DepthSt
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11DepthStencilState);
         else
             *_orig_ppDepthStencilState = NULL;
+        if (_refs[_ref_i].id && !*_orig_ppDepthStencilState)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppDepthStencilState) {
+            if (*_orig_ppDepthStencilState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDepthStencilState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDepthStencilState = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1258,6 +1592,7 @@ npt_id3d11devicecontext_default_SOGetTargets(void *self, UINT NumBuffers, ID3D11
         return;
     }
     npt_call_ID3D11DeviceContext_SOGetTargets(npt_com_self_ring(self),npt_com_self_id(self),NumBuffers,ppSOTargets,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1267,9 +1602,22 @@ npt_id3d11devicecontext_default_SOGetTargets(void *self, UINT NumBuffers, ID3D11
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             ppSOTargets[_i] = NULL;
+        if (_refs[_ref_i].id && !ppSOTargets[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppSOTargets; _i++) {
+            if (ppSOTargets[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppSOTargets[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppSOTargets[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1286,6 +1634,7 @@ npt_id3d11devicecontext_default_RSGetState(void *self, ID3D11RasterizerState ** 
     if (ppRasterizerState)
         ppRasterizerState = (ID3D11RasterizerState **)&_raw_ppRasterizerState;
     npt_call_ID3D11DeviceContext_RSGetState(npt_com_self_ring(self),npt_com_self_id(self),ppRasterizerState,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1295,8 +1644,21 @@ npt_id3d11devicecontext_default_RSGetState(void *self, ID3D11RasterizerState ** 
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11RasterizerState);
         else
             *_orig_ppRasterizerState = NULL;
+        if (_refs[_ref_i].id && !*_orig_ppRasterizerState)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppRasterizerState) {
+            if (*_orig_ppRasterizerState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppRasterizerState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppRasterizerState = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1330,6 +1692,7 @@ npt_id3d11devicecontext_default_HSGetShaderResources(void *self, UINT StartSlot,
         return;
     }
     npt_call_ID3D11DeviceContext_HSGetShaderResources(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumViews,ppShaderResourceViews,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1339,9 +1702,22 @@ npt_id3d11devicecontext_default_HSGetShaderResources(void *self, UINT StartSlot,
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11ShaderResourceView);
         else
             ppShaderResourceViews[_i] = NULL;
+        if (_refs[_ref_i].id && !ppShaderResourceViews[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppShaderResourceViews; _i++) {
+            if (ppShaderResourceViews[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppShaderResourceViews[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppShaderResourceViews[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1373,6 +1749,7 @@ npt_id3d11devicecontext_default_HSGetShader(void *self, ID3D11HullShader ** ppHu
     if (ppHullShader)
         ppHullShader = (ID3D11HullShader **)&_raw_ppHullShader;
     npt_call_ID3D11DeviceContext_HSGetShader(npt_com_self_ring(self),npt_com_self_id(self),ppHullShader,ppClassInstances,pNumClassInstances,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1382,6 +1759,8 @@ npt_id3d11devicecontext_default_HSGetShader(void *self, ID3D11HullShader ** ppHu
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11HullShader);
         else
             *_orig_ppHullShader = NULL;
+        if (_refs[_ref_i].id && !*_orig_ppHullShader)
+            _wrap_oom = true;
     }
     _ref_i++;
     for (UINT _i = 0; _i < _cap_ppClassInstances; _i++, _ref_i++) {
@@ -1390,9 +1769,29 @@ npt_id3d11devicecontext_default_HSGetShader(void *self, ID3D11HullShader ** ppHu
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11ClassInstance);
         else
             ppClassInstances[_i] = NULL;
+        if (_refs[_ref_i].id && !ppClassInstances[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppHullShader) {
+            if (*_orig_ppHullShader) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppHullShader;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppHullShader = NULL;
+        }
+        for (UINT _i = 0; _i < _cap_ppClassInstances; _i++) {
+            if (ppClassInstances[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppClassInstances[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppClassInstances[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1414,6 +1813,7 @@ npt_id3d11devicecontext_default_HSGetSamplers(void *self, UINT StartSlot, UINT N
         return;
     }
     npt_call_ID3D11DeviceContext_HSGetSamplers(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumSamplers,ppSamplers,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1423,9 +1823,22 @@ npt_id3d11devicecontext_default_HSGetSamplers(void *self, UINT StartSlot, UINT N
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11SamplerState);
         else
             ppSamplers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppSamplers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppSamplers; _i++) {
+            if (ppSamplers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppSamplers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppSamplers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1447,6 +1860,7 @@ npt_id3d11devicecontext_default_HSGetConstantBuffers(void *self, UINT StartSlot,
         return;
     }
     npt_call_ID3D11DeviceContext_HSGetConstantBuffers(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumBuffers,ppConstantBuffers,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1456,9 +1870,22 @@ npt_id3d11devicecontext_default_HSGetConstantBuffers(void *self, UINT StartSlot,
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             ppConstantBuffers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppConstantBuffers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppConstantBuffers; _i++) {
+            if (ppConstantBuffers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppConstantBuffers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppConstantBuffers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1480,6 +1907,7 @@ npt_id3d11devicecontext_default_DSGetShaderResources(void *self, UINT StartSlot,
         return;
     }
     npt_call_ID3D11DeviceContext_DSGetShaderResources(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumViews,ppShaderResourceViews,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1489,9 +1917,22 @@ npt_id3d11devicecontext_default_DSGetShaderResources(void *self, UINT StartSlot,
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11ShaderResourceView);
         else
             ppShaderResourceViews[_i] = NULL;
+        if (_refs[_ref_i].id && !ppShaderResourceViews[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppShaderResourceViews; _i++) {
+            if (ppShaderResourceViews[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppShaderResourceViews[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppShaderResourceViews[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1523,6 +1964,7 @@ npt_id3d11devicecontext_default_DSGetShader(void *self, ID3D11DomainShader ** pp
     if (ppDomainShader)
         ppDomainShader = (ID3D11DomainShader **)&_raw_ppDomainShader;
     npt_call_ID3D11DeviceContext_DSGetShader(npt_com_self_ring(self),npt_com_self_id(self),ppDomainShader,ppClassInstances,pNumClassInstances,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1532,6 +1974,8 @@ npt_id3d11devicecontext_default_DSGetShader(void *self, ID3D11DomainShader ** pp
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11DomainShader);
         else
             *_orig_ppDomainShader = NULL;
+        if (_refs[_ref_i].id && !*_orig_ppDomainShader)
+            _wrap_oom = true;
     }
     _ref_i++;
     for (UINT _i = 0; _i < _cap_ppClassInstances; _i++, _ref_i++) {
@@ -1540,9 +1984,29 @@ npt_id3d11devicecontext_default_DSGetShader(void *self, ID3D11DomainShader ** pp
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11ClassInstance);
         else
             ppClassInstances[_i] = NULL;
+        if (_refs[_ref_i].id && !ppClassInstances[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppDomainShader) {
+            if (*_orig_ppDomainShader) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppDomainShader;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppDomainShader = NULL;
+        }
+        for (UINT _i = 0; _i < _cap_ppClassInstances; _i++) {
+            if (ppClassInstances[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppClassInstances[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppClassInstances[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1564,6 +2028,7 @@ npt_id3d11devicecontext_default_DSGetSamplers(void *self, UINT StartSlot, UINT N
         return;
     }
     npt_call_ID3D11DeviceContext_DSGetSamplers(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumSamplers,ppSamplers,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1573,9 +2038,22 @@ npt_id3d11devicecontext_default_DSGetSamplers(void *self, UINT StartSlot, UINT N
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11SamplerState);
         else
             ppSamplers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppSamplers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppSamplers; _i++) {
+            if (ppSamplers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppSamplers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppSamplers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1597,6 +2075,7 @@ npt_id3d11devicecontext_default_DSGetConstantBuffers(void *self, UINT StartSlot,
         return;
     }
     npt_call_ID3D11DeviceContext_DSGetConstantBuffers(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumBuffers,ppConstantBuffers,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1606,9 +2085,22 @@ npt_id3d11devicecontext_default_DSGetConstantBuffers(void *self, UINT StartSlot,
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             ppConstantBuffers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppConstantBuffers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppConstantBuffers; _i++) {
+            if (ppConstantBuffers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppConstantBuffers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppConstantBuffers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1630,6 +2122,7 @@ npt_id3d11devicecontext_default_CSGetShaderResources(void *self, UINT StartSlot,
         return;
     }
     npt_call_ID3D11DeviceContext_CSGetShaderResources(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumViews,ppShaderResourceViews,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1639,9 +2132,22 @@ npt_id3d11devicecontext_default_CSGetShaderResources(void *self, UINT StartSlot,
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11ShaderResourceView);
         else
             ppShaderResourceViews[_i] = NULL;
+        if (_refs[_ref_i].id && !ppShaderResourceViews[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppShaderResourceViews; _i++) {
+            if (ppShaderResourceViews[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppShaderResourceViews[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppShaderResourceViews[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1663,6 +2169,7 @@ npt_id3d11devicecontext_default_CSGetUnorderedAccessViews(void *self, UINT Start
         return;
     }
     npt_call_ID3D11DeviceContext_CSGetUnorderedAccessViews(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumUAVs,ppUnorderedAccessViews,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1672,9 +2179,22 @@ npt_id3d11devicecontext_default_CSGetUnorderedAccessViews(void *self, UINT Start
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11UnorderedAccessView);
         else
             ppUnorderedAccessViews[_i] = NULL;
+        if (_refs[_ref_i].id && !ppUnorderedAccessViews[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppUnorderedAccessViews; _i++) {
+            if (ppUnorderedAccessViews[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppUnorderedAccessViews[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppUnorderedAccessViews[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1706,6 +2226,7 @@ npt_id3d11devicecontext_default_CSGetShader(void *self, ID3D11ComputeShader ** p
     if (ppComputeShader)
         ppComputeShader = (ID3D11ComputeShader **)&_raw_ppComputeShader;
     npt_call_ID3D11DeviceContext_CSGetShader(npt_com_self_ring(self),npt_com_self_id(self),ppComputeShader,ppClassInstances,pNumClassInstances,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1715,6 +2236,8 @@ npt_id3d11devicecontext_default_CSGetShader(void *self, ID3D11ComputeShader ** p
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11ComputeShader);
         else
             *_orig_ppComputeShader = NULL;
+        if (_refs[_ref_i].id && !*_orig_ppComputeShader)
+            _wrap_oom = true;
     }
     _ref_i++;
     for (UINT _i = 0; _i < _cap_ppClassInstances; _i++, _ref_i++) {
@@ -1723,9 +2246,29 @@ npt_id3d11devicecontext_default_CSGetShader(void *self, ID3D11ComputeShader ** p
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11ClassInstance);
         else
             ppClassInstances[_i] = NULL;
+        if (_refs[_ref_i].id && !ppClassInstances[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppComputeShader) {
+            if (*_orig_ppComputeShader) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppComputeShader;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppComputeShader = NULL;
+        }
+        for (UINT _i = 0; _i < _cap_ppClassInstances; _i++) {
+            if (ppClassInstances[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppClassInstances[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppClassInstances[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1747,6 +2290,7 @@ npt_id3d11devicecontext_default_CSGetSamplers(void *self, UINT StartSlot, UINT N
         return;
     }
     npt_call_ID3D11DeviceContext_CSGetSamplers(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumSamplers,ppSamplers,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1756,9 +2300,22 @@ npt_id3d11devicecontext_default_CSGetSamplers(void *self, UINT StartSlot, UINT N
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11SamplerState);
         else
             ppSamplers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppSamplers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppSamplers; _i++) {
+            if (ppSamplers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppSamplers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppSamplers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1780,6 +2337,7 @@ npt_id3d11devicecontext_default_CSGetConstantBuffers(void *self, UINT StartSlot,
         return;
     }
     npt_call_ID3D11DeviceContext_CSGetConstantBuffers(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumBuffers,ppConstantBuffers,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1789,9 +2347,22 @@ npt_id3d11devicecontext_default_CSGetConstantBuffers(void *self, UINT StartSlot,
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             ppConstantBuffers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppConstantBuffers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppConstantBuffers; _i++) {
+            if (ppConstantBuffers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppConstantBuffers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppConstantBuffers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1834,6 +2405,7 @@ npt_id3d11devicecontext_default_FinishCommandList(void *self, BOOL RestoreDeferr
     if (ppCommandList)
         ppCommandList = (ID3D11CommandList **)&_raw_ppCommandList;
     npt_async_ID3D11DeviceContext_FinishCommandList(npt_com_self_ring(self),npt_com_self_id(self),RestoreDeferredContextState,ppCommandList);
+    bool _wrap_oom = false;
     if (_orig_ppCommandList) {
         if (_raw_ppCommandList)
             *_orig_ppCommandList = (ID3D11CommandList *)npt_com_get_or_wrap(
@@ -1843,6 +2415,21 @@ npt_id3d11devicecontext_default_FinishCommandList(void *self, BOOL RestoreDeferr
                 (struct npt_com_base *)self);
         else
             *_orig_ppCommandList = NULL;
+        if (_raw_ppCommandList && !*_orig_ppCommandList) {
+            npt_com_send_release(npt_com_self_device(self), (uint64_t)(uintptr_t)_raw_ppCommandList);
+            _wrap_oom = true;
+        }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppCommandList) {
+            if (*_orig_ppCommandList) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppCommandList;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppCommandList = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the
@@ -1961,6 +2548,7 @@ npt_id3d11devicecontext1_default_VSGetConstantBuffers1(void *self, UINT StartSlo
         return;
     }
     npt_call_ID3D11DeviceContext1_VSGetConstantBuffers1(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumBuffers,ppConstantBuffers,pFirstConstant,pNumConstants,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -1970,9 +2558,22 @@ npt_id3d11devicecontext1_default_VSGetConstantBuffers1(void *self, UINT StartSlo
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             ppConstantBuffers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppConstantBuffers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppConstantBuffers; _i++) {
+            if (ppConstantBuffers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppConstantBuffers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppConstantBuffers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -1994,6 +2595,7 @@ npt_id3d11devicecontext1_default_HSGetConstantBuffers1(void *self, UINT StartSlo
         return;
     }
     npt_call_ID3D11DeviceContext1_HSGetConstantBuffers1(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumBuffers,ppConstantBuffers,pFirstConstant,pNumConstants,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -2003,9 +2605,22 @@ npt_id3d11devicecontext1_default_HSGetConstantBuffers1(void *self, UINT StartSlo
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             ppConstantBuffers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppConstantBuffers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppConstantBuffers; _i++) {
+            if (ppConstantBuffers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppConstantBuffers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppConstantBuffers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -2027,6 +2642,7 @@ npt_id3d11devicecontext1_default_DSGetConstantBuffers1(void *self, UINT StartSlo
         return;
     }
     npt_call_ID3D11DeviceContext1_DSGetConstantBuffers1(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumBuffers,ppConstantBuffers,pFirstConstant,pNumConstants,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -2036,9 +2652,22 @@ npt_id3d11devicecontext1_default_DSGetConstantBuffers1(void *self, UINT StartSlo
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             ppConstantBuffers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppConstantBuffers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppConstantBuffers; _i++) {
+            if (ppConstantBuffers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppConstantBuffers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppConstantBuffers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -2060,6 +2689,7 @@ npt_id3d11devicecontext1_default_GSGetConstantBuffers1(void *self, UINT StartSlo
         return;
     }
     npt_call_ID3D11DeviceContext1_GSGetConstantBuffers1(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumBuffers,ppConstantBuffers,pFirstConstant,pNumConstants,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -2069,9 +2699,22 @@ npt_id3d11devicecontext1_default_GSGetConstantBuffers1(void *self, UINT StartSlo
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             ppConstantBuffers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppConstantBuffers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppConstantBuffers; _i++) {
+            if (ppConstantBuffers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppConstantBuffers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppConstantBuffers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -2093,6 +2736,7 @@ npt_id3d11devicecontext1_default_PSGetConstantBuffers1(void *self, UINT StartSlo
         return;
     }
     npt_call_ID3D11DeviceContext1_PSGetConstantBuffers1(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumBuffers,ppConstantBuffers,pFirstConstant,pNumConstants,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -2102,9 +2746,22 @@ npt_id3d11devicecontext1_default_PSGetConstantBuffers1(void *self, UINT StartSlo
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             ppConstantBuffers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppConstantBuffers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppConstantBuffers; _i++) {
+            if (ppConstantBuffers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppConstantBuffers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppConstantBuffers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -2126,6 +2783,7 @@ npt_id3d11devicecontext1_default_CSGetConstantBuffers1(void *self, UINT StartSlo
         return;
     }
     npt_call_ID3D11DeviceContext1_CSGetConstantBuffers1(npt_com_self_ring(self),npt_com_self_id(self),StartSlot,NumBuffers,ppConstantBuffers,pFirstConstant,pNumConstants,_refs,_ref_cap);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -2135,9 +2793,22 @@ npt_id3d11devicecontext1_default_CSGetConstantBuffers1(void *self, UINT StartSlo
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11Buffer);
         else
             ppConstantBuffers[_i] = NULL;
+        if (_refs[_ref_i].id && !ppConstantBuffers[_i])
+            _wrap_oom = true;
     }
     if (_refs != _refs_stack)
         free(_refs);
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < _cap_ppConstantBuffers; _i++) {
+            if (ppConstantBuffers[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppConstantBuffers[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppConstantBuffers[_i] = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE
@@ -2154,6 +2825,7 @@ npt_id3d11devicecontext1_default_SwapDeviceContextState(void *self, ID3DDeviceCo
     if (ppPreviousState)
         ppPreviousState = (ID3DDeviceContextState **)&_raw_ppPreviousState;
     npt_call_ID3D11DeviceContext1_SwapDeviceContextState(npt_com_self_ring(self),npt_com_self_id(self),pState,ppPreviousState,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -2163,8 +2835,21 @@ npt_id3d11devicecontext1_default_SwapDeviceContextState(void *self, ID3DDeviceCo
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3DDeviceContextState);
         else
             *_orig_ppPreviousState = NULL;
+        if (_refs[_ref_i].id && !*_orig_ppPreviousState)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppPreviousState) {
+            if (*_orig_ppPreviousState) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppPreviousState;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppPreviousState = NULL;
+        }
+        return;
+    }
 }
 
 void NPT_STDMETHODCALLTYPE

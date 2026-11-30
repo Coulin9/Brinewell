@@ -53,7 +53,7 @@ npt_sizeof_ID3D11VideoContext_DecoderBeginFrame(const ID3D11VideoDecoder * pDeco
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_DecoderBeginFrame(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_DecoderBeginFrame_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                 uint32_t cmd_flags,
                                                 npt_object_id object_id,
                                                 ID3D11VideoDecoder * pDecoder,
@@ -61,7 +61,6 @@ npt_encode_ID3D11VideoContext_DecoderBeginFrame(struct npt_cs_encoder *enc,
                                                 UINT ContentKeySize,
                                                 const void * pContentKey)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_DecoderBeginFrame(pDecoder,pView,ContentKeySize,pContentKey);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_DecoderBeginFrame),
@@ -79,6 +78,23 @@ npt_encode_ID3D11VideoContext_DecoderBeginFrame(struct npt_cs_encoder *enc,
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_DecoderBeginFrame(struct npt_cs_encoder *enc,
+                                                uint32_t cmd_flags,
+                                                npt_object_id object_id,
+                                                ID3D11VideoDecoder * pDecoder,
+                                                ID3D11VideoDecoderOutputView * pView,
+                                                UINT ContentKeySize,
+                                                const void * pContentKey)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_DecoderBeginFrame(pDecoder,pView,ContentKeySize,pContentKey);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_DecoderBeginFrame_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDecoder, pView, ContentKeySize, pContentKey);
 }
 
 static inline size_t
@@ -133,23 +149,41 @@ npt_submit_ID3D11VideoContext_DecoderBeginFrame(struct npt_ring *ring,
                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_DecoderBeginFrame(pDecoder,pView,ContentKeySize,pContentKey);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_DecoderBeginFrame_reply(pDecoder,pView,ContentKeySize,pContentKey)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_DecoderBeginFrame(enc, cmd_flags, object_id, pDecoder, pView, ContentKeySize, pContentKey);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_DecoderBeginFrame(pDecoder,pView,ContentKeySize,pContentKey);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_DecoderBeginFrame_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDecoder, pView, ContentKeySize, pContentKey);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_DecoderBeginFrame: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -209,12 +243,11 @@ npt_sizeof_ID3D11VideoContext_DecoderEndFrame(const ID3D11VideoDecoder * pDecode
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_DecoderEndFrame(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_DecoderEndFrame_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                               uint32_t cmd_flags,
                                               npt_object_id object_id,
                                               ID3D11VideoDecoder * pDecoder)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_DecoderEndFrame(pDecoder);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_DecoderEndFrame),
@@ -224,6 +257,20 @@ npt_encode_ID3D11VideoContext_DecoderEndFrame(struct npt_cs_encoder *enc,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_com_handle(enc, npt_object_get_id(pDecoder));
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_DecoderEndFrame(struct npt_cs_encoder *enc,
+                                              uint32_t cmd_flags,
+                                              npt_object_id object_id,
+                                              ID3D11VideoDecoder * pDecoder)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_DecoderEndFrame(pDecoder);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_DecoderEndFrame_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDecoder);
 }
 
 static inline size_t
@@ -272,23 +319,41 @@ npt_submit_ID3D11VideoContext_DecoderEndFrame(struct npt_ring *ring,
                                               struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_DecoderEndFrame(pDecoder);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_DecoderEndFrame_reply(pDecoder)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_DecoderEndFrame(enc, cmd_flags, object_id, pDecoder);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_DecoderEndFrame(pDecoder);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_DecoderEndFrame_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDecoder);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_DecoderEndFrame: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -348,14 +413,13 @@ npt_sizeof_ID3D11VideoContext_SubmitDecoderBuffers(const ID3D11VideoDecoder * pD
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_SubmitDecoderBuffers(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_SubmitDecoderBuffers_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                    uint32_t cmd_flags,
                                                    npt_object_id object_id,
                                                    ID3D11VideoDecoder * pDecoder,
                                                    UINT NumBuffers,
                                                    const D3D11_VIDEO_DECODER_BUFFER_DESC * pBufferDesc)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_SubmitDecoderBuffers(pDecoder,NumBuffers,pBufferDesc);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_SubmitDecoderBuffers),
@@ -373,6 +437,22 @@ npt_encode_ID3D11VideoContext_SubmitDecoderBuffers(struct npt_cs_encoder *enc,
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_SubmitDecoderBuffers(struct npt_cs_encoder *enc,
+                                                   uint32_t cmd_flags,
+                                                   npt_object_id object_id,
+                                                   ID3D11VideoDecoder * pDecoder,
+                                                   UINT NumBuffers,
+                                                   const D3D11_VIDEO_DECODER_BUFFER_DESC * pBufferDesc)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_SubmitDecoderBuffers(pDecoder,NumBuffers,pBufferDesc);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_SubmitDecoderBuffers_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDecoder, NumBuffers, pBufferDesc);
 }
 
 static inline size_t
@@ -425,23 +505,41 @@ npt_submit_ID3D11VideoContext_SubmitDecoderBuffers(struct npt_ring *ring,
                                                    struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_SubmitDecoderBuffers(pDecoder,NumBuffers,pBufferDesc);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_SubmitDecoderBuffers_reply(pDecoder,NumBuffers,pBufferDesc)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_SubmitDecoderBuffers(enc, cmd_flags, object_id, pDecoder, NumBuffers, pBufferDesc);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_SubmitDecoderBuffers(pDecoder,NumBuffers,pBufferDesc);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_SubmitDecoderBuffers_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDecoder, NumBuffers, pBufferDesc);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_SubmitDecoderBuffers: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -503,13 +601,12 @@ npt_sizeof_ID3D11VideoContext_DecoderExtension(const ID3D11VideoDecoder * pDecod
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_DecoderExtension(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_DecoderExtension_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                uint32_t cmd_flags,
                                                npt_object_id object_id,
                                                ID3D11VideoDecoder * pDecoder,
                                                const D3D11_VIDEO_DECODER_EXTENSION * pExtensionData)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_DecoderExtension(pDecoder,pExtensionData);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_DecoderExtension),
@@ -521,6 +618,21 @@ npt_encode_ID3D11VideoContext_DecoderExtension(struct npt_cs_encoder *enc,
     npt_encode_com_handle(enc, npt_object_get_id(pDecoder));
     if (npt_encode_simple_pointer(enc, pExtensionData))
         npt_encode_D3D11_VIDEO_DECODER_EXTENSION(enc, pExtensionData);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_DecoderExtension(struct npt_cs_encoder *enc,
+                                               uint32_t cmd_flags,
+                                               npt_object_id object_id,
+                                               ID3D11VideoDecoder * pDecoder,
+                                               const D3D11_VIDEO_DECODER_EXTENSION * pExtensionData)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_DecoderExtension(pDecoder,pExtensionData);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_DecoderExtension_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDecoder, pExtensionData);
 }
 
 static inline size_t
@@ -571,23 +683,41 @@ npt_submit_ID3D11VideoContext_DecoderExtension(struct npt_ring *ring,
                                                struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_DecoderExtension(pDecoder,pExtensionData);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_DecoderExtension_reply(pDecoder,pExtensionData)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_DecoderExtension(enc, cmd_flags, object_id, pDecoder, pExtensionData);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_DecoderExtension(pDecoder,pExtensionData);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_DecoderExtension_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDecoder, pExtensionData);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_DecoderExtension: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -648,14 +778,13 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputTargetRect(const ID3D11Vide
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetOutputTargetRect(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetOutputTargetRect_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                 uint32_t cmd_flags,
                                                                 npt_object_id object_id,
                                                                 ID3D11VideoProcessor * pVideoProcessor,
                                                                 BOOL Enable,
                                                                 const RECT * pRect)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputTargetRect(pVideoProcessor,Enable,pRect);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetOutputTargetRect),
@@ -668,6 +797,22 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetOutputTargetRect(struct npt_cs_en
     npt_encode_BOOL(enc, &Enable);
     if (npt_encode_simple_pointer(enc, pRect))
         npt_encode_RECT(enc, pRect);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetOutputTargetRect(struct npt_cs_encoder *enc,
+                                                                uint32_t cmd_flags,
+                                                                npt_object_id object_id,
+                                                                ID3D11VideoProcessor * pVideoProcessor,
+                                                                BOOL Enable,
+                                                                const RECT * pRect)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputTargetRect(pVideoProcessor,Enable,pRect);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetOutputTargetRect_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, Enable, pRect);
 }
 
 static inline size_t
@@ -695,23 +840,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetOutputTargetRect(struct npt_ring 
                                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputTargetRect(pVideoProcessor,Enable,pRect);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputTargetRect_reply(pVideoProcessor,Enable,pRect)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetOutputTargetRect(enc, cmd_flags, object_id, pVideoProcessor, Enable, pRect);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputTargetRect(pVideoProcessor,Enable,pRect);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetOutputTargetRect_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, Enable, pRect);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetOutputTargetRect: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -769,14 +932,13 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(const ID3D1
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                      uint32_t cmd_flags,
                                                                      npt_object_id object_id,
                                                                      ID3D11VideoProcessor * pVideoProcessor,
                                                                      BOOL YCbCr,
                                                                      const D3D11_VIDEO_COLOR * pColor)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(pVideoProcessor,YCbCr,pColor);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor),
@@ -789,6 +951,22 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(struct npt_
     npt_encode_BOOL(enc, &YCbCr);
     if (npt_encode_simple_pointer(enc, pColor))
         npt_encode_D3D11_VIDEO_COLOR(enc, pColor);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(struct npt_cs_encoder *enc,
+                                                                     uint32_t cmd_flags,
+                                                                     npt_object_id object_id,
+                                                                     ID3D11VideoProcessor * pVideoProcessor,
+                                                                     BOOL YCbCr,
+                                                                     const D3D11_VIDEO_COLOR * pColor)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(pVideoProcessor,YCbCr,pColor);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, YCbCr, pColor);
 }
 
 static inline size_t
@@ -816,23 +994,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(struct npt_
                                                                      struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(pVideoProcessor,YCbCr,pColor);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor_reply(pVideoProcessor,YCbCr,pColor)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(enc, cmd_flags, object_id, pVideoProcessor, YCbCr, pColor);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(pVideoProcessor,YCbCr,pColor);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, YCbCr, pColor);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -888,13 +1084,12 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputColorSpace(const ID3D11Vide
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetOutputColorSpace(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetOutputColorSpace_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                 uint32_t cmd_flags,
                                                                 npt_object_id object_id,
                                                                 ID3D11VideoProcessor * pVideoProcessor,
                                                                 const D3D11_VIDEO_PROCESSOR_COLOR_SPACE * pColorSpace)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputColorSpace(pVideoProcessor,pColorSpace);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetOutputColorSpace),
@@ -906,6 +1101,21 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetOutputColorSpace(struct npt_cs_en
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
     if (npt_encode_simple_pointer(enc, pColorSpace))
         npt_encode_D3D11_VIDEO_PROCESSOR_COLOR_SPACE(enc, pColorSpace);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetOutputColorSpace(struct npt_cs_encoder *enc,
+                                                                uint32_t cmd_flags,
+                                                                npt_object_id object_id,
+                                                                ID3D11VideoProcessor * pVideoProcessor,
+                                                                const D3D11_VIDEO_PROCESSOR_COLOR_SPACE * pColorSpace)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputColorSpace(pVideoProcessor,pColorSpace);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetOutputColorSpace_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, pColorSpace);
 }
 
 static inline size_t
@@ -931,23 +1141,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetOutputColorSpace(struct npt_ring 
                                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputColorSpace(pVideoProcessor,pColorSpace);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputColorSpace_reply(pVideoProcessor,pColorSpace)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetOutputColorSpace(enc, cmd_flags, object_id, pVideoProcessor, pColorSpace);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputColorSpace(pVideoProcessor,pColorSpace);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetOutputColorSpace_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, pColorSpace);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetOutputColorSpace: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1001,14 +1229,13 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode(const ID3D11V
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                    uint32_t cmd_flags,
                                                                    npt_object_id object_id,
                                                                    ID3D11VideoProcessor * pVideoProcessor,
                                                                    D3D11_VIDEO_PROCESSOR_ALPHA_FILL_MODE AlphaFillMode,
                                                                    UINT StreamIndex)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode(pVideoProcessor,AlphaFillMode,StreamIndex);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode),
@@ -1020,6 +1247,22 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode(struct npt_cs
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
     npt_encode_D3D11_VIDEO_PROCESSOR_ALPHA_FILL_MODE(enc, &AlphaFillMode);
     npt_encode_UINT(enc, &StreamIndex);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode(struct npt_cs_encoder *enc,
+                                                                   uint32_t cmd_flags,
+                                                                   npt_object_id object_id,
+                                                                   ID3D11VideoProcessor * pVideoProcessor,
+                                                                   D3D11_VIDEO_PROCESSOR_ALPHA_FILL_MODE AlphaFillMode,
+                                                                   UINT StreamIndex)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode(pVideoProcessor,AlphaFillMode,StreamIndex);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, AlphaFillMode, StreamIndex);
 }
 
 static inline size_t
@@ -1047,23 +1290,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode(struct npt_ri
                                                                    struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode(pVideoProcessor,AlphaFillMode,StreamIndex);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode_reply(pVideoProcessor,AlphaFillMode,StreamIndex)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode(enc, cmd_flags, object_id, pVideoProcessor, AlphaFillMode, StreamIndex);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode(pVideoProcessor,AlphaFillMode,StreamIndex);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, AlphaFillMode, StreamIndex);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetOutputAlphaFillMode: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1119,14 +1380,13 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputConstriction(const ID3D11Vi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetOutputConstriction(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetOutputConstriction_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                   uint32_t cmd_flags,
                                                                   npt_object_id object_id,
                                                                   ID3D11VideoProcessor * pVideoProcessor,
                                                                   BOOL Enable,
                                                                   SIZE Size)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputConstriction(pVideoProcessor,Enable,Size);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetOutputConstriction),
@@ -1138,6 +1398,22 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetOutputConstriction(struct npt_cs_
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
     npt_encode_BOOL(enc, &Enable);
     npt_encode_SIZE(enc, &Size);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetOutputConstriction(struct npt_cs_encoder *enc,
+                                                                  uint32_t cmd_flags,
+                                                                  npt_object_id object_id,
+                                                                  ID3D11VideoProcessor * pVideoProcessor,
+                                                                  BOOL Enable,
+                                                                  SIZE Size)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputConstriction(pVideoProcessor,Enable,Size);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetOutputConstriction_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, Enable, Size);
 }
 
 static inline size_t
@@ -1165,23 +1441,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetOutputConstriction(struct npt_rin
                                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputConstriction(pVideoProcessor,Enable,Size);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputConstriction_reply(pVideoProcessor,Enable,Size)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetOutputConstriction(enc, cmd_flags, object_id, pVideoProcessor, Enable, Size);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputConstriction(pVideoProcessor,Enable,Size);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetOutputConstriction_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, Enable, Size);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetOutputConstriction: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1235,13 +1529,12 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputStereoMode(const ID3D11Vide
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetOutputStereoMode(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetOutputStereoMode_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                 uint32_t cmd_flags,
                                                                 npt_object_id object_id,
                                                                 ID3D11VideoProcessor * pVideoProcessor,
                                                                 BOOL Enable)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputStereoMode(pVideoProcessor,Enable);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetOutputStereoMode),
@@ -1252,6 +1545,21 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetOutputStereoMode(struct npt_cs_en
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
     npt_encode_BOOL(enc, &Enable);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetOutputStereoMode(struct npt_cs_encoder *enc,
+                                                                uint32_t cmd_flags,
+                                                                npt_object_id object_id,
+                                                                ID3D11VideoProcessor * pVideoProcessor,
+                                                                BOOL Enable)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputStereoMode(pVideoProcessor,Enable);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetOutputStereoMode_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, Enable);
 }
 
 static inline size_t
@@ -1277,23 +1585,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetOutputStereoMode(struct npt_ring 
                                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputStereoMode(pVideoProcessor,Enable);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputStereoMode_reply(pVideoProcessor,Enable)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetOutputStereoMode(enc, cmd_flags, object_id, pVideoProcessor, Enable);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputStereoMode(pVideoProcessor,Enable);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetOutputStereoMode_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, Enable);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetOutputStereoMode: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1353,7 +1679,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputExtension(const ID3D11Video
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetOutputExtension(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetOutputExtension_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                uint32_t cmd_flags,
                                                                npt_object_id object_id,
                                                                ID3D11VideoProcessor * pVideoProcessor,
@@ -1361,7 +1687,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetOutputExtension(struct npt_cs_enc
                                                                UINT DataSize,
                                                                void * pData)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputExtension(pVideoProcessor,pExtensionGuid,DataSize,pData);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetOutputExtension),
@@ -1376,6 +1701,23 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetOutputExtension(struct npt_cs_enc
     npt_encode_UINT(enc, &DataSize);
     /* ERROR: pData (void) is not serializable */
     return;
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetOutputExtension(struct npt_cs_encoder *enc,
+                                                               uint32_t cmd_flags,
+                                                               npt_object_id object_id,
+                                                               ID3D11VideoProcessor * pVideoProcessor,
+                                                               const GUID * pExtensionGuid,
+                                                               UINT DataSize,
+                                                               void * pData)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputExtension(pVideoProcessor,pExtensionGuid,DataSize,pData);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetOutputExtension_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, pExtensionGuid, DataSize, pData);
 }
 
 static inline size_t
@@ -1430,23 +1772,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetOutputExtension(struct npt_ring *
                                                                struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputExtension(pVideoProcessor,pExtensionGuid,DataSize,pData);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputExtension_reply(pVideoProcessor,pExtensionGuid,DataSize,pData)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetOutputExtension(enc, cmd_flags, object_id, pVideoProcessor, pExtensionGuid, DataSize, pData);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetOutputExtension(pVideoProcessor,pExtensionGuid,DataSize,pData);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetOutputExtension_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, pExtensionGuid, DataSize, pData);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetOutputExtension: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1509,14 +1869,13 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputTargetRect(const ID3D11Vide
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetOutputTargetRect(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetOutputTargetRect_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                 uint32_t cmd_flags,
                                                                 npt_object_id object_id,
                                                                 ID3D11VideoProcessor * pVideoProcessor,
                                                                 BOOL * Enabled,
                                                                 RECT * pRect)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputTargetRect(pVideoProcessor,Enabled,pRect);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetOutputTargetRect),
@@ -1528,6 +1887,22 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetOutputTargetRect(struct npt_cs_en
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
 /* skip Enabled (output only) */
 /* skip pRect (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetOutputTargetRect(struct npt_cs_encoder *enc,
+                                                                uint32_t cmd_flags,
+                                                                npt_object_id object_id,
+                                                                ID3D11VideoProcessor * pVideoProcessor,
+                                                                BOOL * Enabled,
+                                                                RECT * pRect)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputTargetRect(pVideoProcessor,Enabled,pRect);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetOutputTargetRect_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, Enabled, pRect);
 }
 
 static inline size_t
@@ -1589,23 +1964,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetOutputTargetRect(struct npt_ring 
                                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputTargetRect(pVideoProcessor,Enabled,pRect);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputTargetRect_reply(pVideoProcessor,Enabled,pRect)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetOutputTargetRect(enc, cmd_flags, object_id, pVideoProcessor, Enabled, pRect);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputTargetRect(pVideoProcessor,Enabled,pRect);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetOutputTargetRect_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, Enabled, pRect);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetOutputTargetRect: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1662,14 +2055,13 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor(const ID3D1
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                      uint32_t cmd_flags,
                                                                      npt_object_id object_id,
                                                                      ID3D11VideoProcessor * pVideoProcessor,
                                                                      BOOL * pYCbCr,
                                                                      D3D11_VIDEO_COLOR * pColor)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor(pVideoProcessor,pYCbCr,pColor);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor),
@@ -1681,6 +2073,22 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor(struct npt_
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
 /* skip pYCbCr (output only) */
 /* skip pColor (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor(struct npt_cs_encoder *enc,
+                                                                     uint32_t cmd_flags,
+                                                                     npt_object_id object_id,
+                                                                     ID3D11VideoProcessor * pVideoProcessor,
+                                                                     BOOL * pYCbCr,
+                                                                     D3D11_VIDEO_COLOR * pColor)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor(pVideoProcessor,pYCbCr,pColor);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, pYCbCr, pColor);
 }
 
 static inline size_t
@@ -1742,23 +2150,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor(struct npt_
                                                                      struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor(pVideoProcessor,pYCbCr,pColor);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor_reply(pVideoProcessor,pYCbCr,pColor)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor(enc, cmd_flags, object_id, pVideoProcessor, pYCbCr, pColor);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor(pVideoProcessor,pYCbCr,pColor);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, pYCbCr, pColor);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetOutputBackgroundColor: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1813,13 +2239,12 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputColorSpace(const ID3D11Vide
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetOutputColorSpace(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetOutputColorSpace_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                 uint32_t cmd_flags,
                                                                 npt_object_id object_id,
                                                                 ID3D11VideoProcessor * pVideoProcessor,
                                                                 D3D11_VIDEO_PROCESSOR_COLOR_SPACE * pColorSpace)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputColorSpace(pVideoProcessor,pColorSpace);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetOutputColorSpace),
@@ -1830,6 +2255,21 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetOutputColorSpace(struct npt_cs_en
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
 /* skip pColorSpace (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetOutputColorSpace(struct npt_cs_encoder *enc,
+                                                                uint32_t cmd_flags,
+                                                                npt_object_id object_id,
+                                                                ID3D11VideoProcessor * pVideoProcessor,
+                                                                D3D11_VIDEO_PROCESSOR_COLOR_SPACE * pColorSpace)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputColorSpace(pVideoProcessor,pColorSpace);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetOutputColorSpace_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, pColorSpace);
 }
 
 static inline size_t
@@ -1883,23 +2323,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetOutputColorSpace(struct npt_ring 
                                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputColorSpace(pVideoProcessor,pColorSpace);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputColorSpace_reply(pVideoProcessor,pColorSpace)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetOutputColorSpace(enc, cmd_flags, object_id, pVideoProcessor, pColorSpace);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputColorSpace(pVideoProcessor,pColorSpace);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetOutputColorSpace_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, pColorSpace);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetOutputColorSpace: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1954,14 +2412,13 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode(const ID3D11V
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                    uint32_t cmd_flags,
                                                                    npt_object_id object_id,
                                                                    ID3D11VideoProcessor * pVideoProcessor,
                                                                    D3D11_VIDEO_PROCESSOR_ALPHA_FILL_MODE * pAlphaFillMode,
                                                                    UINT * pStreamIndex)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode(pVideoProcessor,pAlphaFillMode,pStreamIndex);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode),
@@ -1973,6 +2430,22 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode(struct npt_cs
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
 /* skip pAlphaFillMode (output only) */
 /* skip pStreamIndex (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode(struct npt_cs_encoder *enc,
+                                                                   uint32_t cmd_flags,
+                                                                   npt_object_id object_id,
+                                                                   ID3D11VideoProcessor * pVideoProcessor,
+                                                                   D3D11_VIDEO_PROCESSOR_ALPHA_FILL_MODE * pAlphaFillMode,
+                                                                   UINT * pStreamIndex)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode(pVideoProcessor,pAlphaFillMode,pStreamIndex);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, pAlphaFillMode, pStreamIndex);
 }
 
 static inline size_t
@@ -2034,23 +2507,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode(struct npt_ri
                                                                    struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode(pVideoProcessor,pAlphaFillMode,pStreamIndex);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode_reply(pVideoProcessor,pAlphaFillMode,pStreamIndex)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode(enc, cmd_flags, object_id, pVideoProcessor, pAlphaFillMode, pStreamIndex);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode(pVideoProcessor,pAlphaFillMode,pStreamIndex);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, pAlphaFillMode, pStreamIndex);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetOutputAlphaFillMode: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -2107,14 +2598,13 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputConstriction(const ID3D11Vi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetOutputConstriction(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetOutputConstriction_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                   uint32_t cmd_flags,
                                                                   npt_object_id object_id,
                                                                   ID3D11VideoProcessor * pVideoProcessor,
                                                                   BOOL * pEnabled,
                                                                   SIZE * pSize)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputConstriction(pVideoProcessor,pEnabled,pSize);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetOutputConstriction),
@@ -2126,6 +2616,22 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetOutputConstriction(struct npt_cs_
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
 /* skip pEnabled (output only) */
 /* skip pSize (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetOutputConstriction(struct npt_cs_encoder *enc,
+                                                                  uint32_t cmd_flags,
+                                                                  npt_object_id object_id,
+                                                                  ID3D11VideoProcessor * pVideoProcessor,
+                                                                  BOOL * pEnabled,
+                                                                  SIZE * pSize)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputConstriction(pVideoProcessor,pEnabled,pSize);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetOutputConstriction_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, pEnabled, pSize);
 }
 
 static inline size_t
@@ -2187,23 +2693,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetOutputConstriction(struct npt_rin
                                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputConstriction(pVideoProcessor,pEnabled,pSize);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputConstriction_reply(pVideoProcessor,pEnabled,pSize)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetOutputConstriction(enc, cmd_flags, object_id, pVideoProcessor, pEnabled, pSize);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputConstriction(pVideoProcessor,pEnabled,pSize);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetOutputConstriction_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, pEnabled, pSize);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetOutputConstriction: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -2258,13 +2782,12 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputStereoMode(const ID3D11Vide
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetOutputStereoMode(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetOutputStereoMode_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                 uint32_t cmd_flags,
                                                                 npt_object_id object_id,
                                                                 ID3D11VideoProcessor * pVideoProcessor,
                                                                 BOOL * pEnabled)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputStereoMode(pVideoProcessor,pEnabled);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetOutputStereoMode),
@@ -2275,6 +2798,21 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetOutputStereoMode(struct npt_cs_en
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
 /* skip pEnabled (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetOutputStereoMode(struct npt_cs_encoder *enc,
+                                                                uint32_t cmd_flags,
+                                                                npt_object_id object_id,
+                                                                ID3D11VideoProcessor * pVideoProcessor,
+                                                                BOOL * pEnabled)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputStereoMode(pVideoProcessor,pEnabled);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetOutputStereoMode_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, pEnabled);
 }
 
 static inline size_t
@@ -2328,23 +2866,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetOutputStereoMode(struct npt_ring 
                                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputStereoMode(pVideoProcessor,pEnabled);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputStereoMode_reply(pVideoProcessor,pEnabled)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetOutputStereoMode(enc, cmd_flags, object_id, pVideoProcessor, pEnabled);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputStereoMode(pVideoProcessor,pEnabled);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetOutputStereoMode_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, pEnabled);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetOutputStereoMode: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -2404,7 +2960,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputExtension(const ID3D11Video
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetOutputExtension(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetOutputExtension_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                uint32_t cmd_flags,
                                                                npt_object_id object_id,
                                                                ID3D11VideoProcessor * pVideoProcessor,
@@ -2412,7 +2968,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetOutputExtension(struct npt_cs_enc
                                                                UINT DataSize,
                                                                void * pData)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputExtension(pVideoProcessor,pExtensionGuid,DataSize,pData);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetOutputExtension),
@@ -2426,6 +2981,23 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetOutputExtension(struct npt_cs_enc
         npt_encode_GUID(enc, pExtensionGuid);
     npt_encode_UINT(enc, &DataSize);
 /* skip pData (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetOutputExtension(struct npt_cs_encoder *enc,
+                                                               uint32_t cmd_flags,
+                                                               npt_object_id object_id,
+                                                               ID3D11VideoProcessor * pVideoProcessor,
+                                                               const GUID * pExtensionGuid,
+                                                               UINT DataSize,
+                                                               void * pData)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputExtension(pVideoProcessor,pExtensionGuid,DataSize,pData);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetOutputExtension_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, pExtensionGuid, DataSize, pData);
 }
 
 static inline size_t
@@ -2493,23 +3065,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetOutputExtension(struct npt_ring *
                                                                struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputExtension(pVideoProcessor,pExtensionGuid,DataSize,pData);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputExtension_reply(pVideoProcessor,pExtensionGuid,DataSize,pData)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetOutputExtension(enc, cmd_flags, object_id, pVideoProcessor, pExtensionGuid, DataSize, pData);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetOutputExtension(pVideoProcessor,pExtensionGuid,DataSize,pData);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetOutputExtension_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, pExtensionGuid, DataSize, pData);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetOutputExtension: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -2572,14 +3162,13 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(const ID3D11Vid
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                  uint32_t cmd_flags,
                                                                  npt_object_id object_id,
                                                                  ID3D11VideoProcessor * pVideoProcessor,
                                                                  UINT StreamIndex,
                                                                  D3D11_VIDEO_FRAME_FORMAT FrameFormat)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(pVideoProcessor,StreamIndex,FrameFormat);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat),
@@ -2591,6 +3180,22 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(struct npt_cs_e
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
     npt_encode_UINT(enc, &StreamIndex);
     npt_encode_D3D11_VIDEO_FRAME_FORMAT(enc, &FrameFormat);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(struct npt_cs_encoder *enc,
+                                                                 uint32_t cmd_flags,
+                                                                 npt_object_id object_id,
+                                                                 ID3D11VideoProcessor * pVideoProcessor,
+                                                                 UINT StreamIndex,
+                                                                 D3D11_VIDEO_FRAME_FORMAT FrameFormat)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(pVideoProcessor,StreamIndex,FrameFormat);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, FrameFormat);
 }
 
 static inline size_t
@@ -2618,23 +3223,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(struct npt_ring
                                                                  struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(pVideoProcessor,StreamIndex,FrameFormat);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat_reply(pVideoProcessor,StreamIndex,FrameFormat)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, FrameFormat);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(pVideoProcessor,StreamIndex,FrameFormat);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFrameFormat_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, FrameFormat);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetStreamFrameFormat: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -2692,14 +3315,13 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamColorSpace(const ID3D11Vide
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetStreamColorSpace(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamColorSpace_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                 uint32_t cmd_flags,
                                                                 npt_object_id object_id,
                                                                 ID3D11VideoProcessor * pVideoProcessor,
                                                                 UINT StreamIndex,
                                                                 const D3D11_VIDEO_PROCESSOR_COLOR_SPACE * pColorSpace)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamColorSpace(pVideoProcessor,StreamIndex,pColorSpace);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetStreamColorSpace),
@@ -2712,6 +3334,22 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamColorSpace(struct npt_cs_en
     npt_encode_UINT(enc, &StreamIndex);
     if (npt_encode_simple_pointer(enc, pColorSpace))
         npt_encode_D3D11_VIDEO_PROCESSOR_COLOR_SPACE(enc, pColorSpace);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamColorSpace(struct npt_cs_encoder *enc,
+                                                                uint32_t cmd_flags,
+                                                                npt_object_id object_id,
+                                                                ID3D11VideoProcessor * pVideoProcessor,
+                                                                UINT StreamIndex,
+                                                                const D3D11_VIDEO_PROCESSOR_COLOR_SPACE * pColorSpace)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamColorSpace(pVideoProcessor,StreamIndex,pColorSpace);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetStreamColorSpace_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pColorSpace);
 }
 
 static inline size_t
@@ -2739,23 +3377,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetStreamColorSpace(struct npt_ring 
                                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamColorSpace(pVideoProcessor,StreamIndex,pColorSpace);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamColorSpace_reply(pVideoProcessor,StreamIndex,pColorSpace)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamColorSpace(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pColorSpace);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamColorSpace(pVideoProcessor,StreamIndex,pColorSpace);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamColorSpace_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pColorSpace);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetStreamColorSpace: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -2817,7 +3473,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamOutputRate(const ID3D11Vide
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetStreamOutputRate(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamOutputRate_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                 uint32_t cmd_flags,
                                                                 npt_object_id object_id,
                                                                 ID3D11VideoProcessor * pVideoProcessor,
@@ -2826,7 +3482,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamOutputRate(struct npt_cs_en
                                                                 BOOL RepeatFrame,
                                                                 const DXGI_RATIONAL * pCustomRate)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamOutputRate(pVideoProcessor,StreamIndex,OutputRate,RepeatFrame,pCustomRate);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetStreamOutputRate),
@@ -2841,6 +3496,24 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamOutputRate(struct npt_cs_en
     npt_encode_BOOL(enc, &RepeatFrame);
     if (npt_encode_simple_pointer(enc, pCustomRate))
         npt_encode_DXGI_RATIONAL(enc, pCustomRate);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamOutputRate(struct npt_cs_encoder *enc,
+                                                                uint32_t cmd_flags,
+                                                                npt_object_id object_id,
+                                                                ID3D11VideoProcessor * pVideoProcessor,
+                                                                UINT StreamIndex,
+                                                                D3D11_VIDEO_PROCESSOR_OUTPUT_RATE OutputRate,
+                                                                BOOL RepeatFrame,
+                                                                const DXGI_RATIONAL * pCustomRate)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamOutputRate(pVideoProcessor,StreamIndex,OutputRate,RepeatFrame,pCustomRate);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetStreamOutputRate_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, OutputRate, RepeatFrame, pCustomRate);
 }
 
 static inline size_t
@@ -2872,23 +3545,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetStreamOutputRate(struct npt_ring 
                                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamOutputRate(pVideoProcessor,StreamIndex,OutputRate,RepeatFrame,pCustomRate);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamOutputRate_reply(pVideoProcessor,StreamIndex,OutputRate,RepeatFrame,pCustomRate)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamOutputRate(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, OutputRate, RepeatFrame, pCustomRate);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamOutputRate(pVideoProcessor,StreamIndex,OutputRate,RepeatFrame,pCustomRate);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamOutputRate_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, OutputRate, RepeatFrame, pCustomRate);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetStreamOutputRate: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -2952,7 +3643,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamSourceRect(const ID3D11Vide
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetStreamSourceRect(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamSourceRect_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                 uint32_t cmd_flags,
                                                                 npt_object_id object_id,
                                                                 ID3D11VideoProcessor * pVideoProcessor,
@@ -2960,7 +3651,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamSourceRect(struct npt_cs_en
                                                                 BOOL Enable,
                                                                 const RECT * pRect)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamSourceRect(pVideoProcessor,StreamIndex,Enable,pRect);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetStreamSourceRect),
@@ -2974,6 +3664,23 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamSourceRect(struct npt_cs_en
     npt_encode_BOOL(enc, &Enable);
     if (npt_encode_simple_pointer(enc, pRect))
         npt_encode_RECT(enc, pRect);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamSourceRect(struct npt_cs_encoder *enc,
+                                                                uint32_t cmd_flags,
+                                                                npt_object_id object_id,
+                                                                ID3D11VideoProcessor * pVideoProcessor,
+                                                                UINT StreamIndex,
+                                                                BOOL Enable,
+                                                                const RECT * pRect)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamSourceRect(pVideoProcessor,StreamIndex,Enable,pRect);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetStreamSourceRect_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, pRect);
 }
 
 static inline size_t
@@ -3003,23 +3710,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetStreamSourceRect(struct npt_ring 
                                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamSourceRect(pVideoProcessor,StreamIndex,Enable,pRect);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamSourceRect_reply(pVideoProcessor,StreamIndex,Enable,pRect)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamSourceRect(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, pRect);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamSourceRect(pVideoProcessor,StreamIndex,Enable,pRect);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamSourceRect_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, pRect);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetStreamSourceRect: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -3081,7 +3806,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamDestRect(const ID3D11VideoP
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetStreamDestRect(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamDestRect_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                               uint32_t cmd_flags,
                                                               npt_object_id object_id,
                                                               ID3D11VideoProcessor * pVideoProcessor,
@@ -3089,7 +3814,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamDestRect(struct npt_cs_enco
                                                               BOOL Enable,
                                                               const RECT * pRect)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamDestRect(pVideoProcessor,StreamIndex,Enable,pRect);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetStreamDestRect),
@@ -3103,6 +3827,23 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamDestRect(struct npt_cs_enco
     npt_encode_BOOL(enc, &Enable);
     if (npt_encode_simple_pointer(enc, pRect))
         npt_encode_RECT(enc, pRect);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamDestRect(struct npt_cs_encoder *enc,
+                                                              uint32_t cmd_flags,
+                                                              npt_object_id object_id,
+                                                              ID3D11VideoProcessor * pVideoProcessor,
+                                                              UINT StreamIndex,
+                                                              BOOL Enable,
+                                                              const RECT * pRect)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamDestRect(pVideoProcessor,StreamIndex,Enable,pRect);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetStreamDestRect_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, pRect);
 }
 
 static inline size_t
@@ -3132,23 +3873,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetStreamDestRect(struct npt_ring *r
                                                               struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamDestRect(pVideoProcessor,StreamIndex,Enable,pRect);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamDestRect_reply(pVideoProcessor,StreamIndex,Enable,pRect)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamDestRect(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, pRect);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamDestRect(pVideoProcessor,StreamIndex,Enable,pRect);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamDestRect_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, pRect);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetStreamDestRect: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -3208,7 +3967,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamAlpha(const ID3D11VideoProc
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAlpha(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAlpha_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                            uint32_t cmd_flags,
                                                            npt_object_id object_id,
                                                            ID3D11VideoProcessor * pVideoProcessor,
@@ -3216,7 +3975,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAlpha(struct npt_cs_encoder
                                                            BOOL Enable,
                                                            FLOAT Alpha)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamAlpha(pVideoProcessor,StreamIndex,Enable,Alpha);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetStreamAlpha),
@@ -3229,6 +3987,23 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAlpha(struct npt_cs_encoder
     npt_encode_UINT(enc, &StreamIndex);
     npt_encode_BOOL(enc, &Enable);
     npt_encode_FLOAT(enc, &Alpha);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAlpha(struct npt_cs_encoder *enc,
+                                                           uint32_t cmd_flags,
+                                                           npt_object_id object_id,
+                                                           ID3D11VideoProcessor * pVideoProcessor,
+                                                           UINT StreamIndex,
+                                                           BOOL Enable,
+                                                           FLOAT Alpha)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamAlpha(pVideoProcessor,StreamIndex,Enable,Alpha);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAlpha_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, Alpha);
 }
 
 static inline size_t
@@ -3258,23 +4033,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetStreamAlpha(struct npt_ring *ring
                                                            struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamAlpha(pVideoProcessor,StreamIndex,Enable,Alpha);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamAlpha_reply(pVideoProcessor,StreamIndex,Enable,Alpha)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAlpha(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, Alpha);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamAlpha(pVideoProcessor,StreamIndex,Enable,Alpha);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAlpha_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, Alpha);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetStreamAlpha: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -3336,7 +4129,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamPalette(const ID3D11VideoPr
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPalette(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPalette_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                              uint32_t cmd_flags,
                                                              npt_object_id object_id,
                                                              ID3D11VideoProcessor * pVideoProcessor,
@@ -3344,7 +4137,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPalette(struct npt_cs_encod
                                                              UINT Count,
                                                              const UINT * pEntries)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamPalette(pVideoProcessor,StreamIndex,Count,pEntries);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetStreamPalette),
@@ -3362,6 +4154,23 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPalette(struct npt_cs_encod
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPalette(struct npt_cs_encoder *enc,
+                                                             uint32_t cmd_flags,
+                                                             npt_object_id object_id,
+                                                             ID3D11VideoProcessor * pVideoProcessor,
+                                                             UINT StreamIndex,
+                                                             UINT Count,
+                                                             const UINT * pEntries)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamPalette(pVideoProcessor,StreamIndex,Count,pEntries);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPalette_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Count, pEntries);
 }
 
 static inline size_t
@@ -3391,23 +4200,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetStreamPalette(struct npt_ring *ri
                                                              struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamPalette(pVideoProcessor,StreamIndex,Count,pEntries);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamPalette_reply(pVideoProcessor,StreamIndex,Count,pEntries)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPalette(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, Count, pEntries);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamPalette(pVideoProcessor,StreamIndex,Count,pEntries);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPalette_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Count, pEntries);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetStreamPalette: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -3473,7 +4300,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio(const ID3D
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                       uint32_t cmd_flags,
                                                                       npt_object_id object_id,
                                                                       ID3D11VideoProcessor * pVideoProcessor,
@@ -3482,7 +4309,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio(struct npt
                                                                       const DXGI_RATIONAL * pSourceAspectRatio,
                                                                       const DXGI_RATIONAL * pDestinationAspectRatio)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio(pVideoProcessor,StreamIndex,Enable,pSourceAspectRatio,pDestinationAspectRatio);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio),
@@ -3498,6 +4324,24 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio(struct npt
         npt_encode_DXGI_RATIONAL(enc, pSourceAspectRatio);
     if (npt_encode_simple_pointer(enc, pDestinationAspectRatio))
         npt_encode_DXGI_RATIONAL(enc, pDestinationAspectRatio);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio(struct npt_cs_encoder *enc,
+                                                                      uint32_t cmd_flags,
+                                                                      npt_object_id object_id,
+                                                                      ID3D11VideoProcessor * pVideoProcessor,
+                                                                      UINT StreamIndex,
+                                                                      BOOL Enable,
+                                                                      const DXGI_RATIONAL * pSourceAspectRatio,
+                                                                      const DXGI_RATIONAL * pDestinationAspectRatio)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio(pVideoProcessor,StreamIndex,Enable,pSourceAspectRatio,pDestinationAspectRatio);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, pSourceAspectRatio, pDestinationAspectRatio);
 }
 
 static inline size_t
@@ -3529,23 +4373,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio(struct npt
                                                                       struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio(pVideoProcessor,StreamIndex,Enable,pSourceAspectRatio,pDestinationAspectRatio);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio_reply(pVideoProcessor,StreamIndex,Enable,pSourceAspectRatio,pDestinationAspectRatio)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, pSourceAspectRatio, pDestinationAspectRatio);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio(pVideoProcessor,StreamIndex,Enable,pSourceAspectRatio,pDestinationAspectRatio);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, pSourceAspectRatio, pDestinationAspectRatio);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetStreamPixelAspectRatio: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -3609,7 +4471,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamLumaKey(const ID3D11VideoPr
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetStreamLumaKey(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamLumaKey_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                              uint32_t cmd_flags,
                                                              npt_object_id object_id,
                                                              ID3D11VideoProcessor * pVideoProcessor,
@@ -3618,7 +4480,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamLumaKey(struct npt_cs_encod
                                                              FLOAT Lower,
                                                              FLOAT Upper)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamLumaKey(pVideoProcessor,StreamIndex,Enable,Lower,Upper);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetStreamLumaKey),
@@ -3632,6 +4493,24 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamLumaKey(struct npt_cs_encod
     npt_encode_BOOL(enc, &Enable);
     npt_encode_FLOAT(enc, &Lower);
     npt_encode_FLOAT(enc, &Upper);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamLumaKey(struct npt_cs_encoder *enc,
+                                                             uint32_t cmd_flags,
+                                                             npt_object_id object_id,
+                                                             ID3D11VideoProcessor * pVideoProcessor,
+                                                             UINT StreamIndex,
+                                                             BOOL Enable,
+                                                             FLOAT Lower,
+                                                             FLOAT Upper)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamLumaKey(pVideoProcessor,StreamIndex,Enable,Lower,Upper);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetStreamLumaKey_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, Lower, Upper);
 }
 
 static inline size_t
@@ -3663,23 +4542,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetStreamLumaKey(struct npt_ring *ri
                                                              struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamLumaKey(pVideoProcessor,StreamIndex,Enable,Lower,Upper);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamLumaKey_reply(pVideoProcessor,StreamIndex,Enable,Lower,Upper)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamLumaKey(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, Lower, Upper);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamLumaKey(pVideoProcessor,StreamIndex,Enable,Lower,Upper);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamLumaKey_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, Lower, Upper);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetStreamLumaKey: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -3749,7 +4646,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat(const ID3D11Vi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                   uint32_t cmd_flags,
                                                                   npt_object_id object_id,
                                                                   ID3D11VideoProcessor * pVideoProcessor,
@@ -3761,7 +4658,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat(struct npt_cs_
                                                                   D3D11_VIDEO_PROCESSOR_STEREO_FLIP_MODE FlipMode,
                                                                   int MonoOffset)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat(pVideoProcessor,StreamIndex,Enable,Format,LeftViewFrame0,BaseViewFrame0,FlipMode,MonoOffset);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat),
@@ -3778,6 +4674,27 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat(struct npt_cs_
     npt_encode_BOOL(enc, &BaseViewFrame0);
     npt_encode_D3D11_VIDEO_PROCESSOR_STEREO_FLIP_MODE(enc, &FlipMode);
     npt_encode_int(enc, &MonoOffset);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat(struct npt_cs_encoder *enc,
+                                                                  uint32_t cmd_flags,
+                                                                  npt_object_id object_id,
+                                                                  ID3D11VideoProcessor * pVideoProcessor,
+                                                                  UINT StreamIndex,
+                                                                  BOOL Enable,
+                                                                  D3D11_VIDEO_PROCESSOR_STEREO_FORMAT Format,
+                                                                  BOOL LeftViewFrame0,
+                                                                  BOOL BaseViewFrame0,
+                                                                  D3D11_VIDEO_PROCESSOR_STEREO_FLIP_MODE FlipMode,
+                                                                  int MonoOffset)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat(pVideoProcessor,StreamIndex,Enable,Format,LeftViewFrame0,BaseViewFrame0,FlipMode,MonoOffset);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, Format, LeftViewFrame0, BaseViewFrame0, FlipMode, MonoOffset);
 }
 
 static inline size_t
@@ -3815,23 +4732,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat(struct npt_rin
                                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat(pVideoProcessor,StreamIndex,Enable,Format,LeftViewFrame0,BaseViewFrame0,FlipMode,MonoOffset);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat_reply(pVideoProcessor,StreamIndex,Enable,Format,LeftViewFrame0,BaseViewFrame0,FlipMode,MonoOffset)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, Format, LeftViewFrame0, BaseViewFrame0, FlipMode, MonoOffset);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat(pVideoProcessor,StreamIndex,Enable,Format,LeftViewFrame0,BaseViewFrame0,FlipMode,MonoOffset);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamStereoFormat_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, Format, LeftViewFrame0, BaseViewFrame0, FlipMode, MonoOffset);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetStreamStereoFormat: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -3897,14 +4832,13 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(const ID
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                         uint32_t cmd_flags,
                                                                         npt_object_id object_id,
                                                                         ID3D11VideoProcessor * pVideoProcessor,
                                                                         UINT StreamIndex,
                                                                         BOOL Enable)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(pVideoProcessor,StreamIndex,Enable);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode),
@@ -3916,6 +4850,22 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(struct n
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
     npt_encode_UINT(enc, &StreamIndex);
     npt_encode_BOOL(enc, &Enable);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(struct npt_cs_encoder *enc,
+                                                                        uint32_t cmd_flags,
+                                                                        npt_object_id object_id,
+                                                                        ID3D11VideoProcessor * pVideoProcessor,
+                                                                        UINT StreamIndex,
+                                                                        BOOL Enable)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(pVideoProcessor,StreamIndex,Enable);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable);
 }
 
 static inline size_t
@@ -3943,23 +4893,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(struct n
                                                                         struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(pVideoProcessor,StreamIndex,Enable);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode_reply(pVideoProcessor,StreamIndex,Enable)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(pVideoProcessor,StreamIndex,Enable);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -4019,7 +4987,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamFilter(const ID3D11VideoPro
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFilter(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFilter_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                             uint32_t cmd_flags,
                                                             npt_object_id object_id,
                                                             ID3D11VideoProcessor * pVideoProcessor,
@@ -4028,7 +4996,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFilter(struct npt_cs_encode
                                                             BOOL Enable,
                                                             int Level)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamFilter(pVideoProcessor,StreamIndex,Filter,Enable,Level);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetStreamFilter),
@@ -4042,6 +5009,24 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFilter(struct npt_cs_encode
     npt_encode_D3D11_VIDEO_PROCESSOR_FILTER(enc, &Filter);
     npt_encode_BOOL(enc, &Enable);
     npt_encode_int(enc, &Level);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFilter(struct npt_cs_encoder *enc,
+                                                            uint32_t cmd_flags,
+                                                            npt_object_id object_id,
+                                                            ID3D11VideoProcessor * pVideoProcessor,
+                                                            UINT StreamIndex,
+                                                            D3D11_VIDEO_PROCESSOR_FILTER Filter,
+                                                            BOOL Enable,
+                                                            int Level)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamFilter(pVideoProcessor,StreamIndex,Filter,Enable,Level);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFilter_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Filter, Enable, Level);
 }
 
 static inline size_t
@@ -4073,23 +5058,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetStreamFilter(struct npt_ring *rin
                                                             struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamFilter(pVideoProcessor,StreamIndex,Filter,Enable,Level);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamFilter_reply(pVideoProcessor,StreamIndex,Filter,Enable,Level)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFilter(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, Filter, Enable, Level);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamFilter(pVideoProcessor,StreamIndex,Filter,Enable,Level);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamFilter_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Filter, Enable, Level);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetStreamFilter: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -4157,7 +5160,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamExtension(const ID3D11Video
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetStreamExtension(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamExtension_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                uint32_t cmd_flags,
                                                                npt_object_id object_id,
                                                                ID3D11VideoProcessor * pVideoProcessor,
@@ -4166,7 +5169,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamExtension(struct npt_cs_enc
                                                                UINT DataSize,
                                                                void * pData)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamExtension(pVideoProcessor,StreamIndex,pExtensionGuid,DataSize,pData);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetStreamExtension),
@@ -4182,6 +5184,24 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamExtension(struct npt_cs_enc
     npt_encode_UINT(enc, &DataSize);
     /* ERROR: pData (void) is not serializable */
     return;
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamExtension(struct npt_cs_encoder *enc,
+                                                               uint32_t cmd_flags,
+                                                               npt_object_id object_id,
+                                                               ID3D11VideoProcessor * pVideoProcessor,
+                                                               UINT StreamIndex,
+                                                               const GUID * pExtensionGuid,
+                                                               UINT DataSize,
+                                                               void * pData)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamExtension(pVideoProcessor,StreamIndex,pExtensionGuid,DataSize,pData);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetStreamExtension_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pExtensionGuid, DataSize, pData);
 }
 
 static inline size_t
@@ -4238,23 +5258,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetStreamExtension(struct npt_ring *
                                                                struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamExtension(pVideoProcessor,StreamIndex,pExtensionGuid,DataSize,pData);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamExtension_reply(pVideoProcessor,StreamIndex,pExtensionGuid,DataSize,pData)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamExtension(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pExtensionGuid, DataSize, pData);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamExtension(pVideoProcessor,StreamIndex,pExtensionGuid,DataSize,pData);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamExtension_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pExtensionGuid, DataSize, pData);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetStreamExtension: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -4319,14 +5357,13 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat(const ID3D11Vid
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                  uint32_t cmd_flags,
                                                                  npt_object_id object_id,
                                                                  ID3D11VideoProcessor * pVideoProcessor,
                                                                  UINT StreamIndex,
                                                                  D3D11_VIDEO_FRAME_FORMAT * pFrameFormat)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat(pVideoProcessor,StreamIndex,pFrameFormat);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat),
@@ -4338,6 +5375,22 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat(struct npt_cs_e
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
     npt_encode_UINT(enc, &StreamIndex);
 /* skip pFrameFormat (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat(struct npt_cs_encoder *enc,
+                                                                 uint32_t cmd_flags,
+                                                                 npt_object_id object_id,
+                                                                 ID3D11VideoProcessor * pVideoProcessor,
+                                                                 UINT StreamIndex,
+                                                                 D3D11_VIDEO_FRAME_FORMAT * pFrameFormat)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat(pVideoProcessor,StreamIndex,pFrameFormat);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pFrameFormat);
 }
 
 static inline size_t
@@ -4393,23 +5446,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat(struct npt_ring
                                                                  struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat(pVideoProcessor,StreamIndex,pFrameFormat);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat_reply(pVideoProcessor,StreamIndex,pFrameFormat)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pFrameFormat);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat(pVideoProcessor,StreamIndex,pFrameFormat);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFrameFormat_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pFrameFormat);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetStreamFrameFormat: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -4466,14 +5537,13 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamColorSpace(const ID3D11Vide
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetStreamColorSpace(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamColorSpace_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                 uint32_t cmd_flags,
                                                                 npt_object_id object_id,
                                                                 ID3D11VideoProcessor * pVideoProcessor,
                                                                 UINT StreamIndex,
                                                                 D3D11_VIDEO_PROCESSOR_COLOR_SPACE * pColorSpace)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamColorSpace(pVideoProcessor,StreamIndex,pColorSpace);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetStreamColorSpace),
@@ -4485,6 +5555,22 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamColorSpace(struct npt_cs_en
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
     npt_encode_UINT(enc, &StreamIndex);
 /* skip pColorSpace (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamColorSpace(struct npt_cs_encoder *enc,
+                                                                uint32_t cmd_flags,
+                                                                npt_object_id object_id,
+                                                                ID3D11VideoProcessor * pVideoProcessor,
+                                                                UINT StreamIndex,
+                                                                D3D11_VIDEO_PROCESSOR_COLOR_SPACE * pColorSpace)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamColorSpace(pVideoProcessor,StreamIndex,pColorSpace);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetStreamColorSpace_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pColorSpace);
 }
 
 static inline size_t
@@ -4540,23 +5626,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetStreamColorSpace(struct npt_ring 
                                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamColorSpace(pVideoProcessor,StreamIndex,pColorSpace);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamColorSpace_reply(pVideoProcessor,StreamIndex,pColorSpace)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamColorSpace(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pColorSpace);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamColorSpace(pVideoProcessor,StreamIndex,pColorSpace);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamColorSpace_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pColorSpace);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetStreamColorSpace: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -4617,7 +5721,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamOutputRate(const ID3D11Vide
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetStreamOutputRate(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamOutputRate_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                 uint32_t cmd_flags,
                                                                 npt_object_id object_id,
                                                                 ID3D11VideoProcessor * pVideoProcessor,
@@ -4626,7 +5730,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamOutputRate(struct npt_cs_en
                                                                 BOOL * pRepeatFrame,
                                                                 DXGI_RATIONAL * pCustomRate)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamOutputRate(pVideoProcessor,StreamIndex,pOutputRate,pRepeatFrame,pCustomRate);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetStreamOutputRate),
@@ -4640,6 +5743,24 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamOutputRate(struct npt_cs_en
 /* skip pOutputRate (output only) */
 /* skip pRepeatFrame (output only) */
 /* skip pCustomRate (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamOutputRate(struct npt_cs_encoder *enc,
+                                                                uint32_t cmd_flags,
+                                                                npt_object_id object_id,
+                                                                ID3D11VideoProcessor * pVideoProcessor,
+                                                                UINT StreamIndex,
+                                                                D3D11_VIDEO_PROCESSOR_OUTPUT_RATE * pOutputRate,
+                                                                BOOL * pRepeatFrame,
+                                                                DXGI_RATIONAL * pCustomRate)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamOutputRate(pVideoProcessor,StreamIndex,pOutputRate,pRepeatFrame,pCustomRate);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetStreamOutputRate_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pOutputRate, pRepeatFrame, pCustomRate);
 }
 
 static inline size_t
@@ -4711,23 +5832,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetStreamOutputRate(struct npt_ring 
                                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamOutputRate(pVideoProcessor,StreamIndex,pOutputRate,pRepeatFrame,pCustomRate);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamOutputRate_reply(pVideoProcessor,StreamIndex,pOutputRate,pRepeatFrame,pCustomRate)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamOutputRate(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pOutputRate, pRepeatFrame, pCustomRate);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamOutputRate(pVideoProcessor,StreamIndex,pOutputRate,pRepeatFrame,pCustomRate);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamOutputRate_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pOutputRate, pRepeatFrame, pCustomRate);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetStreamOutputRate: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -4790,7 +5929,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamSourceRect(const ID3D11Vide
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetStreamSourceRect(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamSourceRect_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                 uint32_t cmd_flags,
                                                                 npt_object_id object_id,
                                                                 ID3D11VideoProcessor * pVideoProcessor,
@@ -4798,7 +5937,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamSourceRect(struct npt_cs_en
                                                                 BOOL * pEnabled,
                                                                 RECT * pRect)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamSourceRect(pVideoProcessor,StreamIndex,pEnabled,pRect);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetStreamSourceRect),
@@ -4811,6 +5949,23 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamSourceRect(struct npt_cs_en
     npt_encode_UINT(enc, &StreamIndex);
 /* skip pEnabled (output only) */
 /* skip pRect (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamSourceRect(struct npt_cs_encoder *enc,
+                                                                uint32_t cmd_flags,
+                                                                npt_object_id object_id,
+                                                                ID3D11VideoProcessor * pVideoProcessor,
+                                                                UINT StreamIndex,
+                                                                BOOL * pEnabled,
+                                                                RECT * pRect)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamSourceRect(pVideoProcessor,StreamIndex,pEnabled,pRect);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetStreamSourceRect_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pRect);
 }
 
 static inline size_t
@@ -4874,23 +6029,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetStreamSourceRect(struct npt_ring 
                                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamSourceRect(pVideoProcessor,StreamIndex,pEnabled,pRect);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamSourceRect_reply(pVideoProcessor,StreamIndex,pEnabled,pRect)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamSourceRect(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pRect);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamSourceRect(pVideoProcessor,StreamIndex,pEnabled,pRect);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamSourceRect_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pRect);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetStreamSourceRect: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -4951,7 +6124,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamDestRect(const ID3D11VideoP
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetStreamDestRect(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamDestRect_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                               uint32_t cmd_flags,
                                                               npt_object_id object_id,
                                                               ID3D11VideoProcessor * pVideoProcessor,
@@ -4959,7 +6132,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamDestRect(struct npt_cs_enco
                                                               BOOL * pEnabled,
                                                               RECT * pRect)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamDestRect(pVideoProcessor,StreamIndex,pEnabled,pRect);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetStreamDestRect),
@@ -4972,6 +6144,23 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamDestRect(struct npt_cs_enco
     npt_encode_UINT(enc, &StreamIndex);
 /* skip pEnabled (output only) */
 /* skip pRect (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamDestRect(struct npt_cs_encoder *enc,
+                                                              uint32_t cmd_flags,
+                                                              npt_object_id object_id,
+                                                              ID3D11VideoProcessor * pVideoProcessor,
+                                                              UINT StreamIndex,
+                                                              BOOL * pEnabled,
+                                                              RECT * pRect)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamDestRect(pVideoProcessor,StreamIndex,pEnabled,pRect);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetStreamDestRect_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pRect);
 }
 
 static inline size_t
@@ -5035,23 +6224,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetStreamDestRect(struct npt_ring *r
                                                               struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamDestRect(pVideoProcessor,StreamIndex,pEnabled,pRect);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamDestRect_reply(pVideoProcessor,StreamIndex,pEnabled,pRect)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamDestRect(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pRect);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamDestRect(pVideoProcessor,StreamIndex,pEnabled,pRect);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamDestRect_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pRect);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetStreamDestRect: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -5112,7 +6319,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamAlpha(const ID3D11VideoProc
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAlpha(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAlpha_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                            uint32_t cmd_flags,
                                                            npt_object_id object_id,
                                                            ID3D11VideoProcessor * pVideoProcessor,
@@ -5120,7 +6327,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAlpha(struct npt_cs_encoder
                                                            BOOL * pEnabled,
                                                            FLOAT * pAlpha)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamAlpha(pVideoProcessor,StreamIndex,pEnabled,pAlpha);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetStreamAlpha),
@@ -5133,6 +6339,23 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAlpha(struct npt_cs_encoder
     npt_encode_UINT(enc, &StreamIndex);
 /* skip pEnabled (output only) */
 /* skip pAlpha (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAlpha(struct npt_cs_encoder *enc,
+                                                           uint32_t cmd_flags,
+                                                           npt_object_id object_id,
+                                                           ID3D11VideoProcessor * pVideoProcessor,
+                                                           UINT StreamIndex,
+                                                           BOOL * pEnabled,
+                                                           FLOAT * pAlpha)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamAlpha(pVideoProcessor,StreamIndex,pEnabled,pAlpha);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAlpha_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pAlpha);
 }
 
 static inline size_t
@@ -5196,23 +6419,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetStreamAlpha(struct npt_ring *ring
                                                            struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamAlpha(pVideoProcessor,StreamIndex,pEnabled,pAlpha);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamAlpha_reply(pVideoProcessor,StreamIndex,pEnabled,pAlpha)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAlpha(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pAlpha);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamAlpha(pVideoProcessor,StreamIndex,pEnabled,pAlpha);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAlpha_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pAlpha);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetStreamAlpha: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -5273,7 +6514,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamPalette(const ID3D11VideoPr
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPalette(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPalette_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                              uint32_t cmd_flags,
                                                              npt_object_id object_id,
                                                              ID3D11VideoProcessor * pVideoProcessor,
@@ -5281,7 +6522,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPalette(struct npt_cs_encod
                                                              UINT Count,
                                                              UINT * pEntries)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamPalette(pVideoProcessor,StreamIndex,Count,pEntries);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetStreamPalette),
@@ -5294,6 +6534,23 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPalette(struct npt_cs_encod
     npt_encode_UINT(enc, &StreamIndex);
     npt_encode_UINT(enc, &Count);
 /* skip pEntries (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPalette(struct npt_cs_encoder *enc,
+                                                             uint32_t cmd_flags,
+                                                             npt_object_id object_id,
+                                                             ID3D11VideoProcessor * pVideoProcessor,
+                                                             UINT StreamIndex,
+                                                             UINT Count,
+                                                             UINT * pEntries)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamPalette(pVideoProcessor,StreamIndex,Count,pEntries);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPalette_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Count, pEntries);
 }
 
 static inline size_t
@@ -5355,23 +6612,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetStreamPalette(struct npt_ring *ri
                                                              struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamPalette(pVideoProcessor,StreamIndex,Count,pEntries);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamPalette_reply(pVideoProcessor,StreamIndex,Count,pEntries)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPalette(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, Count, pEntries);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamPalette(pVideoProcessor,StreamIndex,Count,pEntries);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPalette_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Count, pEntries);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetStreamPalette: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -5434,7 +6709,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio(const ID3D
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                       uint32_t cmd_flags,
                                                                       npt_object_id object_id,
                                                                       ID3D11VideoProcessor * pVideoProcessor,
@@ -5443,7 +6718,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio(struct npt
                                                                       DXGI_RATIONAL * pSourceAspectRatio,
                                                                       DXGI_RATIONAL * pDestinationAspectRatio)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio(pVideoProcessor,StreamIndex,pEnabled,pSourceAspectRatio,pDestinationAspectRatio);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio),
@@ -5457,6 +6731,24 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio(struct npt
 /* skip pEnabled (output only) */
 /* skip pSourceAspectRatio (output only) */
 /* skip pDestinationAspectRatio (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio(struct npt_cs_encoder *enc,
+                                                                      uint32_t cmd_flags,
+                                                                      npt_object_id object_id,
+                                                                      ID3D11VideoProcessor * pVideoProcessor,
+                                                                      UINT StreamIndex,
+                                                                      BOOL * pEnabled,
+                                                                      DXGI_RATIONAL * pSourceAspectRatio,
+                                                                      DXGI_RATIONAL * pDestinationAspectRatio)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio(pVideoProcessor,StreamIndex,pEnabled,pSourceAspectRatio,pDestinationAspectRatio);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pSourceAspectRatio, pDestinationAspectRatio);
 }
 
 static inline size_t
@@ -5528,23 +6820,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio(struct npt
                                                                       struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio(pVideoProcessor,StreamIndex,pEnabled,pSourceAspectRatio,pDestinationAspectRatio);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio_reply(pVideoProcessor,StreamIndex,pEnabled,pSourceAspectRatio,pDestinationAspectRatio)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pSourceAspectRatio, pDestinationAspectRatio);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio(pVideoProcessor,StreamIndex,pEnabled,pSourceAspectRatio,pDestinationAspectRatio);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pSourceAspectRatio, pDestinationAspectRatio);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetStreamPixelAspectRatio: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -5609,7 +6919,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamLumaKey(const ID3D11VideoPr
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetStreamLumaKey(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamLumaKey_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                              uint32_t cmd_flags,
                                                              npt_object_id object_id,
                                                              ID3D11VideoProcessor * pVideoProcessor,
@@ -5618,7 +6928,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamLumaKey(struct npt_cs_encod
                                                              FLOAT * pLower,
                                                              FLOAT * pUpper)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamLumaKey(pVideoProcessor,StreamIndex,pEnabled,pLower,pUpper);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetStreamLumaKey),
@@ -5632,6 +6941,24 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamLumaKey(struct npt_cs_encod
 /* skip pEnabled (output only) */
 /* skip pLower (output only) */
 /* skip pUpper (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamLumaKey(struct npt_cs_encoder *enc,
+                                                             uint32_t cmd_flags,
+                                                             npt_object_id object_id,
+                                                             ID3D11VideoProcessor * pVideoProcessor,
+                                                             UINT StreamIndex,
+                                                             BOOL * pEnabled,
+                                                             FLOAT * pLower,
+                                                             FLOAT * pUpper)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamLumaKey(pVideoProcessor,StreamIndex,pEnabled,pLower,pUpper);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetStreamLumaKey_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pLower, pUpper);
 }
 
 static inline size_t
@@ -5703,23 +7030,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetStreamLumaKey(struct npt_ring *ri
                                                              struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamLumaKey(pVideoProcessor,StreamIndex,pEnabled,pLower,pUpper);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamLumaKey_reply(pVideoProcessor,StreamIndex,pEnabled,pLower,pUpper)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamLumaKey(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pLower, pUpper);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamLumaKey(pVideoProcessor,StreamIndex,pEnabled,pLower,pUpper);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamLumaKey_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled, pLower, pUpper);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetStreamLumaKey: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -5790,7 +7135,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat(const ID3D11Vi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                   uint32_t cmd_flags,
                                                                   npt_object_id object_id,
                                                                   ID3D11VideoProcessor * pVideoProcessor,
@@ -5802,7 +7147,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat(struct npt_cs_
                                                                   D3D11_VIDEO_PROCESSOR_STEREO_FLIP_MODE * pFlipMode,
                                                                   int * MonoOffset)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat(pVideoProcessor,StreamIndex,pEnable,pFormat,pLeftViewFrame0,pBaseViewFrame0,pFlipMode,MonoOffset);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat),
@@ -5819,6 +7163,27 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat(struct npt_cs_
 /* skip pBaseViewFrame0 (output only) */
 /* skip pFlipMode (output only) */
 /* skip MonoOffset (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat(struct npt_cs_encoder *enc,
+                                                                  uint32_t cmd_flags,
+                                                                  npt_object_id object_id,
+                                                                  ID3D11VideoProcessor * pVideoProcessor,
+                                                                  UINT StreamIndex,
+                                                                  BOOL * pEnable,
+                                                                  D3D11_VIDEO_PROCESSOR_STEREO_FORMAT * pFormat,
+                                                                  BOOL * pLeftViewFrame0,
+                                                                  BOOL * pBaseViewFrame0,
+                                                                  D3D11_VIDEO_PROCESSOR_STEREO_FLIP_MODE * pFlipMode,
+                                                                  int * MonoOffset)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat(pVideoProcessor,StreamIndex,pEnable,pFormat,pLeftViewFrame0,pBaseViewFrame0,pFlipMode,MonoOffset);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnable, pFormat, pLeftViewFrame0, pBaseViewFrame0, pFlipMode, MonoOffset);
 }
 
 static inline size_t
@@ -5914,23 +7279,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat(struct npt_rin
                                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat(pVideoProcessor,StreamIndex,pEnable,pFormat,pLeftViewFrame0,pBaseViewFrame0,pFlipMode,MonoOffset);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat_reply(pVideoProcessor,StreamIndex,pEnable,pFormat,pLeftViewFrame0,pBaseViewFrame0,pFlipMode,MonoOffset)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnable, pFormat, pLeftViewFrame0, pBaseViewFrame0, pFlipMode, MonoOffset);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat(pVideoProcessor,StreamIndex,pEnable,pFormat,pLeftViewFrame0,pBaseViewFrame0,pFlipMode,MonoOffset);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamStereoFormat_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnable, pFormat, pLeftViewFrame0, pBaseViewFrame0, pFlipMode, MonoOffset);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetStreamStereoFormat: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -5997,14 +7380,13 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode(const ID
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                         uint32_t cmd_flags,
                                                                         npt_object_id object_id,
                                                                         ID3D11VideoProcessor * pVideoProcessor,
                                                                         UINT StreamIndex,
                                                                         BOOL * pEnabled)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode(pVideoProcessor,StreamIndex,pEnabled);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode),
@@ -6016,6 +7398,22 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode(struct n
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
     npt_encode_UINT(enc, &StreamIndex);
 /* skip pEnabled (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode(struct npt_cs_encoder *enc,
+                                                                        uint32_t cmd_flags,
+                                                                        npt_object_id object_id,
+                                                                        ID3D11VideoProcessor * pVideoProcessor,
+                                                                        UINT StreamIndex,
+                                                                        BOOL * pEnabled)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode(pVideoProcessor,StreamIndex,pEnabled);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled);
 }
 
 static inline size_t
@@ -6071,23 +7469,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode(struct n
                                                                         struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode(pVideoProcessor,StreamIndex,pEnabled);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode_reply(pVideoProcessor,StreamIndex,pEnabled)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode(pVideoProcessor,StreamIndex,pEnabled);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnabled);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetStreamAutoProcessingMode: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -6148,7 +7564,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamFilter(const ID3D11VideoPro
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFilter(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFilter_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                             uint32_t cmd_flags,
                                                             npt_object_id object_id,
                                                             ID3D11VideoProcessor * pVideoProcessor,
@@ -6157,7 +7573,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFilter(struct npt_cs_encode
                                                             BOOL * pEnabled,
                                                             int * pLevel)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamFilter(pVideoProcessor,StreamIndex,Filter,pEnabled,pLevel);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetStreamFilter),
@@ -6171,6 +7586,24 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFilter(struct npt_cs_encode
     npt_encode_D3D11_VIDEO_PROCESSOR_FILTER(enc, &Filter);
 /* skip pEnabled (output only) */
 /* skip pLevel (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFilter(struct npt_cs_encoder *enc,
+                                                            uint32_t cmd_flags,
+                                                            npt_object_id object_id,
+                                                            ID3D11VideoProcessor * pVideoProcessor,
+                                                            UINT StreamIndex,
+                                                            D3D11_VIDEO_PROCESSOR_FILTER Filter,
+                                                            BOOL * pEnabled,
+                                                            int * pLevel)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamFilter(pVideoProcessor,StreamIndex,Filter,pEnabled,pLevel);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFilter_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Filter, pEnabled, pLevel);
 }
 
 static inline size_t
@@ -6236,23 +7669,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetStreamFilter(struct npt_ring *rin
                                                             struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamFilter(pVideoProcessor,StreamIndex,Filter,pEnabled,pLevel);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamFilter_reply(pVideoProcessor,StreamIndex,Filter,pEnabled,pLevel)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFilter(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, Filter, pEnabled, pLevel);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamFilter(pVideoProcessor,StreamIndex,Filter,pEnabled,pLevel);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamFilter_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Filter, pEnabled, pLevel);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetStreamFilter: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -6320,7 +7771,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamExtension(const ID3D11Video
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetStreamExtension(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamExtension_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                uint32_t cmd_flags,
                                                                npt_object_id object_id,
                                                                ID3D11VideoProcessor * pVideoProcessor,
@@ -6329,7 +7780,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamExtension(struct npt_cs_enc
                                                                UINT DataSize,
                                                                void * pData)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamExtension(pVideoProcessor,StreamIndex,pExtensionGuid,DataSize,pData);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetStreamExtension),
@@ -6344,6 +7794,24 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamExtension(struct npt_cs_enc
         npt_encode_GUID(enc, pExtensionGuid);
     npt_encode_UINT(enc, &DataSize);
 /* skip pData (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamExtension(struct npt_cs_encoder *enc,
+                                                               uint32_t cmd_flags,
+                                                               npt_object_id object_id,
+                                                               ID3D11VideoProcessor * pVideoProcessor,
+                                                               UINT StreamIndex,
+                                                               const GUID * pExtensionGuid,
+                                                               UINT DataSize,
+                                                               void * pData)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamExtension(pVideoProcessor,StreamIndex,pExtensionGuid,DataSize,pData);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetStreamExtension_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pExtensionGuid, DataSize, pData);
 }
 
 static inline size_t
@@ -6413,23 +7881,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetStreamExtension(struct npt_ring *
                                                                struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamExtension(pVideoProcessor,StreamIndex,pExtensionGuid,DataSize,pData);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamExtension_reply(pVideoProcessor,StreamIndex,pExtensionGuid,DataSize,pData)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamExtension(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pExtensionGuid, DataSize, pData);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamExtension(pVideoProcessor,StreamIndex,pExtensionGuid,DataSize,pData);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamExtension_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pExtensionGuid, DataSize, pData);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetStreamExtension: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -6501,7 +7987,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorBlt(const ID3D11VideoProcessor * pVi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorBlt(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorBlt_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                 uint32_t cmd_flags,
                                                 npt_object_id object_id,
                                                 ID3D11VideoProcessor * pVideoProcessor,
@@ -6510,7 +7996,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorBlt(struct npt_cs_encoder *enc,
                                                 UINT StreamCount,
                                                 const D3D11_VIDEO_PROCESSOR_STREAM * pStreams)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorBlt(pVideoProcessor,pView,OutputFrame,StreamCount,pStreams);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorBlt),
@@ -6530,6 +8015,24 @@ npt_encode_ID3D11VideoContext_VideoProcessorBlt(struct npt_cs_encoder *enc,
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorBlt(struct npt_cs_encoder *enc,
+                                                uint32_t cmd_flags,
+                                                npt_object_id object_id,
+                                                ID3D11VideoProcessor * pVideoProcessor,
+                                                ID3D11VideoProcessorOutputView * pView,
+                                                UINT OutputFrame,
+                                                UINT StreamCount,
+                                                const D3D11_VIDEO_PROCESSOR_STREAM * pStreams)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorBlt(pVideoProcessor,pView,OutputFrame,StreamCount,pStreams);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorBlt_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, pView, OutputFrame, StreamCount, pStreams);
 }
 
 static inline size_t
@@ -6586,23 +8089,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorBlt(struct npt_ring *ring,
                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorBlt(pVideoProcessor,pView,OutputFrame,StreamCount,pStreams);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorBlt_reply(pVideoProcessor,pView,OutputFrame,StreamCount,pStreams)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorBlt(enc, cmd_flags, object_id, pVideoProcessor, pView, OutputFrame, StreamCount, pStreams);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorBlt(pVideoProcessor,pView,OutputFrame,StreamCount,pStreams);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorBlt_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, pView, OutputFrame, StreamCount, pStreams);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorBlt: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -6673,14 +8194,13 @@ npt_sizeof_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange(const ID3D11Cryp
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                 uint32_t cmd_flags,
                                                                 npt_object_id object_id,
                                                                 ID3D11CryptoSession * pCryptoSession,
                                                                 UINT DataSize,
                                                                 void * pData)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange(pCryptoSession,DataSize,pData);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange),
@@ -6697,6 +8217,22 @@ npt_encode_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange(struct npt_cs_en
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange(struct npt_cs_encoder *enc,
+                                                                uint32_t cmd_flags,
+                                                                npt_object_id object_id,
+                                                                ID3D11CryptoSession * pCryptoSession,
+                                                                UINT DataSize,
+                                                                void * pData)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange(pCryptoSession,DataSize,pData);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pCryptoSession, DataSize, pData);
 }
 
 static inline size_t
@@ -6762,23 +8298,41 @@ npt_submit_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange(struct npt_ring 
                                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange(pCryptoSession,DataSize,pData);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange_reply(pCryptoSession,DataSize,pData)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange(enc, cmd_flags, object_id, pCryptoSession, DataSize, pData);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange(pCryptoSession,DataSize,pData);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_NegotiateCryptoSessionKeyExchange_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pCryptoSession, DataSize, pData);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_NegotiateCryptoSessionKeyExchange: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -6848,7 +8402,7 @@ npt_sizeof_ID3D11VideoContext_EncryptionBlt(const ID3D11CryptoSession * pCryptoS
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_EncryptionBlt(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_EncryptionBlt_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                             uint32_t cmd_flags,
                                             npt_object_id object_id,
                                             ID3D11CryptoSession * pCryptoSession,
@@ -6857,7 +8411,6 @@ npt_encode_ID3D11VideoContext_EncryptionBlt(struct npt_cs_encoder *enc,
                                             UINT IVSize,
                                             void * pIV)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_EncryptionBlt(pCryptoSession,pSrcSurface,pDstSurface,IVSize,pIV);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_EncryptionBlt),
@@ -6876,6 +8429,24 @@ npt_encode_ID3D11VideoContext_EncryptionBlt(struct npt_cs_encoder *enc,
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_EncryptionBlt(struct npt_cs_encoder *enc,
+                                            uint32_t cmd_flags,
+                                            npt_object_id object_id,
+                                            ID3D11CryptoSession * pCryptoSession,
+                                            ID3D11Texture2D * pSrcSurface,
+                                            ID3D11Texture2D * pDstSurface,
+                                            UINT IVSize,
+                                            void * pIV)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_EncryptionBlt(pCryptoSession,pSrcSurface,pDstSurface,IVSize,pIV);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_EncryptionBlt_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pCryptoSession, pSrcSurface, pDstSurface, IVSize, pIV);
 }
 
 static inline size_t
@@ -6942,23 +8513,41 @@ npt_submit_ID3D11VideoContext_EncryptionBlt(struct npt_ring *ring,
                                             struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_EncryptionBlt(pCryptoSession,pSrcSurface,pDstSurface,IVSize,pIV);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_EncryptionBlt_reply(pCryptoSession,pSrcSurface,pDstSurface,IVSize,pIV)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_EncryptionBlt(enc, cmd_flags, object_id, pCryptoSession, pSrcSurface, pDstSurface, IVSize, pIV);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_EncryptionBlt(pCryptoSession,pSrcSurface,pDstSurface,IVSize,pIV);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_EncryptionBlt_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pCryptoSession, pSrcSurface, pDstSurface, IVSize, pIV);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_EncryptionBlt: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -7041,7 +8630,7 @@ npt_sizeof_ID3D11VideoContext_DecryptionBlt(const ID3D11CryptoSession * pCryptoS
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_DecryptionBlt(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_DecryptionBlt_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                             uint32_t cmd_flags,
                                             npt_object_id object_id,
                                             ID3D11CryptoSession * pCryptoSession,
@@ -7053,7 +8642,6 @@ npt_encode_ID3D11VideoContext_DecryptionBlt(struct npt_cs_encoder *enc,
                                             UINT IVSize,
                                             void * pIV)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_DecryptionBlt(pCryptoSession,pSrcSurface,pDstSurface,pEncryptedBlockInfo,ContentKeySize,pContentKey,IVSize,pIV);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_DecryptionBlt),
@@ -7081,6 +8669,27 @@ npt_encode_ID3D11VideoContext_DecryptionBlt(struct npt_cs_encoder *enc,
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_DecryptionBlt(struct npt_cs_encoder *enc,
+                                            uint32_t cmd_flags,
+                                            npt_object_id object_id,
+                                            ID3D11CryptoSession * pCryptoSession,
+                                            ID3D11Texture2D * pSrcSurface,
+                                            ID3D11Texture2D * pDstSurface,
+                                            D3D11_ENCRYPTED_BLOCK_INFO * pEncryptedBlockInfo,
+                                            UINT ContentKeySize,
+                                            const void * pContentKey,
+                                            UINT IVSize,
+                                            void * pIV)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_DecryptionBlt(pCryptoSession,pSrcSurface,pDstSurface,pEncryptedBlockInfo,ContentKeySize,pContentKey,IVSize,pIV);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_DecryptionBlt_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pCryptoSession, pSrcSurface, pDstSurface, pEncryptedBlockInfo, ContentKeySize, pContentKey, IVSize, pIV);
 }
 
 static inline size_t
@@ -7153,23 +8762,41 @@ npt_submit_ID3D11VideoContext_DecryptionBlt(struct npt_ring *ring,
                                             struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_DecryptionBlt(pCryptoSession,pSrcSurface,pDstSurface,pEncryptedBlockInfo,ContentKeySize,pContentKey,IVSize,pIV);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_DecryptionBlt_reply(pCryptoSession,pSrcSurface,pDstSurface,pEncryptedBlockInfo,ContentKeySize,pContentKey,IVSize,pIV)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_DecryptionBlt(enc, cmd_flags, object_id, pCryptoSession, pSrcSurface, pDstSurface, pEncryptedBlockInfo, ContentKeySize, pContentKey, IVSize, pIV);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_DecryptionBlt(pCryptoSession,pSrcSurface,pDstSurface,pEncryptedBlockInfo,ContentKeySize,pContentKey,IVSize,pIV);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_DecryptionBlt_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pCryptoSession, pSrcSurface, pDstSurface, pEncryptedBlockInfo, ContentKeySize, pContentKey, IVSize, pIV);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_DecryptionBlt: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -7236,14 +8863,13 @@ npt_sizeof_ID3D11VideoContext_StartSessionKeyRefresh(const ID3D11CryptoSession *
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_StartSessionKeyRefresh(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_StartSessionKeyRefresh_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                      uint32_t cmd_flags,
                                                      npt_object_id object_id,
                                                      ID3D11CryptoSession * pCryptoSession,
                                                      UINT RandomNumberSize,
                                                      void * pRandomNumber)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_StartSessionKeyRefresh(pCryptoSession,RandomNumberSize,pRandomNumber);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_StartSessionKeyRefresh),
@@ -7255,6 +8881,22 @@ npt_encode_ID3D11VideoContext_StartSessionKeyRefresh(struct npt_cs_encoder *enc,
     npt_encode_com_handle(enc, npt_object_get_id(pCryptoSession));
     npt_encode_UINT(enc, &RandomNumberSize);
 /* skip pRandomNumber (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_StartSessionKeyRefresh(struct npt_cs_encoder *enc,
+                                                     uint32_t cmd_flags,
+                                                     npt_object_id object_id,
+                                                     ID3D11CryptoSession * pCryptoSession,
+                                                     UINT RandomNumberSize,
+                                                     void * pRandomNumber)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_StartSessionKeyRefresh(pCryptoSession,RandomNumberSize,pRandomNumber);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_StartSessionKeyRefresh_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pCryptoSession, RandomNumberSize, pRandomNumber);
 }
 
 static inline size_t
@@ -7317,23 +8959,41 @@ npt_submit_ID3D11VideoContext_StartSessionKeyRefresh(struct npt_ring *ring,
                                                      struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_StartSessionKeyRefresh(pCryptoSession,RandomNumberSize,pRandomNumber);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_StartSessionKeyRefresh_reply(pCryptoSession,RandomNumberSize,pRandomNumber)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_StartSessionKeyRefresh(enc, cmd_flags, object_id, pCryptoSession, RandomNumberSize, pRandomNumber);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_StartSessionKeyRefresh(pCryptoSession,RandomNumberSize,pRandomNumber);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_StartSessionKeyRefresh_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pCryptoSession, RandomNumberSize, pRandomNumber);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_StartSessionKeyRefresh: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -7386,12 +9046,11 @@ npt_sizeof_ID3D11VideoContext_FinishSessionKeyRefresh(const ID3D11CryptoSession 
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_FinishSessionKeyRefresh(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_FinishSessionKeyRefresh_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                       uint32_t cmd_flags,
                                                       npt_object_id object_id,
                                                       ID3D11CryptoSession * pCryptoSession)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_FinishSessionKeyRefresh(pCryptoSession);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_FinishSessionKeyRefresh),
@@ -7401,6 +9060,20 @@ npt_encode_ID3D11VideoContext_FinishSessionKeyRefresh(struct npt_cs_encoder *enc
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_com_handle(enc, npt_object_get_id(pCryptoSession));
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_FinishSessionKeyRefresh(struct npt_cs_encoder *enc,
+                                                      uint32_t cmd_flags,
+                                                      npt_object_id object_id,
+                                                      ID3D11CryptoSession * pCryptoSession)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_FinishSessionKeyRefresh(pCryptoSession);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_FinishSessionKeyRefresh_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pCryptoSession);
 }
 
 static inline size_t
@@ -7424,23 +9097,41 @@ npt_submit_ID3D11VideoContext_FinishSessionKeyRefresh(struct npt_ring *ring,
                                                       struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_FinishSessionKeyRefresh(pCryptoSession);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_FinishSessionKeyRefresh_reply(pCryptoSession)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_FinishSessionKeyRefresh(enc, cmd_flags, object_id, pCryptoSession);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_FinishSessionKeyRefresh(pCryptoSession);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_FinishSessionKeyRefresh_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pCryptoSession);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_FinishSessionKeyRefresh: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -7493,14 +9184,13 @@ npt_sizeof_ID3D11VideoContext_GetEncryptionBltKey(const ID3D11CryptoSession * pC
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_GetEncryptionBltKey(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_GetEncryptionBltKey_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                   uint32_t cmd_flags,
                                                   npt_object_id object_id,
                                                   ID3D11CryptoSession * pCryptoSession,
                                                   UINT KeySize,
                                                   void * pReadbackKey)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_GetEncryptionBltKey(pCryptoSession,KeySize,pReadbackKey);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_GetEncryptionBltKey),
@@ -7512,6 +9202,22 @@ npt_encode_ID3D11VideoContext_GetEncryptionBltKey(struct npt_cs_encoder *enc,
     npt_encode_com_handle(enc, npt_object_get_id(pCryptoSession));
     npt_encode_UINT(enc, &KeySize);
 /* skip pReadbackKey (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_GetEncryptionBltKey(struct npt_cs_encoder *enc,
+                                                  uint32_t cmd_flags,
+                                                  npt_object_id object_id,
+                                                  ID3D11CryptoSession * pCryptoSession,
+                                                  UINT KeySize,
+                                                  void * pReadbackKey)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_GetEncryptionBltKey(pCryptoSession,KeySize,pReadbackKey);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_GetEncryptionBltKey_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pCryptoSession, KeySize, pReadbackKey);
 }
 
 static inline size_t
@@ -7577,23 +9283,41 @@ npt_submit_ID3D11VideoContext_GetEncryptionBltKey(struct npt_ring *ring,
                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_GetEncryptionBltKey(pCryptoSession,KeySize,pReadbackKey);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_GetEncryptionBltKey_reply(pCryptoSession,KeySize,pReadbackKey)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_GetEncryptionBltKey(enc, cmd_flags, object_id, pCryptoSession, KeySize, pReadbackKey);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_GetEncryptionBltKey(pCryptoSession,KeySize,pReadbackKey);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_GetEncryptionBltKey_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pCryptoSession, KeySize, pReadbackKey);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_GetEncryptionBltKey: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -7660,14 +9384,13 @@ npt_sizeof_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange(const ID3
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                        uint32_t cmd_flags,
                                                                        npt_object_id object_id,
                                                                        ID3D11AuthenticatedChannel * pChannel,
                                                                        UINT DataSize,
                                                                        void * pData)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange(pChannel,DataSize,pData);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange),
@@ -7684,6 +9407,22 @@ npt_encode_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange(struct np
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange(struct npt_cs_encoder *enc,
+                                                                       uint32_t cmd_flags,
+                                                                       npt_object_id object_id,
+                                                                       ID3D11AuthenticatedChannel * pChannel,
+                                                                       UINT DataSize,
+                                                                       void * pData)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange(pChannel,DataSize,pData);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pChannel, DataSize, pData);
 }
 
 static inline size_t
@@ -7749,23 +9488,41 @@ npt_submit_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange(struct np
                                                                        struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange(pChannel,DataSize,pData);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange_reply(pChannel,DataSize,pData)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange(enc, cmd_flags, object_id, pChannel, DataSize, pData);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange(pChannel,DataSize,pData);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pChannel, DataSize, pData);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_NegotiateAuthenticatedChannelKeyExchange: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -7836,7 +9593,7 @@ npt_sizeof_ID3D11VideoContext_QueryAuthenticatedChannel(const ID3D11Authenticate
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_QueryAuthenticatedChannel(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_QueryAuthenticatedChannel_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                         uint32_t cmd_flags,
                                                         npt_object_id object_id,
                                                         ID3D11AuthenticatedChannel * pChannel,
@@ -7845,7 +9602,6 @@ npt_encode_ID3D11VideoContext_QueryAuthenticatedChannel(struct npt_cs_encoder *e
                                                         UINT OutputSize,
                                                         void * pOutput)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_QueryAuthenticatedChannel(pChannel,InputSize,pInput,OutputSize,pOutput);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_QueryAuthenticatedChannel),
@@ -7864,6 +9620,24 @@ npt_encode_ID3D11VideoContext_QueryAuthenticatedChannel(struct npt_cs_encoder *e
     }
     npt_encode_UINT(enc, &OutputSize);
 /* skip pOutput (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_QueryAuthenticatedChannel(struct npt_cs_encoder *enc,
+                                                        uint32_t cmd_flags,
+                                                        npt_object_id object_id,
+                                                        ID3D11AuthenticatedChannel * pChannel,
+                                                        UINT InputSize,
+                                                        const void * pInput,
+                                                        UINT OutputSize,
+                                                        void * pOutput)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_QueryAuthenticatedChannel(pChannel,InputSize,pInput,OutputSize,pOutput);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_QueryAuthenticatedChannel_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pChannel, InputSize, pInput, OutputSize, pOutput);
 }
 
 static inline size_t
@@ -7933,23 +9707,41 @@ npt_submit_ID3D11VideoContext_QueryAuthenticatedChannel(struct npt_ring *ring,
                                                         struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_QueryAuthenticatedChannel(pChannel,InputSize,pInput,OutputSize,pOutput);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_QueryAuthenticatedChannel_reply(pChannel,InputSize,pInput,OutputSize,pOutput)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_QueryAuthenticatedChannel(enc, cmd_flags, object_id, pChannel, InputSize, pInput, OutputSize, pOutput);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_QueryAuthenticatedChannel(pChannel,InputSize,pInput,OutputSize,pOutput);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_QueryAuthenticatedChannel_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pChannel, InputSize, pInput, OutputSize, pOutput);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_QueryAuthenticatedChannel: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -8022,7 +9814,7 @@ npt_sizeof_ID3D11VideoContext_ConfigureAuthenticatedChannel(const ID3D11Authenti
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_ConfigureAuthenticatedChannel(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_ConfigureAuthenticatedChannel_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                             uint32_t cmd_flags,
                                                             npt_object_id object_id,
                                                             ID3D11AuthenticatedChannel * pChannel,
@@ -8030,7 +9822,6 @@ npt_encode_ID3D11VideoContext_ConfigureAuthenticatedChannel(struct npt_cs_encode
                                                             const void * pInput,
                                                             D3D11_AUTHENTICATED_CONFIGURE_OUTPUT * pOutput)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_ConfigureAuthenticatedChannel(pChannel,InputSize,pInput,pOutput);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_ConfigureAuthenticatedChannel),
@@ -8048,6 +9839,23 @@ npt_encode_ID3D11VideoContext_ConfigureAuthenticatedChannel(struct npt_cs_encode
         npt_encode_array_count(enc, 0);
     }
 /* skip pOutput (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_ConfigureAuthenticatedChannel(struct npt_cs_encoder *enc,
+                                                            uint32_t cmd_flags,
+                                                            npt_object_id object_id,
+                                                            ID3D11AuthenticatedChannel * pChannel,
+                                                            UINT InputSize,
+                                                            const void * pInput,
+                                                            D3D11_AUTHENTICATED_CONFIGURE_OUTPUT * pOutput)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_ConfigureAuthenticatedChannel(pChannel,InputSize,pInput,pOutput);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_ConfigureAuthenticatedChannel_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pChannel, InputSize, pInput, pOutput);
 }
 
 static inline size_t
@@ -8108,23 +9916,41 @@ npt_submit_ID3D11VideoContext_ConfigureAuthenticatedChannel(struct npt_ring *rin
                                                             struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_ConfigureAuthenticatedChannel(pChannel,InputSize,pInput,pOutput);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_ConfigureAuthenticatedChannel_reply(pChannel,InputSize,pInput,pOutput)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_ConfigureAuthenticatedChannel(enc, cmd_flags, object_id, pChannel, InputSize, pInput, pOutput);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_ConfigureAuthenticatedChannel(pChannel,InputSize,pInput,pOutput);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_ConfigureAuthenticatedChannel_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pChannel, InputSize, pInput, pOutput);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_ConfigureAuthenticatedChannel: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -8189,7 +10015,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamRotation(const ID3D11VideoP
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorSetStreamRotation(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamRotation_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                               uint32_t cmd_flags,
                                                               npt_object_id object_id,
                                                               ID3D11VideoProcessor * pVideoProcessor,
@@ -8197,7 +10023,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamRotation(struct npt_cs_enco
                                                               BOOL Enable,
                                                               D3D11_VIDEO_PROCESSOR_ROTATION Rotation)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamRotation(pVideoProcessor,StreamIndex,Enable,Rotation);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorSetStreamRotation),
@@ -8210,6 +10035,23 @@ npt_encode_ID3D11VideoContext_VideoProcessorSetStreamRotation(struct npt_cs_enco
     npt_encode_UINT(enc, &StreamIndex);
     npt_encode_BOOL(enc, &Enable);
     npt_encode_D3D11_VIDEO_PROCESSOR_ROTATION(enc, &Rotation);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorSetStreamRotation(struct npt_cs_encoder *enc,
+                                                              uint32_t cmd_flags,
+                                                              npt_object_id object_id,
+                                                              ID3D11VideoProcessor * pVideoProcessor,
+                                                              UINT StreamIndex,
+                                                              BOOL Enable,
+                                                              D3D11_VIDEO_PROCESSOR_ROTATION Rotation)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamRotation(pVideoProcessor,StreamIndex,Enable,Rotation);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorSetStreamRotation_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, Rotation);
 }
 
 static inline size_t
@@ -8239,23 +10081,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorSetStreamRotation(struct npt_ring *r
                                                               struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamRotation(pVideoProcessor,StreamIndex,Enable,Rotation);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamRotation_reply(pVideoProcessor,StreamIndex,Enable,Rotation)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamRotation(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, Rotation);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorSetStreamRotation(pVideoProcessor,StreamIndex,Enable,Rotation);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorSetStreamRotation_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, Rotation);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorSetStreamRotation: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -8315,7 +10175,7 @@ npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamRotation(const ID3D11VideoP
 }
 
 static inline void
-npt_encode_ID3D11VideoContext_VideoProcessorGetStreamRotation(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamRotation_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                               uint32_t cmd_flags,
                                                               npt_object_id object_id,
                                                               ID3D11VideoProcessor * pVideoProcessor,
@@ -8323,7 +10183,6 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamRotation(struct npt_cs_enco
                                                               BOOL * pEnable,
                                                               D3D11_VIDEO_PROCESSOR_ROTATION * pRotation)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamRotation(pVideoProcessor,StreamIndex,pEnable,pRotation);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext,
                                  NPT_METHOD_ID3D11VideoContext_VideoProcessorGetStreamRotation),
@@ -8336,6 +10195,23 @@ npt_encode_ID3D11VideoContext_VideoProcessorGetStreamRotation(struct npt_cs_enco
     npt_encode_UINT(enc, &StreamIndex);
 /* skip pEnable (output only) */
 /* skip pRotation (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext_VideoProcessorGetStreamRotation(struct npt_cs_encoder *enc,
+                                                              uint32_t cmd_flags,
+                                                              npt_object_id object_id,
+                                                              ID3D11VideoProcessor * pVideoProcessor,
+                                                              UINT StreamIndex,
+                                                              BOOL * pEnable,
+                                                              D3D11_VIDEO_PROCESSOR_ROTATION * pRotation)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamRotation(pVideoProcessor,StreamIndex,pEnable,pRotation);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext_VideoProcessorGetStreamRotation_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnable, pRotation);
 }
 
 static inline size_t
@@ -8399,23 +10275,41 @@ npt_submit_ID3D11VideoContext_VideoProcessorGetStreamRotation(struct npt_ring *r
                                                               struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamRotation(pVideoProcessor,StreamIndex,pEnable,pRotation);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamRotation_reply(pVideoProcessor,StreamIndex,pEnable,pRotation)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamRotation(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnable, pRotation);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext_VideoProcessorGetStreamRotation(pVideoProcessor,StreamIndex,pEnable,pRotation);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext_VideoProcessorGetStreamRotation_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnable, pRotation);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext_VideoProcessorGetStreamRotation: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -8477,14 +10371,13 @@ npt_sizeof_ID3D11VideoContext1_SubmitDecoderBuffers1(const ID3D11VideoDecoder * 
 }
 
 static inline void
-npt_encode_ID3D11VideoContext1_SubmitDecoderBuffers1(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext1_SubmitDecoderBuffers1_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                      uint32_t cmd_flags,
                                                      npt_object_id object_id,
                                                      ID3D11VideoDecoder * pDecoder,
                                                      UINT NumBuffers,
                                                      const D3D11_VIDEO_DECODER_BUFFER_DESC1 * pBufferDesc)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext1_SubmitDecoderBuffers1(pDecoder,NumBuffers,pBufferDesc);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext1,
                                  NPT_METHOD_ID3D11VideoContext1_SubmitDecoderBuffers1),
@@ -8502,6 +10395,22 @@ npt_encode_ID3D11VideoContext1_SubmitDecoderBuffers1(struct npt_cs_encoder *enc,
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D11VideoContext1_SubmitDecoderBuffers1(struct npt_cs_encoder *enc,
+                                                     uint32_t cmd_flags,
+                                                     npt_object_id object_id,
+                                                     ID3D11VideoDecoder * pDecoder,
+                                                     UINT NumBuffers,
+                                                     const D3D11_VIDEO_DECODER_BUFFER_DESC1 * pBufferDesc)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext1_SubmitDecoderBuffers1(pDecoder,NumBuffers,pBufferDesc);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext1_SubmitDecoderBuffers1_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDecoder, NumBuffers, pBufferDesc);
 }
 
 static inline size_t
@@ -8554,23 +10463,41 @@ npt_submit_ID3D11VideoContext1_SubmitDecoderBuffers1(struct npt_ring *ring,
                                                      struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext1_SubmitDecoderBuffers1(pDecoder,NumBuffers,pBufferDesc);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext1_SubmitDecoderBuffers1_reply(pDecoder,NumBuffers,pBufferDesc)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext1_SubmitDecoderBuffers1(enc, cmd_flags, object_id, pDecoder, NumBuffers, pBufferDesc);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext1_SubmitDecoderBuffers1(pDecoder,NumBuffers,pBufferDesc);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext1_SubmitDecoderBuffers1_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDecoder, NumBuffers, pBufferDesc);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext1_SubmitDecoderBuffers1: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -8639,7 +10566,7 @@ npt_sizeof_ID3D11VideoContext1_GetDataForNewHardwareKey(const ID3D11CryptoSessio
 }
 
 static inline void
-npt_encode_ID3D11VideoContext1_GetDataForNewHardwareKey(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext1_GetDataForNewHardwareKey_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                         uint32_t cmd_flags,
                                                         npt_object_id object_id,
                                                         ID3D11CryptoSession * pCryptoSession,
@@ -8647,7 +10574,6 @@ npt_encode_ID3D11VideoContext1_GetDataForNewHardwareKey(struct npt_cs_encoder *e
                                                         const void * pPrivatInputData,
                                                         UINT64 * pPrivateOutputData)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext1_GetDataForNewHardwareKey(pCryptoSession,PrivateInputSize,pPrivatInputData,pPrivateOutputData);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext1,
                                  NPT_METHOD_ID3D11VideoContext1_GetDataForNewHardwareKey),
@@ -8665,6 +10591,23 @@ npt_encode_ID3D11VideoContext1_GetDataForNewHardwareKey(struct npt_cs_encoder *e
         npt_encode_array_count(enc, 0);
     }
 /* skip pPrivateOutputData (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext1_GetDataForNewHardwareKey(struct npt_cs_encoder *enc,
+                                                        uint32_t cmd_flags,
+                                                        npt_object_id object_id,
+                                                        ID3D11CryptoSession * pCryptoSession,
+                                                        UINT PrivateInputSize,
+                                                        const void * pPrivatInputData,
+                                                        UINT64 * pPrivateOutputData)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext1_GetDataForNewHardwareKey(pCryptoSession,PrivateInputSize,pPrivatInputData,pPrivateOutputData);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext1_GetDataForNewHardwareKey_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pCryptoSession, PrivateInputSize, pPrivatInputData, pPrivateOutputData);
 }
 
 static inline size_t
@@ -8725,23 +10668,41 @@ npt_submit_ID3D11VideoContext1_GetDataForNewHardwareKey(struct npt_ring *ring,
                                                         struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext1_GetDataForNewHardwareKey(pCryptoSession,PrivateInputSize,pPrivatInputData,pPrivateOutputData);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext1_GetDataForNewHardwareKey_reply(pCryptoSession,PrivateInputSize,pPrivatInputData,pPrivateOutputData)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext1_GetDataForNewHardwareKey(enc, cmd_flags, object_id, pCryptoSession, PrivateInputSize, pPrivatInputData, pPrivateOutputData);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext1_GetDataForNewHardwareKey(pCryptoSession,PrivateInputSize,pPrivatInputData,pPrivateOutputData);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext1_GetDataForNewHardwareKey_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pCryptoSession, PrivateInputSize, pPrivatInputData, pPrivateOutputData);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext1_GetDataForNewHardwareKey: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -8803,13 +10764,12 @@ npt_sizeof_ID3D11VideoContext1_CheckCryptoSessionStatus(const ID3D11CryptoSessio
 }
 
 static inline void
-npt_encode_ID3D11VideoContext1_CheckCryptoSessionStatus(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext1_CheckCryptoSessionStatus_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                         uint32_t cmd_flags,
                                                         npt_object_id object_id,
                                                         ID3D11CryptoSession * pCryptoSession,
                                                         D3D11_CRYPTO_SESSION_STATUS * pStatus)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext1_CheckCryptoSessionStatus(pCryptoSession,pStatus);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext1,
                                  NPT_METHOD_ID3D11VideoContext1_CheckCryptoSessionStatus),
@@ -8820,6 +10780,21 @@ npt_encode_ID3D11VideoContext1_CheckCryptoSessionStatus(struct npt_cs_encoder *e
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_com_handle(enc, npt_object_get_id(pCryptoSession));
 /* skip pStatus (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext1_CheckCryptoSessionStatus(struct npt_cs_encoder *enc,
+                                                        uint32_t cmd_flags,
+                                                        npt_object_id object_id,
+                                                        ID3D11CryptoSession * pCryptoSession,
+                                                        D3D11_CRYPTO_SESSION_STATUS * pStatus)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext1_CheckCryptoSessionStatus(pCryptoSession,pStatus);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext1_CheckCryptoSessionStatus_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pCryptoSession, pStatus);
 }
 
 static inline size_t
@@ -8876,23 +10851,41 @@ npt_submit_ID3D11VideoContext1_CheckCryptoSessionStatus(struct npt_ring *ring,
                                                         struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext1_CheckCryptoSessionStatus(pCryptoSession,pStatus);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext1_CheckCryptoSessionStatus_reply(pCryptoSession,pStatus)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext1_CheckCryptoSessionStatus(enc, cmd_flags, object_id, pCryptoSession, pStatus);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext1_CheckCryptoSessionStatus(pCryptoSession,pStatus);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext1_CheckCryptoSessionStatus_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pCryptoSession, pStatus);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext1_CheckCryptoSessionStatus: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -8956,7 +10949,7 @@ npt_sizeof_ID3D11VideoContext1_DecoderEnableDownsampling(const ID3D11VideoDecode
 }
 
 static inline void
-npt_encode_ID3D11VideoContext1_DecoderEnableDownsampling(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext1_DecoderEnableDownsampling_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                          uint32_t cmd_flags,
                                                          npt_object_id object_id,
                                                          ID3D11VideoDecoder * pDecoder,
@@ -8964,7 +10957,6 @@ npt_encode_ID3D11VideoContext1_DecoderEnableDownsampling(struct npt_cs_encoder *
                                                          const D3D11_VIDEO_SAMPLE_DESC * pOutputDesc,
                                                          UINT ReferenceFrameCount)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext1_DecoderEnableDownsampling(pDecoder,InputColorSpace,pOutputDesc,ReferenceFrameCount);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext1,
                                  NPT_METHOD_ID3D11VideoContext1_DecoderEnableDownsampling),
@@ -8978,6 +10970,23 @@ npt_encode_ID3D11VideoContext1_DecoderEnableDownsampling(struct npt_cs_encoder *
     if (npt_encode_simple_pointer(enc, pOutputDesc))
         npt_encode_D3D11_VIDEO_SAMPLE_DESC(enc, pOutputDesc);
     npt_encode_UINT(enc, &ReferenceFrameCount);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext1_DecoderEnableDownsampling(struct npt_cs_encoder *enc,
+                                                         uint32_t cmd_flags,
+                                                         npt_object_id object_id,
+                                                         ID3D11VideoDecoder * pDecoder,
+                                                         DXGI_COLOR_SPACE_TYPE InputColorSpace,
+                                                         const D3D11_VIDEO_SAMPLE_DESC * pOutputDesc,
+                                                         UINT ReferenceFrameCount)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext1_DecoderEnableDownsampling(pDecoder,InputColorSpace,pOutputDesc,ReferenceFrameCount);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext1_DecoderEnableDownsampling_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDecoder, InputColorSpace, pOutputDesc, ReferenceFrameCount);
 }
 
 static inline size_t
@@ -9032,23 +11041,41 @@ npt_submit_ID3D11VideoContext1_DecoderEnableDownsampling(struct npt_ring *ring,
                                                          struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext1_DecoderEnableDownsampling(pDecoder,InputColorSpace,pOutputDesc,ReferenceFrameCount);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext1_DecoderEnableDownsampling_reply(pDecoder,InputColorSpace,pOutputDesc,ReferenceFrameCount)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext1_DecoderEnableDownsampling(enc, cmd_flags, object_id, pDecoder, InputColorSpace, pOutputDesc, ReferenceFrameCount);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext1_DecoderEnableDownsampling(pDecoder,InputColorSpace,pOutputDesc,ReferenceFrameCount);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext1_DecoderEnableDownsampling_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDecoder, InputColorSpace, pOutputDesc, ReferenceFrameCount);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext1_DecoderEnableDownsampling: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -9112,13 +11139,12 @@ npt_sizeof_ID3D11VideoContext1_DecoderUpdateDownsampling(const ID3D11VideoDecode
 }
 
 static inline void
-npt_encode_ID3D11VideoContext1_DecoderUpdateDownsampling(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext1_DecoderUpdateDownsampling_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                          uint32_t cmd_flags,
                                                          npt_object_id object_id,
                                                          ID3D11VideoDecoder * pDecoder,
                                                          const D3D11_VIDEO_SAMPLE_DESC * pOutputDesc)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext1_DecoderUpdateDownsampling(pDecoder,pOutputDesc);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext1,
                                  NPT_METHOD_ID3D11VideoContext1_DecoderUpdateDownsampling),
@@ -9130,6 +11156,21 @@ npt_encode_ID3D11VideoContext1_DecoderUpdateDownsampling(struct npt_cs_encoder *
     npt_encode_com_handle(enc, npt_object_get_id(pDecoder));
     if (npt_encode_simple_pointer(enc, pOutputDesc))
         npt_encode_D3D11_VIDEO_SAMPLE_DESC(enc, pOutputDesc);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext1_DecoderUpdateDownsampling(struct npt_cs_encoder *enc,
+                                                         uint32_t cmd_flags,
+                                                         npt_object_id object_id,
+                                                         ID3D11VideoDecoder * pDecoder,
+                                                         const D3D11_VIDEO_SAMPLE_DESC * pOutputDesc)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext1_DecoderUpdateDownsampling(pDecoder,pOutputDesc);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext1_DecoderUpdateDownsampling_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDecoder, pOutputDesc);
 }
 
 static inline size_t
@@ -9180,23 +11221,41 @@ npt_submit_ID3D11VideoContext1_DecoderUpdateDownsampling(struct npt_ring *ring,
                                                          struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext1_DecoderUpdateDownsampling(pDecoder,pOutputDesc);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext1_DecoderUpdateDownsampling_reply(pDecoder,pOutputDesc)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext1_DecoderUpdateDownsampling(enc, cmd_flags, object_id, pDecoder, pOutputDesc);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext1_DecoderUpdateDownsampling(pDecoder,pOutputDesc);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext1_DecoderUpdateDownsampling_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDecoder, pOutputDesc);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext1_DecoderUpdateDownsampling: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -9253,13 +11312,12 @@ npt_sizeof_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1(const ID3D11Vi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                   uint32_t cmd_flags,
                                                                   npt_object_id object_id,
                                                                   ID3D11VideoProcessor * pVideoProcessor,
                                                                   DXGI_COLOR_SPACE_TYPE ColorSpace)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1(pVideoProcessor,ColorSpace);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext1,
                                  NPT_METHOD_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1),
@@ -9270,6 +11328,21 @@ npt_encode_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1(struct npt_cs_
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
     npt_encode_DXGI_COLOR_SPACE_TYPE(enc, &ColorSpace);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1(struct npt_cs_encoder *enc,
+                                                                  uint32_t cmd_flags,
+                                                                  npt_object_id object_id,
+                                                                  ID3D11VideoProcessor * pVideoProcessor,
+                                                                  DXGI_COLOR_SPACE_TYPE ColorSpace)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1(pVideoProcessor,ColorSpace);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, ColorSpace);
 }
 
 static inline size_t
@@ -9295,23 +11368,41 @@ npt_submit_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1(struct npt_rin
                                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1(pVideoProcessor,ColorSpace);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1_reply(pVideoProcessor,ColorSpace)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1(enc, cmd_flags, object_id, pVideoProcessor, ColorSpace);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1(pVideoProcessor,ColorSpace);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, ColorSpace);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -9363,13 +11454,12 @@ npt_sizeof_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage(const ID3D11Vi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                   uint32_t cmd_flags,
                                                                   npt_object_id object_id,
                                                                   ID3D11VideoProcessor * pVideoProcessor,
                                                                   BOOL ShaderUsage)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage(pVideoProcessor,ShaderUsage);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext1,
                                  NPT_METHOD_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage),
@@ -9380,6 +11470,21 @@ npt_encode_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage(struct npt_cs_
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
     npt_encode_BOOL(enc, &ShaderUsage);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage(struct npt_cs_encoder *enc,
+                                                                  uint32_t cmd_flags,
+                                                                  npt_object_id object_id,
+                                                                  ID3D11VideoProcessor * pVideoProcessor,
+                                                                  BOOL ShaderUsage)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage(pVideoProcessor,ShaderUsage);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, ShaderUsage);
 }
 
 static inline size_t
@@ -9405,23 +11510,41 @@ npt_submit_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage(struct npt_rin
                                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage(pVideoProcessor,ShaderUsage);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage_reply(pVideoProcessor,ShaderUsage)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage(enc, cmd_flags, object_id, pVideoProcessor, ShaderUsage);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage(pVideoProcessor,ShaderUsage);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, ShaderUsage);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext1_VideoProcessorSetOutputShaderUsage: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -9473,13 +11596,12 @@ npt_sizeof_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1(const ID3D11Vi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                   uint32_t cmd_flags,
                                                                   npt_object_id object_id,
                                                                   ID3D11VideoProcessor * pVideoProcessor,
                                                                   DXGI_COLOR_SPACE_TYPE * pColorSpace)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1(pVideoProcessor,pColorSpace);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext1,
                                  NPT_METHOD_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1),
@@ -9490,6 +11612,21 @@ npt_encode_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1(struct npt_cs_
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
 /* skip pColorSpace (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1(struct npt_cs_encoder *enc,
+                                                                  uint32_t cmd_flags,
+                                                                  npt_object_id object_id,
+                                                                  ID3D11VideoProcessor * pVideoProcessor,
+                                                                  DXGI_COLOR_SPACE_TYPE * pColorSpace)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1(pVideoProcessor,pColorSpace);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, pColorSpace);
 }
 
 static inline size_t
@@ -9543,23 +11680,41 @@ npt_submit_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1(struct npt_rin
                                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1(pVideoProcessor,pColorSpace);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1_reply(pVideoProcessor,pColorSpace)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1(enc, cmd_flags, object_id, pVideoProcessor, pColorSpace);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1(pVideoProcessor,pColorSpace);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, pColorSpace);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -9612,13 +11767,12 @@ npt_sizeof_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage(const ID3D11Vi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                   uint32_t cmd_flags,
                                                                   npt_object_id object_id,
                                                                   ID3D11VideoProcessor * pVideoProcessor,
                                                                   BOOL * pShaderUsage)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage(pVideoProcessor,pShaderUsage);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext1,
                                  NPT_METHOD_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage),
@@ -9629,6 +11783,21 @@ npt_encode_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage(struct npt_cs_
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
 /* skip pShaderUsage (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage(struct npt_cs_encoder *enc,
+                                                                  uint32_t cmd_flags,
+                                                                  npt_object_id object_id,
+                                                                  ID3D11VideoProcessor * pVideoProcessor,
+                                                                  BOOL * pShaderUsage)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage(pVideoProcessor,pShaderUsage);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, pShaderUsage);
 }
 
 static inline size_t
@@ -9682,23 +11851,41 @@ npt_submit_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage(struct npt_rin
                                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage(pVideoProcessor,pShaderUsage);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage_reply(pVideoProcessor,pShaderUsage)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage(enc, cmd_flags, object_id, pVideoProcessor, pShaderUsage);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage(pVideoProcessor,pShaderUsage);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, pShaderUsage);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext1_VideoProcessorGetOutputShaderUsage: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -9753,14 +11940,13 @@ npt_sizeof_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1(const ID3D11Vi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                   uint32_t cmd_flags,
                                                                   npt_object_id object_id,
                                                                   ID3D11VideoProcessor * pVideoProcessor,
                                                                   UINT StreamIndex,
                                                                   DXGI_COLOR_SPACE_TYPE ColorSpace)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1(pVideoProcessor,StreamIndex,ColorSpace);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext1,
                                  NPT_METHOD_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1),
@@ -9772,6 +11958,22 @@ npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1(struct npt_cs_
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
     npt_encode_UINT(enc, &StreamIndex);
     npt_encode_DXGI_COLOR_SPACE_TYPE(enc, &ColorSpace);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1(struct npt_cs_encoder *enc,
+                                                                  uint32_t cmd_flags,
+                                                                  npt_object_id object_id,
+                                                                  ID3D11VideoProcessor * pVideoProcessor,
+                                                                  UINT StreamIndex,
+                                                                  DXGI_COLOR_SPACE_TYPE ColorSpace)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1(pVideoProcessor,StreamIndex,ColorSpace);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, ColorSpace);
 }
 
 static inline size_t
@@ -9799,23 +12001,41 @@ npt_submit_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1(struct npt_rin
                                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1(pVideoProcessor,StreamIndex,ColorSpace);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1_reply(pVideoProcessor,StreamIndex,ColorSpace)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, ColorSpace);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1(pVideoProcessor,StreamIndex,ColorSpace);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, ColorSpace);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -9875,7 +12095,7 @@ npt_sizeof_ID3D11VideoContext1_VideoProcessorSetStreamMirror(const ID3D11VideoPr
 }
 
 static inline void
-npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamMirror(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamMirror_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                              uint32_t cmd_flags,
                                                              npt_object_id object_id,
                                                              ID3D11VideoProcessor * pVideoProcessor,
@@ -9884,7 +12104,6 @@ npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamMirror(struct npt_cs_encod
                                                              BOOL FlipHorizontal,
                                                              BOOL FlipVertical)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext1_VideoProcessorSetStreamMirror(pVideoProcessor,StreamIndex,Enable,FlipHorizontal,FlipVertical);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext1,
                                  NPT_METHOD_ID3D11VideoContext1_VideoProcessorSetStreamMirror),
@@ -9898,6 +12117,24 @@ npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamMirror(struct npt_cs_encod
     npt_encode_BOOL(enc, &Enable);
     npt_encode_BOOL(enc, &FlipHorizontal);
     npt_encode_BOOL(enc, &FlipVertical);
+}
+
+static inline void
+npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamMirror(struct npt_cs_encoder *enc,
+                                                             uint32_t cmd_flags,
+                                                             npt_object_id object_id,
+                                                             ID3D11VideoProcessor * pVideoProcessor,
+                                                             UINT StreamIndex,
+                                                             BOOL Enable,
+                                                             BOOL FlipHorizontal,
+                                                             BOOL FlipVertical)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorSetStreamMirror(pVideoProcessor,StreamIndex,Enable,FlipHorizontal,FlipVertical);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamMirror_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, FlipHorizontal, FlipVertical);
 }
 
 static inline size_t
@@ -9929,23 +12166,41 @@ npt_submit_ID3D11VideoContext1_VideoProcessorSetStreamMirror(struct npt_ring *ri
                                                              struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorSetStreamMirror(pVideoProcessor,StreamIndex,Enable,FlipHorizontal,FlipVertical);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext1_VideoProcessorSetStreamMirror_reply(pVideoProcessor,StreamIndex,Enable,FlipHorizontal,FlipVertical)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamMirror(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, FlipHorizontal, FlipVertical);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorSetStreamMirror(pVideoProcessor,StreamIndex,Enable,FlipHorizontal,FlipVertical);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext1_VideoProcessorSetStreamMirror_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Enable, FlipHorizontal, FlipVertical);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext1_VideoProcessorSetStreamMirror: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -10005,14 +12260,13 @@ npt_sizeof_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1(const ID3D11Vi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                   uint32_t cmd_flags,
                                                                   npt_object_id object_id,
                                                                   ID3D11VideoProcessor * pVideoProcessor,
                                                                   UINT StreamIndex,
                                                                   DXGI_COLOR_SPACE_TYPE * pColorSpace)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1(pVideoProcessor,StreamIndex,pColorSpace);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext1,
                                  NPT_METHOD_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1),
@@ -10024,6 +12278,22 @@ npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1(struct npt_cs_
     npt_encode_com_handle(enc, npt_object_get_id(pVideoProcessor));
     npt_encode_UINT(enc, &StreamIndex);
 /* skip pColorSpace (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1(struct npt_cs_encoder *enc,
+                                                                  uint32_t cmd_flags,
+                                                                  npt_object_id object_id,
+                                                                  ID3D11VideoProcessor * pVideoProcessor,
+                                                                  UINT StreamIndex,
+                                                                  DXGI_COLOR_SPACE_TYPE * pColorSpace)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1(pVideoProcessor,StreamIndex,pColorSpace);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pColorSpace);
 }
 
 static inline size_t
@@ -10079,23 +12349,41 @@ npt_submit_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1(struct npt_rin
                                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1(pVideoProcessor,StreamIndex,pColorSpace);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1_reply(pVideoProcessor,StreamIndex,pColorSpace)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pColorSpace);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1(pVideoProcessor,StreamIndex,pColorSpace);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pColorSpace);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -10156,7 +12444,7 @@ npt_sizeof_ID3D11VideoContext1_VideoProcessorGetStreamMirror(const ID3D11VideoPr
 }
 
 static inline void
-npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamMirror(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamMirror_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                              uint32_t cmd_flags,
                                                              npt_object_id object_id,
                                                              ID3D11VideoProcessor * pVideoProcessor,
@@ -10165,7 +12453,6 @@ npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamMirror(struct npt_cs_encod
                                                              BOOL * pFlipHorizontal,
                                                              BOOL * pFlipVertical)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext1_VideoProcessorGetStreamMirror(pVideoProcessor,StreamIndex,pEnable,pFlipHorizontal,pFlipVertical);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext1,
                                  NPT_METHOD_ID3D11VideoContext1_VideoProcessorGetStreamMirror),
@@ -10179,6 +12466,24 @@ npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamMirror(struct npt_cs_encod
 /* skip pEnable (output only) */
 /* skip pFlipHorizontal (output only) */
 /* skip pFlipVertical (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamMirror(struct npt_cs_encoder *enc,
+                                                             uint32_t cmd_flags,
+                                                             npt_object_id object_id,
+                                                             ID3D11VideoProcessor * pVideoProcessor,
+                                                             UINT StreamIndex,
+                                                             BOOL * pEnable,
+                                                             BOOL * pFlipHorizontal,
+                                                             BOOL * pFlipVertical)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetStreamMirror(pVideoProcessor,StreamIndex,pEnable,pFlipHorizontal,pFlipVertical);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamMirror_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnable, pFlipHorizontal, pFlipVertical);
 }
 
 static inline size_t
@@ -10250,23 +12555,41 @@ npt_submit_ID3D11VideoContext1_VideoProcessorGetStreamMirror(struct npt_ring *ri
                                                              struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetStreamMirror(pVideoProcessor,StreamIndex,pEnable,pFlipHorizontal,pFlipVertical);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext1_VideoProcessorGetStreamMirror_reply(pVideoProcessor,StreamIndex,pEnable,pFlipHorizontal,pFlipVertical)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamMirror(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnable, pFlipHorizontal, pFlipVertical);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetStreamMirror(pVideoProcessor,StreamIndex,pEnable,pFlipHorizontal,pFlipVertical);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext1_VideoProcessorGetStreamMirror_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pEnable, pFlipHorizontal, pFlipVertical);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext1_VideoProcessorGetStreamMirror: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -10338,7 +12661,7 @@ npt_sizeof_ID3D11VideoContext1_VideoProcessorGetBehaviorHints(const ID3D11VideoP
 }
 
 static inline void
-npt_encode_ID3D11VideoContext1_VideoProcessorGetBehaviorHints(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext1_VideoProcessorGetBehaviorHints_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                               uint32_t cmd_flags,
                                                               npt_object_id object_id,
                                                               ID3D11VideoProcessor * pVideoProcessor,
@@ -10349,7 +12672,6 @@ npt_encode_ID3D11VideoContext1_VideoProcessorGetBehaviorHints(struct npt_cs_enco
                                                               const D3D11_VIDEO_PROCESSOR_STREAM_BEHAVIOR_HINT * pStreams,
                                                               UINT * pBehaviorHints)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext1_VideoProcessorGetBehaviorHints(pVideoProcessor,OutputWidth,OutputHeight,OutputFormat,StreamCount,pStreams,pBehaviorHints);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext1,
                                  NPT_METHOD_ID3D11VideoContext1_VideoProcessorGetBehaviorHints),
@@ -10371,6 +12693,26 @@ npt_encode_ID3D11VideoContext1_VideoProcessorGetBehaviorHints(struct npt_cs_enco
         npt_encode_array_count(enc, 0);
     }
 /* skip pBehaviorHints (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext1_VideoProcessorGetBehaviorHints(struct npt_cs_encoder *enc,
+                                                              uint32_t cmd_flags,
+                                                              npt_object_id object_id,
+                                                              ID3D11VideoProcessor * pVideoProcessor,
+                                                              UINT OutputWidth,
+                                                              UINT OutputHeight,
+                                                              DXGI_FORMAT OutputFormat,
+                                                              UINT StreamCount,
+                                                              const D3D11_VIDEO_PROCESSOR_STREAM_BEHAVIOR_HINT * pStreams,
+                                                              UINT * pBehaviorHints)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetBehaviorHints(pVideoProcessor,OutputWidth,OutputHeight,OutputFormat,StreamCount,pStreams,pBehaviorHints);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext1_VideoProcessorGetBehaviorHints_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, OutputWidth, OutputHeight, OutputFormat, StreamCount, pStreams, pBehaviorHints);
 }
 
 static inline size_t
@@ -10437,23 +12779,41 @@ npt_submit_ID3D11VideoContext1_VideoProcessorGetBehaviorHints(struct npt_ring *r
                                                               struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetBehaviorHints(pVideoProcessor,OutputWidth,OutputHeight,OutputFormat,StreamCount,pStreams,pBehaviorHints);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext1_VideoProcessorGetBehaviorHints_reply(pVideoProcessor,OutputWidth,OutputHeight,OutputFormat,StreamCount,pStreams,pBehaviorHints)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext1_VideoProcessorGetBehaviorHints(enc, cmd_flags, object_id, pVideoProcessor, OutputWidth, OutputHeight, OutputFormat, StreamCount, pStreams, pBehaviorHints);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext1_VideoProcessorGetBehaviorHints(pVideoProcessor,OutputWidth,OutputHeight,OutputFormat,StreamCount,pStreams,pBehaviorHints);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext1_VideoProcessorGetBehaviorHints_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, OutputWidth, OutputHeight, OutputFormat, StreamCount, pStreams, pBehaviorHints);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext1_VideoProcessorGetBehaviorHints: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -10529,7 +12889,7 @@ npt_sizeof_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData(const ID3D11Vi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                   uint32_t cmd_flags,
                                                                   npt_object_id object_id,
                                                                   ID3D11VideoProcessor * pVideoProcessor,
@@ -10537,7 +12897,6 @@ npt_encode_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData(struct npt_cs_
                                                                   UINT Size,
                                                                   const void * pHDRMetaData)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData(pVideoProcessor,Type,Size,pHDRMetaData);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext2,
                                  NPT_METHOD_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData),
@@ -10555,6 +12914,23 @@ npt_encode_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData(struct npt_cs_
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData(struct npt_cs_encoder *enc,
+                                                                  uint32_t cmd_flags,
+                                                                  npt_object_id object_id,
+                                                                  ID3D11VideoProcessor * pVideoProcessor,
+                                                                  DXGI_HDR_METADATA_TYPE Type,
+                                                                  UINT Size,
+                                                                  const void * pHDRMetaData)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData(pVideoProcessor,Type,Size,pHDRMetaData);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, Type, Size, pHDRMetaData);
 }
 
 static inline size_t
@@ -10584,23 +12960,41 @@ npt_submit_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData(struct npt_rin
                                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData(pVideoProcessor,Type,Size,pHDRMetaData);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData_reply(pVideoProcessor,Type,Size,pHDRMetaData)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData(enc, cmd_flags, object_id, pVideoProcessor, Type, Size, pHDRMetaData);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData(pVideoProcessor,Type,Size,pHDRMetaData);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, Type, Size, pHDRMetaData);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext2_VideoProcessorSetOutputHDRMetaData: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -10660,7 +13054,7 @@ npt_sizeof_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData(const ID3D11Vi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                   uint32_t cmd_flags,
                                                                   npt_object_id object_id,
                                                                   ID3D11VideoProcessor * pVideoProcessor,
@@ -10668,7 +13062,6 @@ npt_encode_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData(struct npt_cs_
                                                                   UINT Size,
                                                                   void * pMetaData)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData(pVideoProcessor,pType,Size,pMetaData);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext2,
                                  NPT_METHOD_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData),
@@ -10681,6 +13074,23 @@ npt_encode_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData(struct npt_cs_
 /* skip pType (output only) */
     npt_encode_UINT(enc, &Size);
 /* skip pMetaData (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData(struct npt_cs_encoder *enc,
+                                                                  uint32_t cmd_flags,
+                                                                  npt_object_id object_id,
+                                                                  ID3D11VideoProcessor * pVideoProcessor,
+                                                                  DXGI_HDR_METADATA_TYPE * pType,
+                                                                  UINT Size,
+                                                                  void * pMetaData)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData(pVideoProcessor,pType,Size,pMetaData);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, pType, Size, pMetaData);
 }
 
 static inline size_t
@@ -10751,23 +13161,41 @@ npt_submit_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData(struct npt_rin
                                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData(pVideoProcessor,pType,Size,pMetaData);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData_reply(pVideoProcessor,pType,Size,pMetaData)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData(enc, cmd_flags, object_id, pVideoProcessor, pType, Size, pMetaData);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData(pVideoProcessor,pType,Size,pMetaData);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, pType, Size, pMetaData);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext2_VideoProcessorGetOutputHDRMetaData: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -10835,7 +13263,7 @@ npt_sizeof_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData(const ID3D11Vi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                   uint32_t cmd_flags,
                                                                   npt_object_id object_id,
                                                                   ID3D11VideoProcessor * pVideoProcessor,
@@ -10844,7 +13272,6 @@ npt_encode_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData(struct npt_cs_
                                                                   UINT Size,
                                                                   const void * pHDRMetaData)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData(pVideoProcessor,StreamIndex,Type,Size,pHDRMetaData);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext2,
                                  NPT_METHOD_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData),
@@ -10863,6 +13290,24 @@ npt_encode_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData(struct npt_cs_
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData(struct npt_cs_encoder *enc,
+                                                                  uint32_t cmd_flags,
+                                                                  npt_object_id object_id,
+                                                                  ID3D11VideoProcessor * pVideoProcessor,
+                                                                  UINT StreamIndex,
+                                                                  DXGI_HDR_METADATA_TYPE Type,
+                                                                  UINT Size,
+                                                                  const void * pHDRMetaData)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData(pVideoProcessor,StreamIndex,Type,Size,pHDRMetaData);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Type, Size, pHDRMetaData);
 }
 
 static inline size_t
@@ -10894,23 +13339,41 @@ npt_submit_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData(struct npt_rin
                                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData(pVideoProcessor,StreamIndex,Type,Size,pHDRMetaData);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData_reply(pVideoProcessor,StreamIndex,Type,Size,pHDRMetaData)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, Type, Size, pHDRMetaData);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData(pVideoProcessor,StreamIndex,Type,Size,pHDRMetaData);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, Type, Size, pHDRMetaData);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext2_VideoProcessorSetStreamHDRMetaData: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -10974,7 +13437,7 @@ npt_sizeof_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData(const ID3D11Vi
 }
 
 static inline void
-npt_encode_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                   uint32_t cmd_flags,
                                                                   npt_object_id object_id,
                                                                   ID3D11VideoProcessor * pVideoProcessor,
@@ -10983,7 +13446,6 @@ npt_encode_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData(struct npt_cs_
                                                                   UINT Size,
                                                                   void * pMetaData)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData(pVideoProcessor,StreamIndex,pType,Size,pMetaData);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext2,
                                  NPT_METHOD_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData),
@@ -10997,6 +13459,24 @@ npt_encode_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData(struct npt_cs_
 /* skip pType (output only) */
     npt_encode_UINT(enc, &Size);
 /* skip pMetaData (output only) */
+}
+
+static inline void
+npt_encode_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData(struct npt_cs_encoder *enc,
+                                                                  uint32_t cmd_flags,
+                                                                  npt_object_id object_id,
+                                                                  ID3D11VideoProcessor * pVideoProcessor,
+                                                                  UINT StreamIndex,
+                                                                  DXGI_HDR_METADATA_TYPE * pType,
+                                                                  UINT Size,
+                                                                  void * pMetaData)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData(pVideoProcessor,StreamIndex,pType,Size,pMetaData);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pType, Size, pMetaData);
 }
 
 static inline size_t
@@ -11069,23 +13549,41 @@ npt_submit_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData(struct npt_rin
                                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData(pVideoProcessor,StreamIndex,pType,Size,pMetaData);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData_reply(pVideoProcessor,StreamIndex,pType,Size,pMetaData)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData(enc, cmd_flags, object_id, pVideoProcessor, StreamIndex, pType, Size, pMetaData);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData(pVideoProcessor,StreamIndex,pType,Size,pMetaData);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pVideoProcessor, StreamIndex, pType, Size, pMetaData);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext2_VideoProcessorGetStreamHDRMetaData: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -11163,7 +13661,7 @@ npt_sizeof_ID3D11VideoContext3_DecoderBeginFrame1(const ID3D11VideoDecoder * pDe
 }
 
 static inline void
-npt_encode_ID3D11VideoContext3_DecoderBeginFrame1(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext3_DecoderBeginFrame1_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                   uint32_t cmd_flags,
                                                   npt_object_id object_id,
                                                   ID3D11VideoDecoder * pDecoder,
@@ -11174,7 +13672,6 @@ npt_encode_ID3D11VideoContext3_DecoderBeginFrame1(struct npt_cs_encoder *enc,
                                                   const UINT * pHistogramOffsets,
                                                   ID3D11Buffer ** ppHistogramBuffers)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext3_DecoderBeginFrame1(pDecoder,pView,ContentKeySize,pContentKey,NumComponentHistograms,pHistogramOffsets,ppHistogramBuffers);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext3,
                                  NPT_METHOD_ID3D11VideoContext3_DecoderBeginFrame1),
@@ -11206,6 +13703,26 @@ npt_encode_ID3D11VideoContext3_DecoderBeginFrame1(struct npt_cs_encoder *enc,
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D11VideoContext3_DecoderBeginFrame1(struct npt_cs_encoder *enc,
+                                                  uint32_t cmd_flags,
+                                                  npt_object_id object_id,
+                                                  ID3D11VideoDecoder * pDecoder,
+                                                  ID3D11VideoDecoderOutputView * pView,
+                                                  UINT ContentKeySize,
+                                                  const void * pContentKey,
+                                                  UINT NumComponentHistograms,
+                                                  const UINT * pHistogramOffsets,
+                                                  ID3D11Buffer ** ppHistogramBuffers)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext3_DecoderBeginFrame1(pDecoder,pView,ContentKeySize,pContentKey,NumComponentHistograms,pHistogramOffsets,ppHistogramBuffers);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext3_DecoderBeginFrame1_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDecoder, pView, ContentKeySize, pContentKey, NumComponentHistograms, pHistogramOffsets, ppHistogramBuffers);
 }
 
 static inline size_t
@@ -11266,23 +13783,41 @@ npt_submit_ID3D11VideoContext3_DecoderBeginFrame1(struct npt_ring *ring,
                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext3_DecoderBeginFrame1(pDecoder,pView,ContentKeySize,pContentKey,NumComponentHistograms,pHistogramOffsets,ppHistogramBuffers);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext3_DecoderBeginFrame1_reply(pDecoder,pView,ContentKeySize,pContentKey,NumComponentHistograms,pHistogramOffsets,ppHistogramBuffers)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext3_DecoderBeginFrame1(enc, cmd_flags, object_id, pDecoder, pView, ContentKeySize, pContentKey, NumComponentHistograms, pHistogramOffsets, ppHistogramBuffers);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext3_DecoderBeginFrame1(pDecoder,pView,ContentKeySize,pContentKey,NumComponentHistograms,pHistogramOffsets,ppHistogramBuffers);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext3_DecoderBeginFrame1_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDecoder, pView, ContentKeySize, pContentKey, NumComponentHistograms, pHistogramOffsets, ppHistogramBuffers);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext3_DecoderBeginFrame1: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -11354,14 +13889,13 @@ npt_sizeof_ID3D11VideoContext3_SubmitDecoderBuffers2(const ID3D11VideoDecoder * 
 }
 
 static inline void
-npt_encode_ID3D11VideoContext3_SubmitDecoderBuffers2(struct npt_cs_encoder *enc,
+npt_encode_ID3D11VideoContext3_SubmitDecoderBuffers2_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                      uint32_t cmd_flags,
                                                      npt_object_id object_id,
                                                      ID3D11VideoDecoder * pDecoder,
                                                      UINT NumBuffers,
                                                      const D3D11_VIDEO_DECODER_BUFFER_DESC2 * pBufferDesc)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11VideoContext3_SubmitDecoderBuffers2(pDecoder,NumBuffers,pBufferDesc);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11VideoContext3,
                                  NPT_METHOD_ID3D11VideoContext3_SubmitDecoderBuffers2),
@@ -11379,6 +13913,22 @@ npt_encode_ID3D11VideoContext3_SubmitDecoderBuffers2(struct npt_cs_encoder *enc,
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D11VideoContext3_SubmitDecoderBuffers2(struct npt_cs_encoder *enc,
+                                                     uint32_t cmd_flags,
+                                                     npt_object_id object_id,
+                                                     ID3D11VideoDecoder * pDecoder,
+                                                     UINT NumBuffers,
+                                                     const D3D11_VIDEO_DECODER_BUFFER_DESC2 * pBufferDesc)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11VideoContext3_SubmitDecoderBuffers2(pDecoder,NumBuffers,pBufferDesc);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11VideoContext3_SubmitDecoderBuffers2_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDecoder, NumBuffers, pBufferDesc);
 }
 
 static inline size_t
@@ -11431,23 +13981,41 @@ npt_submit_ID3D11VideoContext3_SubmitDecoderBuffers2(struct npt_ring *ring,
                                                      struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11VideoContext3_SubmitDecoderBuffers2(pDecoder,NumBuffers,pBufferDesc);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11VideoContext3_SubmitDecoderBuffers2_reply(pDecoder,NumBuffers,pBufferDesc)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11VideoContext3_SubmitDecoderBuffers2(enc, cmd_flags, object_id, pDecoder, NumBuffers, pBufferDesc);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11VideoContext3_SubmitDecoderBuffers2(pDecoder,NumBuffers,pBufferDesc);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11VideoContext3_SubmitDecoderBuffers2_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDecoder, NumBuffers, pBufferDesc);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11VideoContext3_SubmitDecoderBuffers2: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

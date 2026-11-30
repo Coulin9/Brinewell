@@ -50,13 +50,12 @@ cmd_size += sizeof(uint64_t);  /* ppAdapter: guest id */
 }
 
 static inline void
-npt_encode_IDXGIFactory_EnumAdapters(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory_EnumAdapters_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                      uint32_t cmd_flags,
                                      npt_object_id object_id,
                                      UINT Adapter,
                                      IDXGIAdapter ** ppAdapter)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory_EnumAdapters(Adapter,ppAdapter);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory,
                                  NPT_METHOD_IDXGIFactory_EnumAdapters),
@@ -74,6 +73,21 @@ npt_encode_IDXGIFactory_EnumAdapters(struct npt_cs_encoder *enc,
     }
     npt_encode_uint64_t(enc, &_gid_ppAdapter);
 }
+}
+
+static inline void
+npt_encode_IDXGIFactory_EnumAdapters(struct npt_cs_encoder *enc,
+                                     uint32_t cmd_flags,
+                                     npt_object_id object_id,
+                                     UINT Adapter,
+                                     IDXGIAdapter ** ppAdapter)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory_EnumAdapters(Adapter,ppAdapter);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory_EnumAdapters_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, Adapter, ppAdapter);
 }
 
 static inline size_t
@@ -136,23 +150,44 @@ npt_submit_IDXGIFactory_EnumAdapters(struct npt_ring *ring,
                                      struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory_EnumAdapters(Adapter,ppAdapter);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory_EnumAdapters_reply(Adapter,ppAdapter)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory_EnumAdapters(enc, cmd_flags, object_id, Adapter, ppAdapter);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory_EnumAdapters(Adapter,ppAdapter);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory_EnumAdapters_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, Adapter, ppAdapter);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory_EnumAdapters: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppAdapter) *ppAdapter = NULL;
     }
 }
 
@@ -202,13 +237,12 @@ npt_sizeof_IDXGIFactory_MakeWindowAssociation(const HWND WindowHandle,const UINT
 }
 
 static inline void
-npt_encode_IDXGIFactory_MakeWindowAssociation(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory_MakeWindowAssociation_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                               uint32_t cmd_flags,
                                               npt_object_id object_id,
                                               HWND WindowHandle,
                                               UINT Flags)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory_MakeWindowAssociation(WindowHandle,Flags);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory,
                                  NPT_METHOD_IDXGIFactory_MakeWindowAssociation),
@@ -219,6 +253,21 @@ npt_encode_IDXGIFactory_MakeWindowAssociation(struct npt_cs_encoder *enc,
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_win32_handle(enc, npt_win32_handle_get_id((const void *)(uintptr_t)WindowHandle));
     npt_encode_UINT(enc, &Flags);
+}
+
+static inline void
+npt_encode_IDXGIFactory_MakeWindowAssociation(struct npt_cs_encoder *enc,
+                                              uint32_t cmd_flags,
+                                              npt_object_id object_id,
+                                              HWND WindowHandle,
+                                              UINT Flags)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory_MakeWindowAssociation(WindowHandle,Flags);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory_MakeWindowAssociation_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, WindowHandle, Flags);
 }
 
 static inline size_t
@@ -269,23 +318,41 @@ npt_submit_IDXGIFactory_MakeWindowAssociation(struct npt_ring *ring,
                                               struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory_MakeWindowAssociation(WindowHandle,Flags);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory_MakeWindowAssociation_reply(WindowHandle,Flags)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory_MakeWindowAssociation(enc, cmd_flags, object_id, WindowHandle, Flags);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory_MakeWindowAssociation(WindowHandle,Flags);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory_MakeWindowAssociation_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, WindowHandle, Flags);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory_MakeWindowAssociation: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -341,12 +408,11 @@ npt_sizeof_IDXGIFactory_GetWindowAssociation(const HWND * pWindowHandle)
 }
 
 static inline void
-npt_encode_IDXGIFactory_GetWindowAssociation(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory_GetWindowAssociation_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                              uint32_t cmd_flags,
                                              npt_object_id object_id,
                                              HWND * pWindowHandle)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory_GetWindowAssociation(pWindowHandle);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory,
                                  NPT_METHOD_IDXGIFactory_GetWindowAssociation),
@@ -356,6 +422,20 @@ npt_encode_IDXGIFactory_GetWindowAssociation(struct npt_cs_encoder *enc,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pWindowHandle (output only) */
+}
+
+static inline void
+npt_encode_IDXGIFactory_GetWindowAssociation(struct npt_cs_encoder *enc,
+                                             uint32_t cmd_flags,
+                                             npt_object_id object_id,
+                                             HWND * pWindowHandle)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory_GetWindowAssociation(pWindowHandle);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory_GetWindowAssociation_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pWindowHandle);
 }
 
 static inline size_t
@@ -411,23 +491,41 @@ npt_submit_IDXGIFactory_GetWindowAssociation(struct npt_ring *ring,
                                              struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory_GetWindowAssociation(pWindowHandle);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory_GetWindowAssociation_reply(pWindowHandle)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory_GetWindowAssociation(enc, cmd_flags, object_id, pWindowHandle);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory_GetWindowAssociation(pWindowHandle);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory_GetWindowAssociation_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pWindowHandle);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory_GetWindowAssociation: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -492,14 +590,13 @@ cmd_size += sizeof(uint64_t);  /* ppSwapChain: guest id */
 }
 
 static inline void
-npt_encode_IDXGIFactory_CreateSwapChain(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory_CreateSwapChain_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                         uint32_t cmd_flags,
                                         npt_object_id object_id,
                                         IUnknown * pDevice,
                                         DXGI_SWAP_CHAIN_DESC * pDesc,
                                         IDXGISwapChain ** ppSwapChain)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory_CreateSwapChain(pDevice,pDesc,ppSwapChain);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory,
                                  NPT_METHOD_IDXGIFactory_CreateSwapChain),
@@ -519,6 +616,22 @@ npt_encode_IDXGIFactory_CreateSwapChain(struct npt_cs_encoder *enc,
     }
     npt_encode_uint64_t(enc, &_gid_ppSwapChain);
 }
+}
+
+static inline void
+npt_encode_IDXGIFactory_CreateSwapChain(struct npt_cs_encoder *enc,
+                                        uint32_t cmd_flags,
+                                        npt_object_id object_id,
+                                        IUnknown * pDevice,
+                                        DXGI_SWAP_CHAIN_DESC * pDesc,
+                                        IDXGISwapChain ** ppSwapChain)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory_CreateSwapChain(pDevice,pDesc,ppSwapChain);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory_CreateSwapChain_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDevice, pDesc, ppSwapChain);
 }
 
 static inline size_t
@@ -573,23 +686,44 @@ npt_submit_IDXGIFactory_CreateSwapChain(struct npt_ring *ring,
                                         struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory_CreateSwapChain(pDevice,pDesc,ppSwapChain);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory_CreateSwapChain_reply(pDevice,pDesc,ppSwapChain)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory_CreateSwapChain(enc, cmd_flags, object_id, pDevice, pDesc, ppSwapChain);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory_CreateSwapChain(pDevice,pDesc,ppSwapChain);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory_CreateSwapChain_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDevice, pDesc, ppSwapChain);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory_CreateSwapChain: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppSwapChain) *ppSwapChain = NULL;
     }
 }
 
@@ -654,13 +788,12 @@ cmd_size += sizeof(uint64_t);  /* ppAdapter: guest id */
 }
 
 static inline void
-npt_encode_IDXGIFactory_CreateSoftwareAdapter(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory_CreateSoftwareAdapter_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                               uint32_t cmd_flags,
                                               npt_object_id object_id,
                                               HMODULE Module,
                                               IDXGIAdapter ** ppAdapter)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory_CreateSoftwareAdapter(Module,ppAdapter);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory,
                                  NPT_METHOD_IDXGIFactory_CreateSoftwareAdapter),
@@ -678,6 +811,21 @@ npt_encode_IDXGIFactory_CreateSoftwareAdapter(struct npt_cs_encoder *enc,
     }
     npt_encode_uint64_t(enc, &_gid_ppAdapter);
 }
+}
+
+static inline void
+npt_encode_IDXGIFactory_CreateSoftwareAdapter(struct npt_cs_encoder *enc,
+                                              uint32_t cmd_flags,
+                                              npt_object_id object_id,
+                                              HMODULE Module,
+                                              IDXGIAdapter ** ppAdapter)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory_CreateSoftwareAdapter(Module,ppAdapter);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory_CreateSoftwareAdapter_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, Module, ppAdapter);
 }
 
 static inline size_t
@@ -730,23 +878,44 @@ npt_submit_IDXGIFactory_CreateSoftwareAdapter(struct npt_ring *ring,
                                               struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory_CreateSoftwareAdapter(Module,ppAdapter);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory_CreateSoftwareAdapter_reply(Module,ppAdapter)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory_CreateSoftwareAdapter(enc, cmd_flags, object_id, Module, ppAdapter);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory_CreateSoftwareAdapter(Module,ppAdapter);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory_CreateSoftwareAdapter_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, Module, ppAdapter);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory_CreateSoftwareAdapter: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppAdapter) *ppAdapter = NULL;
     }
 }
 
@@ -810,13 +979,12 @@ cmd_size += sizeof(uint64_t);  /* ppAdapter: guest id */
 }
 
 static inline void
-npt_encode_IDXGIFactory1_EnumAdapters1(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory1_EnumAdapters1_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                        uint32_t cmd_flags,
                                        npt_object_id object_id,
                                        UINT Adapter,
                                        IDXGIAdapter1 ** ppAdapter)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory1_EnumAdapters1(Adapter,ppAdapter);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory1,
                                  NPT_METHOD_IDXGIFactory1_EnumAdapters1),
@@ -834,6 +1002,21 @@ npt_encode_IDXGIFactory1_EnumAdapters1(struct npt_cs_encoder *enc,
     }
     npt_encode_uint64_t(enc, &_gid_ppAdapter);
 }
+}
+
+static inline void
+npt_encode_IDXGIFactory1_EnumAdapters1(struct npt_cs_encoder *enc,
+                                       uint32_t cmd_flags,
+                                       npt_object_id object_id,
+                                       UINT Adapter,
+                                       IDXGIAdapter1 ** ppAdapter)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory1_EnumAdapters1(Adapter,ppAdapter);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory1_EnumAdapters1_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, Adapter, ppAdapter);
 }
 
 static inline size_t
@@ -896,23 +1079,44 @@ npt_submit_IDXGIFactory1_EnumAdapters1(struct npt_ring *ring,
                                        struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory1_EnumAdapters1(Adapter,ppAdapter);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory1_EnumAdapters1_reply(Adapter,ppAdapter)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory1_EnumAdapters1(enc, cmd_flags, object_id, Adapter, ppAdapter);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory1_EnumAdapters1(Adapter,ppAdapter);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory1_EnumAdapters1_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, Adapter, ppAdapter);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory1_EnumAdapters1: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppAdapter) *ppAdapter = NULL;
     }
 }
 
@@ -958,11 +1162,10 @@ npt_sizeof_IDXGIFactory1_IsCurrent(void)
 }
 
 static inline void
-npt_encode_IDXGIFactory1_IsCurrent(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory1_IsCurrent_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                    uint32_t cmd_flags,
                                    npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory1_IsCurrent();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory1,
                                  NPT_METHOD_IDXGIFactory1_IsCurrent),
@@ -971,6 +1174,19 @@ npt_encode_IDXGIFactory1_IsCurrent(struct npt_cs_encoder *enc,
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_IDXGIFactory1_IsCurrent(struct npt_cs_encoder *enc,
+                                   uint32_t cmd_flags,
+                                   npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory1_IsCurrent();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory1_IsCurrent_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -1017,23 +1233,41 @@ npt_submit_IDXGIFactory1_IsCurrent(struct npt_ring *ring,
                                    struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory1_IsCurrent();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory1_IsCurrent_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory1_IsCurrent(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory1_IsCurrent();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory1_IsCurrent_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory1_IsCurrent: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1083,11 +1317,10 @@ npt_sizeof_IDXGIFactory2_IsWindowedStereoEnabled(void)
 }
 
 static inline void
-npt_encode_IDXGIFactory2_IsWindowedStereoEnabled(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory2_IsWindowedStereoEnabled_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                  uint32_t cmd_flags,
                                                  npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory2_IsWindowedStereoEnabled();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory2,
                                  NPT_METHOD_IDXGIFactory2_IsWindowedStereoEnabled),
@@ -1096,6 +1329,19 @@ npt_encode_IDXGIFactory2_IsWindowedStereoEnabled(struct npt_cs_encoder *enc,
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_IDXGIFactory2_IsWindowedStereoEnabled(struct npt_cs_encoder *enc,
+                                                 uint32_t cmd_flags,
+                                                 npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory2_IsWindowedStereoEnabled();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory2_IsWindowedStereoEnabled_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -1142,23 +1388,41 @@ npt_submit_IDXGIFactory2_IsWindowedStereoEnabled(struct npt_ring *ring,
                                                  struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory2_IsWindowedStereoEnabled();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory2_IsWindowedStereoEnabled_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory2_IsWindowedStereoEnabled(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory2_IsWindowedStereoEnabled();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory2_IsWindowedStereoEnabled_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory2_IsWindowedStereoEnabled: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1229,7 +1493,7 @@ cmd_size += sizeof(uint64_t);  /* ppSwapChain: guest id */
 }
 
 static inline void
-npt_encode_IDXGIFactory2_CreateSwapChainForHwnd(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory2_CreateSwapChainForHwnd_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                 uint32_t cmd_flags,
                                                 npt_object_id object_id,
                                                 IUnknown * pDevice,
@@ -1239,7 +1503,6 @@ npt_encode_IDXGIFactory2_CreateSwapChainForHwnd(struct npt_cs_encoder *enc,
                                                 IDXGIOutput * pRestrictToOutput,
                                                 IDXGISwapChain1 ** ppSwapChain)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory2_CreateSwapChainForHwnd(pDevice,hWnd,pDesc,pFullscreenDesc,pRestrictToOutput,ppSwapChain);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory2,
                                  NPT_METHOD_IDXGIFactory2_CreateSwapChainForHwnd),
@@ -1263,6 +1526,25 @@ npt_encode_IDXGIFactory2_CreateSwapChainForHwnd(struct npt_cs_encoder *enc,
     }
     npt_encode_uint64_t(enc, &_gid_ppSwapChain);
 }
+}
+
+static inline void
+npt_encode_IDXGIFactory2_CreateSwapChainForHwnd(struct npt_cs_encoder *enc,
+                                                uint32_t cmd_flags,
+                                                npt_object_id object_id,
+                                                IUnknown * pDevice,
+                                                HWND hWnd,
+                                                const DXGI_SWAP_CHAIN_DESC1 * pDesc,
+                                                const DXGI_SWAP_CHAIN_FULLSCREEN_DESC * pFullscreenDesc,
+                                                IDXGIOutput * pRestrictToOutput,
+                                                IDXGISwapChain1 ** ppSwapChain)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory2_CreateSwapChainForHwnd(pDevice,hWnd,pDesc,pFullscreenDesc,pRestrictToOutput,ppSwapChain);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory2_CreateSwapChainForHwnd_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput, ppSwapChain);
 }
 
 static inline size_t
@@ -1323,23 +1605,44 @@ npt_submit_IDXGIFactory2_CreateSwapChainForHwnd(struct npt_ring *ring,
                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory2_CreateSwapChainForHwnd(pDevice,hWnd,pDesc,pFullscreenDesc,pRestrictToOutput,ppSwapChain);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory2_CreateSwapChainForHwnd_reply(pDevice,hWnd,pDesc,pFullscreenDesc,pRestrictToOutput,ppSwapChain)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory2_CreateSwapChainForHwnd(enc, cmd_flags, object_id, pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput, ppSwapChain);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory2_CreateSwapChainForHwnd(pDevice,hWnd,pDesc,pFullscreenDesc,pRestrictToOutput,ppSwapChain);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory2_CreateSwapChainForHwnd_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput, ppSwapChain);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory2_CreateSwapChainForHwnd: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppSwapChain) *ppSwapChain = NULL;
     }
 }
 
@@ -1418,7 +1721,7 @@ cmd_size += sizeof(uint64_t);  /* ppSwapChain: guest id */
 }
 
 static inline void
-npt_encode_IDXGIFactory2_CreateSwapChainForCoreWindow(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory2_CreateSwapChainForCoreWindow_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                       uint32_t cmd_flags,
                                                       npt_object_id object_id,
                                                       IUnknown * pDevice,
@@ -1427,7 +1730,6 @@ npt_encode_IDXGIFactory2_CreateSwapChainForCoreWindow(struct npt_cs_encoder *enc
                                                       IDXGIOutput * pRestrictToOutput,
                                                       IDXGISwapChain1 ** ppSwapChain)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory2_CreateSwapChainForCoreWindow(pDevice,pWindow,pDesc,pRestrictToOutput,ppSwapChain);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory2,
                                  NPT_METHOD_IDXGIFactory2_CreateSwapChainForCoreWindow),
@@ -1449,6 +1751,24 @@ npt_encode_IDXGIFactory2_CreateSwapChainForCoreWindow(struct npt_cs_encoder *enc
     }
     npt_encode_uint64_t(enc, &_gid_ppSwapChain);
 }
+}
+
+static inline void
+npt_encode_IDXGIFactory2_CreateSwapChainForCoreWindow(struct npt_cs_encoder *enc,
+                                                      uint32_t cmd_flags,
+                                                      npt_object_id object_id,
+                                                      IUnknown * pDevice,
+                                                      IUnknown * pWindow,
+                                                      const DXGI_SWAP_CHAIN_DESC1 * pDesc,
+                                                      IDXGIOutput * pRestrictToOutput,
+                                                      IDXGISwapChain1 ** ppSwapChain)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory2_CreateSwapChainForCoreWindow(pDevice,pWindow,pDesc,pRestrictToOutput,ppSwapChain);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory2_CreateSwapChainForCoreWindow_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDevice, pWindow, pDesc, pRestrictToOutput, ppSwapChain);
 }
 
 static inline size_t
@@ -1507,23 +1827,44 @@ npt_submit_IDXGIFactory2_CreateSwapChainForCoreWindow(struct npt_ring *ring,
                                                       struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory2_CreateSwapChainForCoreWindow(pDevice,pWindow,pDesc,pRestrictToOutput,ppSwapChain);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory2_CreateSwapChainForCoreWindow_reply(pDevice,pWindow,pDesc,pRestrictToOutput,ppSwapChain)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory2_CreateSwapChainForCoreWindow(enc, cmd_flags, object_id, pDevice, pWindow, pDesc, pRestrictToOutput, ppSwapChain);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory2_CreateSwapChainForCoreWindow(pDevice,pWindow,pDesc,pRestrictToOutput,ppSwapChain);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory2_CreateSwapChainForCoreWindow_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDevice, pWindow, pDesc, pRestrictToOutput, ppSwapChain);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory2_CreateSwapChainForCoreWindow: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppSwapChain) *ppSwapChain = NULL;
     }
 }
 
@@ -1587,13 +1928,12 @@ npt_sizeof_IDXGIFactory2_GetSharedResourceAdapterLuid(const HANDLE hResource,con
 }
 
 static inline void
-npt_encode_IDXGIFactory2_GetSharedResourceAdapterLuid(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory2_GetSharedResourceAdapterLuid_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                       uint32_t cmd_flags,
                                                       npt_object_id object_id,
                                                       HANDLE hResource,
                                                       LUID * pLuid)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory2_GetSharedResourceAdapterLuid(hResource,pLuid);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory2,
                                  NPT_METHOD_IDXGIFactory2_GetSharedResourceAdapterLuid),
@@ -1604,6 +1944,21 @@ npt_encode_IDXGIFactory2_GetSharedResourceAdapterLuid(struct npt_cs_encoder *enc
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_win32_handle(enc, npt_win32_handle_get_id((const void *)(uintptr_t)hResource));
 /* skip pLuid (output only) */
+}
+
+static inline void
+npt_encode_IDXGIFactory2_GetSharedResourceAdapterLuid(struct npt_cs_encoder *enc,
+                                                      uint32_t cmd_flags,
+                                                      npt_object_id object_id,
+                                                      HANDLE hResource,
+                                                      LUID * pLuid)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory2_GetSharedResourceAdapterLuid(hResource,pLuid);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory2_GetSharedResourceAdapterLuid_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, hResource, pLuid);
 }
 
 static inline size_t
@@ -1660,23 +2015,41 @@ npt_submit_IDXGIFactory2_GetSharedResourceAdapterLuid(struct npt_ring *ring,
                                                       struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory2_GetSharedResourceAdapterLuid(hResource,pLuid);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory2_GetSharedResourceAdapterLuid_reply(hResource,pLuid)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory2_GetSharedResourceAdapterLuid(enc, cmd_flags, object_id, hResource, pLuid);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory2_GetSharedResourceAdapterLuid(hResource,pLuid);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory2_GetSharedResourceAdapterLuid_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, hResource, pLuid);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory2_GetSharedResourceAdapterLuid: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1736,14 +2109,13 @@ npt_sizeof_IDXGIFactory2_RegisterStereoStatusWindow(const HWND WindowHandle,cons
 }
 
 static inline void
-npt_encode_IDXGIFactory2_RegisterStereoStatusWindow(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory2_RegisterStereoStatusWindow_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                     uint32_t cmd_flags,
                                                     npt_object_id object_id,
                                                     HWND WindowHandle,
                                                     UINT wMsg,
                                                     DWORD * pdwCookie)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory2_RegisterStereoStatusWindow(WindowHandle,wMsg,pdwCookie);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory2,
                                  NPT_METHOD_IDXGIFactory2_RegisterStereoStatusWindow),
@@ -1755,6 +2127,22 @@ npt_encode_IDXGIFactory2_RegisterStereoStatusWindow(struct npt_cs_encoder *enc,
     npt_encode_win32_handle(enc, npt_win32_handle_get_id((const void *)(uintptr_t)WindowHandle));
     npt_encode_UINT(enc, &wMsg);
 /* skip pdwCookie (output only) */
+}
+
+static inline void
+npt_encode_IDXGIFactory2_RegisterStereoStatusWindow(struct npt_cs_encoder *enc,
+                                                    uint32_t cmd_flags,
+                                                    npt_object_id object_id,
+                                                    HWND WindowHandle,
+                                                    UINT wMsg,
+                                                    DWORD * pdwCookie)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory2_RegisterStereoStatusWindow(WindowHandle,wMsg,pdwCookie);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory2_RegisterStereoStatusWindow_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, WindowHandle, wMsg, pdwCookie);
 }
 
 static inline size_t
@@ -1813,23 +2201,41 @@ npt_submit_IDXGIFactory2_RegisterStereoStatusWindow(struct npt_ring *ring,
                                                     struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory2_RegisterStereoStatusWindow(WindowHandle,wMsg,pdwCookie);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory2_RegisterStereoStatusWindow_reply(WindowHandle,wMsg,pdwCookie)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory2_RegisterStereoStatusWindow(enc, cmd_flags, object_id, WindowHandle, wMsg, pdwCookie);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory2_RegisterStereoStatusWindow(WindowHandle,wMsg,pdwCookie);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory2_RegisterStereoStatusWindow_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, WindowHandle, wMsg, pdwCookie);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory2_RegisterStereoStatusWindow: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -1889,13 +2295,12 @@ npt_sizeof_IDXGIFactory2_RegisterStereoStatusEvent(const HANDLE hEvent,const DWO
 }
 
 static inline void
-npt_encode_IDXGIFactory2_RegisterStereoStatusEvent(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory2_RegisterStereoStatusEvent_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                    uint32_t cmd_flags,
                                                    npt_object_id object_id,
                                                    HANDLE hEvent,
                                                    DWORD * pdwCookie)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory2_RegisterStereoStatusEvent(hEvent,pdwCookie);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory2,
                                  NPT_METHOD_IDXGIFactory2_RegisterStereoStatusEvent),
@@ -1906,6 +2311,21 @@ npt_encode_IDXGIFactory2_RegisterStereoStatusEvent(struct npt_cs_encoder *enc,
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_win32_handle(enc, npt_win32_handle_get_id((const void *)(uintptr_t)hEvent));
 /* skip pdwCookie (output only) */
+}
+
+static inline void
+npt_encode_IDXGIFactory2_RegisterStereoStatusEvent(struct npt_cs_encoder *enc,
+                                                   uint32_t cmd_flags,
+                                                   npt_object_id object_id,
+                                                   HANDLE hEvent,
+                                                   DWORD * pdwCookie)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory2_RegisterStereoStatusEvent(hEvent,pdwCookie);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory2_RegisterStereoStatusEvent_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, hEvent, pdwCookie);
 }
 
 static inline size_t
@@ -1962,23 +2382,41 @@ npt_submit_IDXGIFactory2_RegisterStereoStatusEvent(struct npt_ring *ring,
                                                    struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory2_RegisterStereoStatusEvent(hEvent,pdwCookie);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory2_RegisterStereoStatusEvent_reply(hEvent,pdwCookie)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory2_RegisterStereoStatusEvent(enc, cmd_flags, object_id, hEvent, pdwCookie);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory2_RegisterStereoStatusEvent(hEvent,pdwCookie);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory2_RegisterStereoStatusEvent_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, hEvent, pdwCookie);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory2_RegisterStereoStatusEvent: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -2033,12 +2471,11 @@ npt_sizeof_IDXGIFactory2_UnregisterStereoStatus(const DWORD dwCookie)
 }
 
 static inline void
-npt_encode_IDXGIFactory2_UnregisterStereoStatus(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory2_UnregisterStereoStatus_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                 uint32_t cmd_flags,
                                                 npt_object_id object_id,
                                                 DWORD dwCookie)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory2_UnregisterStereoStatus(dwCookie);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory2,
                                  NPT_METHOD_IDXGIFactory2_UnregisterStereoStatus),
@@ -2048,6 +2485,20 @@ npt_encode_IDXGIFactory2_UnregisterStereoStatus(struct npt_cs_encoder *enc,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_DWORD(enc, &dwCookie);
+}
+
+static inline void
+npt_encode_IDXGIFactory2_UnregisterStereoStatus(struct npt_cs_encoder *enc,
+                                                uint32_t cmd_flags,
+                                                npt_object_id object_id,
+                                                DWORD dwCookie)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory2_UnregisterStereoStatus(dwCookie);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory2_UnregisterStereoStatus_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, dwCookie);
 }
 
 static inline size_t
@@ -2071,23 +2522,41 @@ npt_submit_IDXGIFactory2_UnregisterStereoStatus(struct npt_ring *ring,
                                                 struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory2_UnregisterStereoStatus(dwCookie);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory2_UnregisterStereoStatus_reply(dwCookie)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory2_UnregisterStereoStatus(enc, cmd_flags, object_id, dwCookie);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory2_UnregisterStereoStatus(dwCookie);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory2_UnregisterStereoStatus_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, dwCookie);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory2_UnregisterStereoStatus: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -2140,14 +2609,13 @@ npt_sizeof_IDXGIFactory2_RegisterOcclusionStatusWindow(const HWND WindowHandle,c
 }
 
 static inline void
-npt_encode_IDXGIFactory2_RegisterOcclusionStatusWindow(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory2_RegisterOcclusionStatusWindow_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                        uint32_t cmd_flags,
                                                        npt_object_id object_id,
                                                        HWND WindowHandle,
                                                        UINT wMsg,
                                                        DWORD * pdwCookie)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory2_RegisterOcclusionStatusWindow(WindowHandle,wMsg,pdwCookie);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory2,
                                  NPT_METHOD_IDXGIFactory2_RegisterOcclusionStatusWindow),
@@ -2159,6 +2627,22 @@ npt_encode_IDXGIFactory2_RegisterOcclusionStatusWindow(struct npt_cs_encoder *en
     npt_encode_win32_handle(enc, npt_win32_handle_get_id((const void *)(uintptr_t)WindowHandle));
     npt_encode_UINT(enc, &wMsg);
 /* skip pdwCookie (output only) */
+}
+
+static inline void
+npt_encode_IDXGIFactory2_RegisterOcclusionStatusWindow(struct npt_cs_encoder *enc,
+                                                       uint32_t cmd_flags,
+                                                       npt_object_id object_id,
+                                                       HWND WindowHandle,
+                                                       UINT wMsg,
+                                                       DWORD * pdwCookie)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory2_RegisterOcclusionStatusWindow(WindowHandle,wMsg,pdwCookie);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory2_RegisterOcclusionStatusWindow_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, WindowHandle, wMsg, pdwCookie);
 }
 
 static inline size_t
@@ -2217,23 +2701,41 @@ npt_submit_IDXGIFactory2_RegisterOcclusionStatusWindow(struct npt_ring *ring,
                                                        struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory2_RegisterOcclusionStatusWindow(WindowHandle,wMsg,pdwCookie);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory2_RegisterOcclusionStatusWindow_reply(WindowHandle,wMsg,pdwCookie)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory2_RegisterOcclusionStatusWindow(enc, cmd_flags, object_id, WindowHandle, wMsg, pdwCookie);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory2_RegisterOcclusionStatusWindow(WindowHandle,wMsg,pdwCookie);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory2_RegisterOcclusionStatusWindow_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, WindowHandle, wMsg, pdwCookie);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory2_RegisterOcclusionStatusWindow: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -2293,13 +2795,12 @@ npt_sizeof_IDXGIFactory2_RegisterOcclusionStatusEvent(const HANDLE hEvent,const 
 }
 
 static inline void
-npt_encode_IDXGIFactory2_RegisterOcclusionStatusEvent(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory2_RegisterOcclusionStatusEvent_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                       uint32_t cmd_flags,
                                                       npt_object_id object_id,
                                                       HANDLE hEvent,
                                                       DWORD * pdwCookie)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory2_RegisterOcclusionStatusEvent(hEvent,pdwCookie);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory2,
                                  NPT_METHOD_IDXGIFactory2_RegisterOcclusionStatusEvent),
@@ -2310,6 +2811,21 @@ npt_encode_IDXGIFactory2_RegisterOcclusionStatusEvent(struct npt_cs_encoder *enc
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_win32_handle(enc, npt_win32_handle_get_id((const void *)(uintptr_t)hEvent));
 /* skip pdwCookie (output only) */
+}
+
+static inline void
+npt_encode_IDXGIFactory2_RegisterOcclusionStatusEvent(struct npt_cs_encoder *enc,
+                                                      uint32_t cmd_flags,
+                                                      npt_object_id object_id,
+                                                      HANDLE hEvent,
+                                                      DWORD * pdwCookie)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory2_RegisterOcclusionStatusEvent(hEvent,pdwCookie);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory2_RegisterOcclusionStatusEvent_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, hEvent, pdwCookie);
 }
 
 static inline size_t
@@ -2366,23 +2882,41 @@ npt_submit_IDXGIFactory2_RegisterOcclusionStatusEvent(struct npt_ring *ring,
                                                       struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory2_RegisterOcclusionStatusEvent(hEvent,pdwCookie);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory2_RegisterOcclusionStatusEvent_reply(hEvent,pdwCookie)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory2_RegisterOcclusionStatusEvent(enc, cmd_flags, object_id, hEvent, pdwCookie);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory2_RegisterOcclusionStatusEvent(hEvent,pdwCookie);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory2_RegisterOcclusionStatusEvent_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, hEvent, pdwCookie);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory2_RegisterOcclusionStatusEvent: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -2437,12 +2971,11 @@ npt_sizeof_IDXGIFactory2_UnregisterOcclusionStatus(const DWORD dwCookie)
 }
 
 static inline void
-npt_encode_IDXGIFactory2_UnregisterOcclusionStatus(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory2_UnregisterOcclusionStatus_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                    uint32_t cmd_flags,
                                                    npt_object_id object_id,
                                                    DWORD dwCookie)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory2_UnregisterOcclusionStatus(dwCookie);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory2,
                                  NPT_METHOD_IDXGIFactory2_UnregisterOcclusionStatus),
@@ -2452,6 +2985,20 @@ npt_encode_IDXGIFactory2_UnregisterOcclusionStatus(struct npt_cs_encoder *enc,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_DWORD(enc, &dwCookie);
+}
+
+static inline void
+npt_encode_IDXGIFactory2_UnregisterOcclusionStatus(struct npt_cs_encoder *enc,
+                                                   uint32_t cmd_flags,
+                                                   npt_object_id object_id,
+                                                   DWORD dwCookie)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory2_UnregisterOcclusionStatus(dwCookie);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory2_UnregisterOcclusionStatus_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, dwCookie);
 }
 
 static inline size_t
@@ -2475,23 +3022,41 @@ npt_submit_IDXGIFactory2_UnregisterOcclusionStatus(struct npt_ring *ring,
                                                    struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory2_UnregisterOcclusionStatus(dwCookie);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory2_UnregisterOcclusionStatus_reply(dwCookie)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory2_UnregisterOcclusionStatus(enc, cmd_flags, object_id, dwCookie);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory2_UnregisterOcclusionStatus(dwCookie);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory2_UnregisterOcclusionStatus_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, dwCookie);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory2_UnregisterOcclusionStatus: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -2553,7 +3118,7 @@ cmd_size += sizeof(uint64_t);  /* ppSwapChain: guest id */
 }
 
 static inline void
-npt_encode_IDXGIFactory2_CreateSwapChainForComposition(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory2_CreateSwapChainForComposition_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                        uint32_t cmd_flags,
                                                        npt_object_id object_id,
                                                        IUnknown * pDevice,
@@ -2561,7 +3126,6 @@ npt_encode_IDXGIFactory2_CreateSwapChainForComposition(struct npt_cs_encoder *en
                                                        IDXGIOutput * pRestrictToOutput,
                                                        IDXGISwapChain1 ** ppSwapChain)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory2_CreateSwapChainForComposition(pDevice,pDesc,pRestrictToOutput,ppSwapChain);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory2,
                                  NPT_METHOD_IDXGIFactory2_CreateSwapChainForComposition),
@@ -2582,6 +3146,23 @@ npt_encode_IDXGIFactory2_CreateSwapChainForComposition(struct npt_cs_encoder *en
     }
     npt_encode_uint64_t(enc, &_gid_ppSwapChain);
 }
+}
+
+static inline void
+npt_encode_IDXGIFactory2_CreateSwapChainForComposition(struct npt_cs_encoder *enc,
+                                                       uint32_t cmd_flags,
+                                                       npt_object_id object_id,
+                                                       IUnknown * pDevice,
+                                                       const DXGI_SWAP_CHAIN_DESC1 * pDesc,
+                                                       IDXGIOutput * pRestrictToOutput,
+                                                       IDXGISwapChain1 ** ppSwapChain)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory2_CreateSwapChainForComposition(pDevice,pDesc,pRestrictToOutput,ppSwapChain);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory2_CreateSwapChainForComposition_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDevice, pDesc, pRestrictToOutput, ppSwapChain);
 }
 
 static inline size_t
@@ -2638,23 +3219,44 @@ npt_submit_IDXGIFactory2_CreateSwapChainForComposition(struct npt_ring *ring,
                                                        struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory2_CreateSwapChainForComposition(pDevice,pDesc,pRestrictToOutput,ppSwapChain);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory2_CreateSwapChainForComposition_reply(pDevice,pDesc,pRestrictToOutput,ppSwapChain)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory2_CreateSwapChainForComposition(enc, cmd_flags, object_id, pDevice, pDesc, pRestrictToOutput, ppSwapChain);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory2_CreateSwapChainForComposition(pDevice,pDesc,pRestrictToOutput,ppSwapChain);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory2_CreateSwapChainForComposition_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDevice, pDesc, pRestrictToOutput, ppSwapChain);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory2_CreateSwapChainForComposition: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppSwapChain) *ppSwapChain = NULL;
     }
 }
 
@@ -2712,11 +3314,10 @@ npt_sizeof_IDXGIFactory3_GetCreationFlags(void)
 }
 
 static inline void
-npt_encode_IDXGIFactory3_GetCreationFlags(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory3_GetCreationFlags_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                           uint32_t cmd_flags,
                                           npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory3_GetCreationFlags();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory3,
                                  NPT_METHOD_IDXGIFactory3_GetCreationFlags),
@@ -2725,6 +3326,19 @@ npt_encode_IDXGIFactory3_GetCreationFlags(struct npt_cs_encoder *enc,
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_IDXGIFactory3_GetCreationFlags(struct npt_cs_encoder *enc,
+                                          uint32_t cmd_flags,
+                                          npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory3_GetCreationFlags();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory3_GetCreationFlags_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -2771,23 +3385,41 @@ npt_submit_IDXGIFactory3_GetCreationFlags(struct npt_ring *ring,
                                           struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory3_GetCreationFlags();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory3_GetCreationFlags_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory3_GetCreationFlags(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory3_GetCreationFlags();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory3_GetCreationFlags_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory3_GetCreationFlags: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -2851,14 +3483,13 @@ cmd_size += sizeof(uint64_t);  /* ppvAdapter: guest id */
 }
 
 static inline void
-npt_encode_IDXGIFactory4_EnumAdapterByLuid(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory4_EnumAdapterByLuid_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                            uint32_t cmd_flags,
                                            npt_object_id object_id,
                                            LUID AdapterLuid,
                                            const IID * riid,
                                            void ** ppvAdapter)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory4_EnumAdapterByLuid(AdapterLuid,riid,ppvAdapter);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory4,
                                  NPT_METHOD_IDXGIFactory4_EnumAdapterByLuid),
@@ -2878,6 +3509,22 @@ npt_encode_IDXGIFactory4_EnumAdapterByLuid(struct npt_cs_encoder *enc,
     }
     npt_encode_uint64_t(enc, &_gid_ppvAdapter);
 }
+}
+
+static inline void
+npt_encode_IDXGIFactory4_EnumAdapterByLuid(struct npt_cs_encoder *enc,
+                                           uint32_t cmd_flags,
+                                           npt_object_id object_id,
+                                           LUID AdapterLuid,
+                                           const IID * riid,
+                                           void ** ppvAdapter)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory4_EnumAdapterByLuid(AdapterLuid,riid,ppvAdapter);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory4_EnumAdapterByLuid_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, AdapterLuid, riid, ppvAdapter);
 }
 
 static inline size_t
@@ -2942,23 +3589,44 @@ npt_submit_IDXGIFactory4_EnumAdapterByLuid(struct npt_ring *ring,
                                            struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory4_EnumAdapterByLuid(AdapterLuid,riid,ppvAdapter);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory4_EnumAdapterByLuid_reply(AdapterLuid,riid,ppvAdapter)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory4_EnumAdapterByLuid(enc, cmd_flags, object_id, AdapterLuid, riid, ppvAdapter);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory4_EnumAdapterByLuid(AdapterLuid,riid,ppvAdapter);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory4_EnumAdapterByLuid_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, AdapterLuid, riid, ppvAdapter);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory4_EnumAdapterByLuid: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppvAdapter) *ppvAdapter = NULL;
     }
 }
 
@@ -3017,13 +3685,12 @@ cmd_size += sizeof(uint64_t);  /* ppvAdapter: guest id */
 }
 
 static inline void
-npt_encode_IDXGIFactory4_EnumWarpAdapter(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory4_EnumWarpAdapter_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                          uint32_t cmd_flags,
                                          npt_object_id object_id,
                                          const IID * riid,
                                          void ** ppvAdapter)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory4_EnumWarpAdapter(riid,ppvAdapter);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory4,
                                  NPT_METHOD_IDXGIFactory4_EnumWarpAdapter),
@@ -3042,6 +3709,21 @@ npt_encode_IDXGIFactory4_EnumWarpAdapter(struct npt_cs_encoder *enc,
     }
     npt_encode_uint64_t(enc, &_gid_ppvAdapter);
 }
+}
+
+static inline void
+npt_encode_IDXGIFactory4_EnumWarpAdapter(struct npt_cs_encoder *enc,
+                                         uint32_t cmd_flags,
+                                         npt_object_id object_id,
+                                         const IID * riid,
+                                         void ** ppvAdapter)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory4_EnumWarpAdapter(riid,ppvAdapter);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory4_EnumWarpAdapter_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, riid, ppvAdapter);
 }
 
 static inline size_t
@@ -3104,23 +3786,44 @@ npt_submit_IDXGIFactory4_EnumWarpAdapter(struct npt_ring *ring,
                                          struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory4_EnumWarpAdapter(riid,ppvAdapter);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory4_EnumWarpAdapter_reply(riid,ppvAdapter)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory4_EnumWarpAdapter(enc, cmd_flags, object_id, riid, ppvAdapter);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory4_EnumWarpAdapter(riid,ppvAdapter);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory4_EnumWarpAdapter_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, riid, ppvAdapter);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory4_EnumWarpAdapter: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppvAdapter) *ppvAdapter = NULL;
     }
 }
 
@@ -3177,14 +3880,13 @@ npt_sizeof_IDXGIFactory5_CheckFeatureSupport(const DXGI_FEATURE Feature,const vo
 }
 
 static inline void
-npt_encode_IDXGIFactory5_CheckFeatureSupport(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory5_CheckFeatureSupport_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                              uint32_t cmd_flags,
                                              npt_object_id object_id,
                                              DXGI_FEATURE Feature,
                                              void * pFeatureSupportData,
                                              UINT FeatureSupportDataSize)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory5_CheckFeatureSupport(Feature,pFeatureSupportData,FeatureSupportDataSize);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory5,
                                  NPT_METHOD_IDXGIFactory5_CheckFeatureSupport),
@@ -3201,6 +3903,22 @@ npt_encode_IDXGIFactory5_CheckFeatureSupport(struct npt_cs_encoder *enc,
         npt_encode_array_count(enc, 0);
     }
     npt_encode_UINT(enc, &FeatureSupportDataSize);
+}
+
+static inline void
+npt_encode_IDXGIFactory5_CheckFeatureSupport(struct npt_cs_encoder *enc,
+                                             uint32_t cmd_flags,
+                                             npt_object_id object_id,
+                                             DXGI_FEATURE Feature,
+                                             void * pFeatureSupportData,
+                                             UINT FeatureSupportDataSize)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory5_CheckFeatureSupport(Feature,pFeatureSupportData,FeatureSupportDataSize);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory5_CheckFeatureSupport_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, Feature, pFeatureSupportData, FeatureSupportDataSize);
 }
 
 static inline size_t
@@ -3266,23 +3984,41 @@ npt_submit_IDXGIFactory5_CheckFeatureSupport(struct npt_ring *ring,
                                              struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory5_CheckFeatureSupport(Feature,pFeatureSupportData,FeatureSupportDataSize);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory5_CheckFeatureSupport_reply(Feature,pFeatureSupportData,FeatureSupportDataSize)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory5_CheckFeatureSupport(enc, cmd_flags, object_id, Feature, pFeatureSupportData, FeatureSupportDataSize);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory5_CheckFeatureSupport(Feature,pFeatureSupportData,FeatureSupportDataSize);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory5_CheckFeatureSupport_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, Feature, pFeatureSupportData, FeatureSupportDataSize);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory5_CheckFeatureSupport: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -3354,7 +4090,7 @@ cmd_size += sizeof(uint64_t);  /* ppvAdapter: guest id */
 }
 
 static inline void
-npt_encode_IDXGIFactory6_EnumAdapterByGpuPreference(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory6_EnumAdapterByGpuPreference_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                     uint32_t cmd_flags,
                                                     npt_object_id object_id,
                                                     UINT Adapter,
@@ -3362,7 +4098,6 @@ npt_encode_IDXGIFactory6_EnumAdapterByGpuPreference(struct npt_cs_encoder *enc,
                                                     const IID * riid,
                                                     void ** ppvAdapter)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory6_EnumAdapterByGpuPreference(Adapter,GpuPreference,riid,ppvAdapter);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory6,
                                  NPT_METHOD_IDXGIFactory6_EnumAdapterByGpuPreference),
@@ -3383,6 +4118,23 @@ npt_encode_IDXGIFactory6_EnumAdapterByGpuPreference(struct npt_cs_encoder *enc,
     }
     npt_encode_uint64_t(enc, &_gid_ppvAdapter);
 }
+}
+
+static inline void
+npt_encode_IDXGIFactory6_EnumAdapterByGpuPreference(struct npt_cs_encoder *enc,
+                                                    uint32_t cmd_flags,
+                                                    npt_object_id object_id,
+                                                    UINT Adapter,
+                                                    DXGI_GPU_PREFERENCE GpuPreference,
+                                                    const IID * riid,
+                                                    void ** ppvAdapter)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory6_EnumAdapterByGpuPreference(Adapter,GpuPreference,riid,ppvAdapter);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory6_EnumAdapterByGpuPreference_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, Adapter, GpuPreference, riid, ppvAdapter);
 }
 
 static inline size_t
@@ -3449,23 +4201,44 @@ npt_submit_IDXGIFactory6_EnumAdapterByGpuPreference(struct npt_ring *ring,
                                                     struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory6_EnumAdapterByGpuPreference(Adapter,GpuPreference,riid,ppvAdapter);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory6_EnumAdapterByGpuPreference_reply(Adapter,GpuPreference,riid,ppvAdapter)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory6_EnumAdapterByGpuPreference(enc, cmd_flags, object_id, Adapter, GpuPreference, riid, ppvAdapter);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory6_EnumAdapterByGpuPreference(Adapter,GpuPreference,riid,ppvAdapter);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory6_EnumAdapterByGpuPreference_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, Adapter, GpuPreference, riid, ppvAdapter);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory6_EnumAdapterByGpuPreference: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppvAdapter) *ppvAdapter = NULL;
     }
 }
 
@@ -3517,13 +4290,12 @@ npt_sizeof_IDXGIFactory7_RegisterAdaptersChangedEvent(const HANDLE hEvent,const 
 }
 
 static inline void
-npt_encode_IDXGIFactory7_RegisterAdaptersChangedEvent(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory7_RegisterAdaptersChangedEvent_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                       uint32_t cmd_flags,
                                                       npt_object_id object_id,
                                                       HANDLE hEvent,
                                                       DWORD * pdwCookie)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory7_RegisterAdaptersChangedEvent(hEvent,pdwCookie);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory7,
                                  NPT_METHOD_IDXGIFactory7_RegisterAdaptersChangedEvent),
@@ -3534,6 +4306,21 @@ npt_encode_IDXGIFactory7_RegisterAdaptersChangedEvent(struct npt_cs_encoder *enc
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_win32_handle(enc, npt_win32_handle_get_id((const void *)(uintptr_t)hEvent));
 /* skip pdwCookie (output only) */
+}
+
+static inline void
+npt_encode_IDXGIFactory7_RegisterAdaptersChangedEvent(struct npt_cs_encoder *enc,
+                                                      uint32_t cmd_flags,
+                                                      npt_object_id object_id,
+                                                      HANDLE hEvent,
+                                                      DWORD * pdwCookie)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory7_RegisterAdaptersChangedEvent(hEvent,pdwCookie);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory7_RegisterAdaptersChangedEvent_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, hEvent, pdwCookie);
 }
 
 static inline size_t
@@ -3590,23 +4377,41 @@ npt_submit_IDXGIFactory7_RegisterAdaptersChangedEvent(struct npt_ring *ring,
                                                       struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory7_RegisterAdaptersChangedEvent(hEvent,pdwCookie);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory7_RegisterAdaptersChangedEvent_reply(hEvent,pdwCookie)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory7_RegisterAdaptersChangedEvent(enc, cmd_flags, object_id, hEvent, pdwCookie);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory7_RegisterAdaptersChangedEvent(hEvent,pdwCookie);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory7_RegisterAdaptersChangedEvent_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, hEvent, pdwCookie);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory7_RegisterAdaptersChangedEvent: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -3662,12 +4467,11 @@ npt_sizeof_IDXGIFactory7_UnregisterAdaptersChangedEvent(const DWORD dwCookie)
 }
 
 static inline void
-npt_encode_IDXGIFactory7_UnregisterAdaptersChangedEvent(struct npt_cs_encoder *enc,
+npt_encode_IDXGIFactory7_UnregisterAdaptersChangedEvent_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                         uint32_t cmd_flags,
                                                         npt_object_id object_id,
                                                         DWORD dwCookie)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_IDXGIFactory7_UnregisterAdaptersChangedEvent(dwCookie);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIFactory7,
                                  NPT_METHOD_IDXGIFactory7_UnregisterAdaptersChangedEvent),
@@ -3677,6 +4481,20 @@ npt_encode_IDXGIFactory7_UnregisterAdaptersChangedEvent(struct npt_cs_encoder *e
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_DWORD(enc, &dwCookie);
+}
+
+static inline void
+npt_encode_IDXGIFactory7_UnregisterAdaptersChangedEvent(struct npt_cs_encoder *enc,
+                                                        uint32_t cmd_flags,
+                                                        npt_object_id object_id,
+                                                        DWORD dwCookie)
+{
+    const size_t _cmd_size = npt_sizeof_IDXGIFactory7_UnregisterAdaptersChangedEvent(dwCookie);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_IDXGIFactory7_UnregisterAdaptersChangedEvent_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, dwCookie);
 }
 
 static inline size_t
@@ -3725,23 +4543,41 @@ npt_submit_IDXGIFactory7_UnregisterAdaptersChangedEvent(struct npt_ring *ring,
                                                         struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_IDXGIFactory7_UnregisterAdaptersChangedEvent(dwCookie);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_IDXGIFactory7_UnregisterAdaptersChangedEvent_reply(dwCookie)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_IDXGIFactory7_UnregisterAdaptersChangedEvent(enc, cmd_flags, object_id, dwCookie);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_IDXGIFactory7_UnregisterAdaptersChangedEvent(dwCookie);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_IDXGIFactory7_UnregisterAdaptersChangedEvent_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, dwCookie);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("IDXGIFactory7_UnregisterAdaptersChangedEvent: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

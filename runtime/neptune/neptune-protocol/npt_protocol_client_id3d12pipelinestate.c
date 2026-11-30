@@ -93,6 +93,7 @@ npt_id3d12pipelinestate_default_GetCachedBlob(void *self, ID3DBlob ** ppBlob)
     if (ppBlob)
         ppBlob = (ID3DBlob **)&_raw_ppBlob;
     HRESULT _ret = npt_call_ID3D12PipelineState_GetCachedBlob(npt_com_self_ring(self),npt_com_self_id(self),ppBlob,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -102,8 +103,21 @@ npt_id3d12pipelinestate_default_GetCachedBlob(void *self, ID3DBlob ** ppBlob)
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D10Blob);
         else
             *_orig_ppBlob = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppBlob)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppBlob) {
+            if (*_orig_ppBlob) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppBlob;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppBlob = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 

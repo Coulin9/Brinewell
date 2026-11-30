@@ -42,12 +42,11 @@ npt_sizeof_ID3D11AuthenticatedChannel_GetCertificateSize(const UINT * pCertifica
 }
 
 static inline void
-npt_encode_ID3D11AuthenticatedChannel_GetCertificateSize(struct npt_cs_encoder *enc,
+npt_encode_ID3D11AuthenticatedChannel_GetCertificateSize_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                          uint32_t cmd_flags,
                                                          npt_object_id object_id,
                                                          UINT * pCertificateSize)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11AuthenticatedChannel_GetCertificateSize(pCertificateSize);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11AuthenticatedChannel,
                                  NPT_METHOD_ID3D11AuthenticatedChannel_GetCertificateSize),
@@ -57,6 +56,20 @@ npt_encode_ID3D11AuthenticatedChannel_GetCertificateSize(struct npt_cs_encoder *
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pCertificateSize (output only) */
+}
+
+static inline void
+npt_encode_ID3D11AuthenticatedChannel_GetCertificateSize(struct npt_cs_encoder *enc,
+                                                         uint32_t cmd_flags,
+                                                         npt_object_id object_id,
+                                                         UINT * pCertificateSize)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11AuthenticatedChannel_GetCertificateSize(pCertificateSize);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11AuthenticatedChannel_GetCertificateSize_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pCertificateSize);
 }
 
 static inline size_t
@@ -111,23 +124,41 @@ npt_submit_ID3D11AuthenticatedChannel_GetCertificateSize(struct npt_ring *ring,
                                                          struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11AuthenticatedChannel_GetCertificateSize(pCertificateSize);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11AuthenticatedChannel_GetCertificateSize_reply(pCertificateSize)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11AuthenticatedChannel_GetCertificateSize(enc, cmd_flags, object_id, pCertificateSize);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11AuthenticatedChannel_GetCertificateSize(pCertificateSize);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11AuthenticatedChannel_GetCertificateSize_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pCertificateSize);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11AuthenticatedChannel_GetCertificateSize: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -183,13 +214,12 @@ npt_sizeof_ID3D11AuthenticatedChannel_GetCertificate(const UINT CertificateSize,
 }
 
 static inline void
-npt_encode_ID3D11AuthenticatedChannel_GetCertificate(struct npt_cs_encoder *enc,
+npt_encode_ID3D11AuthenticatedChannel_GetCertificate_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                      uint32_t cmd_flags,
                                                      npt_object_id object_id,
                                                      UINT CertificateSize,
                                                      BYTE * pCertificate)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11AuthenticatedChannel_GetCertificate(CertificateSize,pCertificate);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11AuthenticatedChannel,
                                  NPT_METHOD_ID3D11AuthenticatedChannel_GetCertificate),
@@ -200,6 +230,21 @@ npt_encode_ID3D11AuthenticatedChannel_GetCertificate(struct npt_cs_encoder *enc,
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT(enc, &CertificateSize);
 /* skip pCertificate (output only) */
+}
+
+static inline void
+npt_encode_ID3D11AuthenticatedChannel_GetCertificate(struct npt_cs_encoder *enc,
+                                                     uint32_t cmd_flags,
+                                                     npt_object_id object_id,
+                                                     UINT CertificateSize,
+                                                     BYTE * pCertificate)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11AuthenticatedChannel_GetCertificate(CertificateSize,pCertificate);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11AuthenticatedChannel_GetCertificate_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, CertificateSize, pCertificate);
 }
 
 static inline size_t
@@ -260,23 +305,41 @@ npt_submit_ID3D11AuthenticatedChannel_GetCertificate(struct npt_ring *ring,
                                                      struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11AuthenticatedChannel_GetCertificate(CertificateSize,pCertificate);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11AuthenticatedChannel_GetCertificate_reply(CertificateSize,pCertificate)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11AuthenticatedChannel_GetCertificate(enc, cmd_flags, object_id, CertificateSize, pCertificate);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11AuthenticatedChannel_GetCertificate(CertificateSize,pCertificate);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11AuthenticatedChannel_GetCertificate_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, CertificateSize, pCertificate);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11AuthenticatedChannel_GetCertificate: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -331,12 +394,11 @@ npt_sizeof_ID3D11AuthenticatedChannel_GetChannelHandle(const HANDLE * pChannelHa
 }
 
 static inline void
-npt_encode_ID3D11AuthenticatedChannel_GetChannelHandle(struct npt_cs_encoder *enc,
+npt_encode_ID3D11AuthenticatedChannel_GetChannelHandle_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                        uint32_t cmd_flags,
                                                        npt_object_id object_id,
                                                        HANDLE * pChannelHandle)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11AuthenticatedChannel_GetChannelHandle(pChannelHandle);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11AuthenticatedChannel,
                                  NPT_METHOD_ID3D11AuthenticatedChannel_GetChannelHandle),
@@ -346,6 +408,20 @@ npt_encode_ID3D11AuthenticatedChannel_GetChannelHandle(struct npt_cs_encoder *en
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pChannelHandle (output only) */
+}
+
+static inline void
+npt_encode_ID3D11AuthenticatedChannel_GetChannelHandle(struct npt_cs_encoder *enc,
+                                                       uint32_t cmd_flags,
+                                                       npt_object_id object_id,
+                                                       HANDLE * pChannelHandle)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11AuthenticatedChannel_GetChannelHandle(pChannelHandle);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11AuthenticatedChannel_GetChannelHandle_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pChannelHandle);
 }
 
 static inline size_t
@@ -398,23 +474,41 @@ npt_submit_ID3D11AuthenticatedChannel_GetChannelHandle(struct npt_ring *ring,
                                                        struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11AuthenticatedChannel_GetChannelHandle(pChannelHandle);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11AuthenticatedChannel_GetChannelHandle_reply(pChannelHandle)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11AuthenticatedChannel_GetChannelHandle(enc, cmd_flags, object_id, pChannelHandle);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11AuthenticatedChannel_GetChannelHandle(pChannelHandle);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11AuthenticatedChannel_GetChannelHandle_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pChannelHandle);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11AuthenticatedChannel_GetChannelHandle: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

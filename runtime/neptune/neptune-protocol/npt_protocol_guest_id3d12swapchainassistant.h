@@ -40,11 +40,10 @@ npt_sizeof_ID3D12SwapChainAssistant_GetLUID(void)
 }
 
 static inline void
-npt_encode_ID3D12SwapChainAssistant_GetLUID(struct npt_cs_encoder *enc,
+npt_encode_ID3D12SwapChainAssistant_GetLUID_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                             uint32_t cmd_flags,
                                             npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12SwapChainAssistant_GetLUID();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12SwapChainAssistant,
                                  NPT_METHOD_ID3D12SwapChainAssistant_GetLUID),
@@ -53,6 +52,19 @@ npt_encode_ID3D12SwapChainAssistant_GetLUID(struct npt_cs_encoder *enc,
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_ID3D12SwapChainAssistant_GetLUID(struct npt_cs_encoder *enc,
+                                            uint32_t cmd_flags,
+                                            npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12SwapChainAssistant_GetLUID();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12SwapChainAssistant_GetLUID_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -100,23 +112,41 @@ npt_submit_ID3D12SwapChainAssistant_GetLUID(struct npt_ring *ring,
                                             struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12SwapChainAssistant_GetLUID();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12SwapChainAssistant_GetLUID_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12SwapChainAssistant_GetLUID(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12SwapChainAssistant_GetLUID();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12SwapChainAssistant_GetLUID_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12SwapChainAssistant_GetLUID: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -178,13 +208,12 @@ cmd_size += sizeof(uint64_t);  /* ppv: guest id */
 }
 
 static inline void
-npt_encode_ID3D12SwapChainAssistant_GetSwapChainObject(struct npt_cs_encoder *enc,
+npt_encode_ID3D12SwapChainAssistant_GetSwapChainObject_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                        uint32_t cmd_flags,
                                                        npt_object_id object_id,
                                                        const IID * riid,
                                                        void ** ppv)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12SwapChainAssistant_GetSwapChainObject(riid,ppv);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12SwapChainAssistant,
                                  NPT_METHOD_ID3D12SwapChainAssistant_GetSwapChainObject),
@@ -203,6 +232,21 @@ npt_encode_ID3D12SwapChainAssistant_GetSwapChainObject(struct npt_cs_encoder *en
     }
     npt_encode_uint64_t(enc, &_gid_ppv);
 }
+}
+
+static inline void
+npt_encode_ID3D12SwapChainAssistant_GetSwapChainObject(struct npt_cs_encoder *enc,
+                                                       uint32_t cmd_flags,
+                                                       npt_object_id object_id,
+                                                       const IID * riid,
+                                                       void ** ppv)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12SwapChainAssistant_GetSwapChainObject(riid,ppv);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12SwapChainAssistant_GetSwapChainObject_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, riid, ppv);
 }
 
 static inline size_t
@@ -265,23 +309,44 @@ npt_submit_ID3D12SwapChainAssistant_GetSwapChainObject(struct npt_ring *ring,
                                                        struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12SwapChainAssistant_GetSwapChainObject(riid,ppv);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12SwapChainAssistant_GetSwapChainObject_reply(riid,ppv)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12SwapChainAssistant_GetSwapChainObject(enc, cmd_flags, object_id, riid, ppv);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12SwapChainAssistant_GetSwapChainObject(riid,ppv);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12SwapChainAssistant_GetSwapChainObject_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, riid, ppv);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12SwapChainAssistant_GetSwapChainObject: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppv) *ppv = NULL;
     }
 }
 
@@ -351,7 +416,7 @@ cmd_size += sizeof(uint64_t);  /* ppvQueue: guest id */
 }
 
 static inline void
-npt_encode_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue(struct npt_cs_encoder *enc,
+npt_encode_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                       uint32_t cmd_flags,
                                                                       npt_object_id object_id,
                                                                       const IID * riidResource,
@@ -359,7 +424,6 @@ npt_encode_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue(struct npt
                                                                       const IID * riidQueue,
                                                                       void ** ppvQueue)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue(riidResource,ppvResource,riidQueue,ppvQueue);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12SwapChainAssistant,
                                  NPT_METHOD_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue),
@@ -388,6 +452,23 @@ npt_encode_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue(struct npt
     }
     npt_encode_uint64_t(enc, &_gid_ppvQueue);
 }
+}
+
+static inline void
+npt_encode_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue(struct npt_cs_encoder *enc,
+                                                                      uint32_t cmd_flags,
+                                                                      npt_object_id object_id,
+                                                                      const IID * riidResource,
+                                                                      void ** ppvResource,
+                                                                      const IID * riidQueue,
+                                                                      void ** ppvQueue)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue(riidResource,ppvResource,riidQueue,ppvQueue);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, riidResource, ppvResource, riidQueue, ppvQueue);
 }
 
 static inline size_t
@@ -460,23 +541,45 @@ npt_submit_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue(struct npt
                                                                       struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue(riidResource,ppvResource,riidQueue,ppvQueue);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue_reply(riidResource,ppvResource,riidQueue,ppvQueue)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue(enc, cmd_flags, object_id, riidResource, ppvResource, riidQueue, ppvQueue);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue(riidResource,ppvResource,riidQueue,ppvQueue);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, riidResource, ppvResource, riidQueue, ppvQueue);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12SwapChainAssistant_GetCurrentResourceAndCommandQueue: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppvResource) *ppvResource = NULL;
+        if (ppvQueue) *ppvQueue = NULL;
     }
 }
 
@@ -524,11 +627,10 @@ npt_sizeof_ID3D12SwapChainAssistant_InsertImplicitSync(void)
 }
 
 static inline void
-npt_encode_ID3D12SwapChainAssistant_InsertImplicitSync(struct npt_cs_encoder *enc,
+npt_encode_ID3D12SwapChainAssistant_InsertImplicitSync_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                        uint32_t cmd_flags,
                                                        npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12SwapChainAssistant_InsertImplicitSync();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12SwapChainAssistant,
                                  NPT_METHOD_ID3D12SwapChainAssistant_InsertImplicitSync),
@@ -537,6 +639,19 @@ npt_encode_ID3D12SwapChainAssistant_InsertImplicitSync(struct npt_cs_encoder *en
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_ID3D12SwapChainAssistant_InsertImplicitSync(struct npt_cs_encoder *enc,
+                                                       uint32_t cmd_flags,
+                                                       npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12SwapChainAssistant_InsertImplicitSync();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12SwapChainAssistant_InsertImplicitSync_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -583,23 +698,41 @@ npt_submit_ID3D12SwapChainAssistant_InsertImplicitSync(struct npt_ring *ring,
                                                        struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12SwapChainAssistant_InsertImplicitSync();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12SwapChainAssistant_InsertImplicitSync_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12SwapChainAssistant_InsertImplicitSync(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12SwapChainAssistant_InsertImplicitSync();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12SwapChainAssistant_InsertImplicitSync_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12SwapChainAssistant_InsertImplicitSync: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

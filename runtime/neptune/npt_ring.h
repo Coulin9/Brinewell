@@ -300,14 +300,6 @@ struct npt_ring {
    /* buffer_size >> NPT_RING_DIRECT_ORDER. */
    uint32_t direct_size;
 
-   /* Bumped each time npt_ring_relax finds the host heartbeat
-    * unchanged; reset when it moves.  At the threshold the renderer is marked lost so a
-    * dead host worker fails the device instead of spinning forever. */
-   uint32_t watchdog_misses;
-   /* Heartbeat counter (status bits 8..31) as of the last watchdog
-    * check. */
-   uint32_t heartbeat_seen;
-
    /* Virtqueue-seqno roundtrip counter.  Minted outside ring->lock, so
     * seqnos can enter the ring out of order; the host stores the maximum
     * and a wait for an older seqno is already satisfied by a newer one. */
@@ -395,7 +387,7 @@ npt_ring_submit_raw_with_payload(struct npt_ring *ring,
  * Use this rather than a "fresh" flag handed to the first allocation of
  * a new pool shmem: a second thread allocating from the same shmem can
  * reach the ring before the first thread's roundtrip does. */
-void
+bool
 npt_ring_ensure_shmem_visible(struct npt_ring *ring,
                               struct npt_renderer_shmem *shmem);
 

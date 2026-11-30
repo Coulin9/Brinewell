@@ -68,11 +68,12 @@ npt_ring_wait_seqno(struct npt_ring *ring, uint32_t seqno)
    return 0;
 }
 
-void
+bool
 npt_ring_ensure_shmem_visible(struct npt_ring *ring,
                               struct npt_renderer_shmem *shmem)
 {
    ++ensured_visible;
+   return true;
 }
 
 /* Kept globals of npt_resource.c reference these; the ring tests never

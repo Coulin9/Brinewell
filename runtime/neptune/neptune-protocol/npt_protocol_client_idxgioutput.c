@@ -251,6 +251,7 @@ npt_idxgioutput1_default_DuplicateOutput(void *self, IUnknown * pDevice, IDXGIOu
     if (ppOutputDuplication)
         ppOutputDuplication = (IDXGIOutputDuplication **)&_raw_ppOutputDuplication;
     HRESULT _ret = npt_call_IDXGIOutput1_DuplicateOutput(npt_com_self_ring(self),npt_com_self_id(self),pDevice,ppOutputDuplication,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -260,8 +261,21 @@ npt_idxgioutput1_default_DuplicateOutput(void *self, IUnknown * pDevice, IDXGIOu
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_IDXGIOutputDuplication);
         else
             *_orig_ppOutputDuplication = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppOutputDuplication)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppOutputDuplication) {
+            if (*_orig_ppOutputDuplication) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppOutputDuplication;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppOutputDuplication = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 
@@ -380,6 +394,7 @@ npt_idxgioutput5_default_DuplicateOutput1(void *self, IUnknown * pDevice, UINT F
     if (ppOutputDuplication)
         ppOutputDuplication = (IDXGIOutputDuplication **)&_raw_ppOutputDuplication;
     HRESULT _ret = npt_call_IDXGIOutput5_DuplicateOutput1(npt_com_self_ring(self),npt_com_self_id(self),pDevice,Flags,SupportedFormatsCount,pSupportedFormats,ppOutputDuplication,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -389,8 +404,21 @@ npt_idxgioutput5_default_DuplicateOutput1(void *self, IUnknown * pDevice, UINT F
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_IDXGIOutputDuplication);
         else
             *_orig_ppOutputDuplication = NULL;
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_ppOutputDuplication)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppOutputDuplication) {
+            if (*_orig_ppOutputDuplication) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppOutputDuplication;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppOutputDuplication = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
     return _ret;
 }
 

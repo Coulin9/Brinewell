@@ -9,14 +9,30 @@ public struct HostCapabilities: Codable, Sendable {
     public let architecture: String
     public let metalDeviceName: String?
     public let fastestCoreCount: Int?
+    public var supportsHardwareRaytracing: Bool
 
     public init(logicalCPUCount: Int, physicalMemoryBytes: UInt64, architecture: String, metalDeviceName: String?,
-                fastestCoreCount: Int? = nil) {
+                fastestCoreCount: Int? = nil, supportsHardwareRaytracing: Bool = false) {
         self.logicalCPUCount = logicalCPUCount
         self.physicalMemoryBytes = physicalMemoryBytes
         self.architecture = architecture
         self.metalDeviceName = metalDeviceName
         self.fastestCoreCount = fastestCoreCount
+        self.supportsHardwareRaytracing = supportsHardwareRaytracing
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case logicalCPUCount, physicalMemoryBytes, architecture, metalDeviceName, fastestCoreCount, supportsHardwareRaytracing
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        logicalCPUCount = try container.decode(Int.self, forKey: .logicalCPUCount)
+        physicalMemoryBytes = try container.decode(UInt64.self, forKey: .physicalMemoryBytes)
+        architecture = try container.decode(String.self, forKey: .architecture)
+        metalDeviceName = try container.decodeIfPresent(String.self, forKey: .metalDeviceName)
+        fastestCoreCount = try container.decodeIfPresent(Int.self, forKey: .fastestCoreCount)
+        supportsHardwareRaytracing = try container.decodeIfPresent(Bool.self, forKey: .supportsHardwareRaytracing) ?? false
     }
 
     public static func detect() -> HostCapabilities {
@@ -27,12 +43,14 @@ public struct HostCapabilities: Codable, Sendable {
         #else
         let architecture = "unknown"
         #endif
+        let device = MTLCreateSystemDefaultDevice()
         return HostCapabilities(
             logicalCPUCount: ProcessInfo.processInfo.activeProcessorCount,
             physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory,
             architecture: architecture,
-            metalDeviceName: MTLCreateSystemDefaultDevice()?.name,
-            fastestCoreCount: detectFastestCoreCount()
+            metalDeviceName: device?.name,
+            fastestCoreCount: detectFastestCoreCount(),
+            supportsHardwareRaytracing: device.map { $0.supportsFamily(.apple9) && $0.supportsRaytracing } ?? false
         )
     }
 
@@ -70,6 +88,28 @@ public struct HostCapabilities: Codable, Sendable {
     public var maximumMemoryGiB: Int {
         let physicalGiB = Int(physicalMemoryBytes / 1_073_741_824)
         return max(1, physicalGiB - 4)
+    }
+}
+
+/// External settings can disable ray tracing, but cannot override missing hardware support.
+public func raytracingEnabled(hardwareSupported: Bool, launchEnvironment: [String: String]) -> Bool {
+    guard hardwareSupported else { return false }
+    if let value = launchEnvironment["NPT_CAPSET_CAPS"] {
+        let trimmed = value.trimmingCharacters(in: CharacterSet(charactersIn: " \t\n\r"))
+        let isHex = trimmed.hasPrefix("0x") || trimmed.hasPrefix("0X")
+        let digits = isHex ? String(trimmed.dropFirst(2)) : trimmed
+        let validDigits = !digits.isEmpty && digits.utf8.allSatisfy { byte in
+            (0x30...0x39).contains(byte) || (isHex && ((0x41...0x46).contains(byte) || (0x61...0x66).contains(byte)))
+        }
+        if validDigits, let mask = UInt32(digits, radix: isHex ? 16 : 10), mask & 0x100 == 0 {
+            return false
+        }
+    }
+    let keys = ["D3DM_SUPPORT_DXR", "DMN_RAYTRACING", "NPT_CAPSET_RAYTRACING"]
+    let disabledValues = ["0", "false", "off", "no"]
+    return !keys.contains { key in
+        guard let value = launchEnvironment[key] else { return false }
+        return disabledValues.contains(value.lowercased())
     }
 }
 

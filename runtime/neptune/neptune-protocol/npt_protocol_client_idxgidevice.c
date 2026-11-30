@@ -106,6 +106,7 @@ npt_idxgidevice_default_GetAdapter(void *self, IDXGIAdapter ** pAdapter)
     if (pAdapter)
         pAdapter = (IDXGIAdapter **)&_raw_pAdapter;
     HRESULT _ret = npt_call_IDXGIDevice_GetAdapter(npt_com_self_ring(self),npt_com_self_id(self),pAdapter,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -115,11 +116,23 @@ npt_idxgidevice_default_GetAdapter(void *self, IDXGIAdapter ** pAdapter)
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_IDXGIAdapter);
         else
             *_orig_pAdapter = NULL;
-        if (*_orig_pAdapter)
-            npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIDevice, NPT_METHOD_IDXGIDevice_GetAdapter), &NPT_IID_IDXGIAdapter,
-                               *_orig_pAdapter);
+        if (NPT_SUCCEEDED((HRESULT)_ret) && _refs[_ref_i].id && !*_orig_pAdapter)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_pAdapter) {
+            if (*_orig_pAdapter) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_pAdapter;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_pAdapter = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
+    }
+    if (_orig_pAdapter && *_orig_pAdapter)
+        npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_IDXGIDevice, NPT_METHOD_IDXGIDevice_GetAdapter), &NPT_IID_IDXGIAdapter, *_orig_pAdapter);
     return _ret;
 }
 
@@ -129,19 +142,37 @@ npt_idxgidevice_default_CreateSurface(void *self, const DXGI_SURFACE_DESC * pDes
     if (!ppSurface)
         return npt_call_IDXGIDevice_CreateSurface(npt_com_self_ring(self), npt_com_self_id(self), pDesc, NumSurfaces, Usage, pSharedResource, ppSurface);
     npt_async_IDXGIDevice_CreateSurface(npt_com_self_ring(self),npt_com_self_id(self),pDesc,NumSurfaces,Usage,pSharedResource,ppSurface);
+    bool _wrap_oom = false;
     /* Wrap output COM handle arrays in-place.  The encoder stashed the
      * guest-allocated ids in each slot before the submit; convert them
      * to wrappers now. */
     if (ppSurface) {
         const UINT _n_ppSurface = (UINT)(NumSurfaces);
         for (UINT _i = 0; _i < _n_ppSurface; _i++) {
-            if (ppSurface[_i])
+            uint64_t _id = (uint64_t)(uintptr_t)ppSurface[_i];
+            if (_id) {
                 ppSurface[_i] = (IDXGISurface *)npt_com_get_or_wrap(
                     npt_com_self_device(self),
                     &NPT_IID_IDXGISurface,
-                    (uint64_t)(uintptr_t)ppSurface[_i],
+                    _id,
                     (struct npt_com_base *)self);
+                if (!ppSurface[_i]) {
+                    npt_com_send_release(npt_com_self_device(self), _id);
+                    _wrap_oom = true;
+                }
+            }
         }
+    }
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        for (UINT _i = 0; _i < (ppSurface ? (UINT)(NumSurfaces) : 0u); _i++) {
+            if (ppSurface[_i]) {
+                struct npt_com_base *_com = (struct npt_com_base *)ppSurface[_i];
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            ppSurface[_i] = NULL;
+        }
+        return NPT_E_OUTOFMEMORY;
     }
     /* Async under the deferred-fatal model: assume success.  Host-side
      * failures (OOM, bad arg) leave the guest_id unregistered, so the

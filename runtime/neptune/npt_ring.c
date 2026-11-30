@@ -57,6 +57,16 @@ npt_ring_yield(void)
 /* Grows on demand. */
 #define NPT_RING_REPLY_POOL_MIN_SIZE (1u << 20)
 
+static inline uint64_t npt_ring_ticks(void);
+static uint64_t npt_ring_tick_hz(void);
+
+struct npt_ring_watchdog {
+   uint64_t last_check_ticks;
+   uint32_t heartbeat_seen;
+   uint32_t misses;
+   bool armed;
+};
+
 /*
  * Adaptive backoff with watchdog.  After warn_order iters, check the
  * ring's heartbeat counter (the host stamps it at CREATE_RING and its ring
@@ -65,7 +75,8 @@ npt_ring_yield(void)
  * wanted (pre-shmem-map paths).
  */
 static void
-npt_ring_relax(struct npt_ring *ring, uint32_t *iter)
+npt_ring_relax(struct npt_ring *ring, uint32_t *iter,
+               struct npt_ring_watchdog *wd)
 {
    /* busy_wait_order=8 (256 yields) hides a virtio-gpu HOST3D blob
     * page-staleness race: each yield is a scheduler slice for the
@@ -85,8 +96,11 @@ npt_ring_relax(struct npt_ring *ring, uint32_t *iter)
       npt_relax_sleep_us(base_sleep_us << shift);
    }
 
-   if (ring && *iter >= (1u << warn_order) &&
-       !(*iter & ((1u << warn_order) - 1))) {
+   if (ring && wd && *iter >= (1u << warn_order)) {
+      const uint64_t now = npt_ring_ticks();
+      const uint64_t check_interval_ticks = npt_ring_tick_hz() * 6ull;
+      if (wd->armed && now - wd->last_check_ticks < check_interval_ticks)
+         return;
       const uint32_t status =
          atomic_load_explicit(ring->status, memory_order_seq_cst);
       if (status & NPT_RING_STATUS_FATAL_BIT)
@@ -95,17 +109,25 @@ npt_ring_relax(struct npt_ring *ring, uint32_t *iter)
       /* The monitor ticks the counter from its own host thread, so it
        * keeps moving while the ring thread sits in a long command and
        * stops only when the worker process is gone or frozen.  Checks
-       * here are at least three report periods apart, so a counter that
+       * here are at least two report periods apart, so a counter that
        * stands still across max_misses checks is a dead worker: mark the
        * renderer lost so every wait bails and the runtime removes the
        * device, instead of waiting forever for a reply nobody will write.
        * A counter stuck at 0 counts too: it is either a host that never
        * serviced CREATE_RING or a mapping torn down to the zero page
        * (WDDM TDR removed the D3DKMT device). */
-      if (beat != ring->heartbeat_seen) {
-         ring->heartbeat_seen = beat;
-         ring->watchdog_misses = 0;
-      } else if (++ring->watchdog_misses >= max_misses) {
+      if (!wd->armed) {
+         wd->heartbeat_seen = beat;
+         wd->last_check_ticks = now;
+         wd->misses = 0;
+         wd->armed = true;
+         return;
+      }
+      wd->last_check_ticks = now;
+      if (beat != wd->heartbeat_seen) {
+         wd->heartbeat_seen = beat;
+         wd->misses = 0;
+      } else if (++wd->misses >= max_misses) {
          const uint32_t head =
             atomic_load_explicit(ring->head, memory_order_acquire);
          const uint32_t tail =
@@ -113,11 +135,11 @@ npt_ring_relax(struct npt_ring *ring, uint32_t *iter)
          npt_log("watchdog: ring %llu heartbeat stopped at %u for %u "
                  "checks, status=0x%x head=%u tail=%u cur=%u is_tls=%d -- "
                  "host worker gone; marking renderer lost",
-                 (unsigned long long)ring->id, beat, ring->watchdog_misses,
+                 (unsigned long long)ring->id, beat, wd->misses,
                  status, head, tail, ring->cur, (int)ring->is_tls_ring);
          if (ring->renderer)
             npt_renderer_set_lost(ring->renderer);
-         ring->watchdog_misses = 0;
+         wd->misses = 0;
       }
    }
 }
@@ -734,6 +756,7 @@ npt_ring_wait_space(struct npt_ring *ring, uint32_t size)
    /* Wait with adaptive backoff -- raw thrd_yield burns CPU when the
     * host falls behind. */
    uint32_t iter = 0;
+   struct npt_ring_watchdog wd = { 0 };
    while (!npt_ring_has_space(ring, size)) {
       if (npt_ring_load_status(ring) & NPT_RING_STATUS_FATAL_BIT)
          return false;
@@ -747,7 +770,7 @@ npt_ring_wait_space(struct npt_ring *ring, uint32_t size)
          npt_log("wait_space: ring %llu size=%u head=%u tail=%u cur=%u iter=%u",
                  (unsigned long long)ring->id, size, head, tail, ring->cur, iter);
       }
-      npt_ring_relax(ring, &iter);
+      npt_ring_relax(ring, &iter, &wd);
    }
 
    npt_profile_record_full_wait(&ring->profile, iter);
@@ -1075,6 +1098,7 @@ npt_ring_wait_seqno(struct npt_ring *ring, uint32_t seqno)
     * pages -- without that, reads after head-advance can see stale
     * bytes. */
    uint32_t iter = 0;
+   struct npt_ring_watchdog wd = { 0 };
    while (!npt_ring_seqno_status(ring, seqno)) {
       if (npt_ring_load_status(ring) & NPT_RING_STATUS_FATAL_BIT)
          return iter;
@@ -1090,19 +1114,22 @@ npt_ring_wait_seqno(struct npt_ring *ring, uint32_t seqno)
          npt_log("wait_seqno: ring %llu target=%u head=%u tail=%u cur=%u iter=%u",
                  (unsigned long long)ring->id, seqno, head, tail, ring->cur, iter);
       }
-      npt_ring_relax(ring, &iter);
+      npt_ring_relax(ring, &iter, &wd);
    }
    return iter;
 }
 
 /* Wait for the host to consume past the last EXECUTE on this ring
  * (i.e. done reading upload_shmem).  Caller holds ring->lock. */
-static void
+static bool
 npt_ring_wait_upload_drained_locked(struct npt_ring *ring)
 {
    npt_ring_flush_notify_locked(ring);
    npt_ring_wait_seqno(ring, ring->upload_horizon_seqno);
+   return npt_ring_seqno_status(ring, ring->upload_horizon_seqno);
 }
+
+#define NPT_RING_MAX_INDIRECT_SIZE (1u << 30)
 
 /* Caller holds ring->lock.  *out_fresh = a new upload_shmem was
  * just created => caller must roundtrip before the host consumes
@@ -1111,12 +1138,15 @@ static bool
 npt_ring_upload_reserve_locked(struct npt_ring *ring, uint32_t size,
                                uint32_t *out_offset, bool *out_fresh)
 {
-   const uint32_t aligned = (size + 7u) & ~7u;
    *out_fresh = false;
+   if (size > NPT_RING_MAX_INDIRECT_SIZE)
+      return false;
+   const uint32_t aligned = (size + 7u) & ~7u;
 
    if (!ring->upload_shmem || aligned > ring->upload_size) {
       if (ring->upload_shmem) {
-         npt_ring_wait_upload_drained_locked(ring);
+         if (!npt_ring_wait_upload_drained_locked(ring))
+            return false;
          npt_renderer_shmem_unref(ring->renderer, ring->upload_shmem);
          ring->upload_shmem = NULL;
       }
@@ -1133,9 +1163,10 @@ npt_ring_upload_reserve_locked(struct npt_ring *ring, uint32_t size,
       ring->upload_size = new_size;
       ring->upload_used = 0;
       *out_fresh = true;
-   } else if (ring->upload_used + aligned > ring->upload_size) {
+   } else if (aligned > ring->upload_size - ring->upload_used) {
       /* Wrap: wait for indirect commands to retire, then reset. */
-      npt_ring_wait_upload_drained_locked(ring);
+      if (!npt_ring_wait_upload_drained_locked(ring))
+         return false;
       ring->upload_used = 0;
    }
 
@@ -1178,8 +1209,9 @@ npt_ring_roundtrip_submit(struct npt_ring *ring)
    submit_cmd.header.cmd_size = sizeof(submit_cmd);
    submit_cmd.ring_id = ring->id;
    submit_cmd.seqno = seqno;
-   npt_renderer_submit_cmd_sync(ring->renderer, &submit_cmd,
-                                sizeof(submit_cmd));
+   if (!npt_renderer_submit_cmd_sync(ring->renderer, &submit_cmd,
+                                     sizeof(submit_cmd)))
+      return 0;
    return seqno;
 }
 
@@ -1188,9 +1220,11 @@ npt_ring_roundtrip_submit(struct npt_ring *ring)
  * EXECUTE / SET_REPLY_STREAM that references the fresh res_id.  Caller
  * holds ring->lock.
  */
-static void
+static bool
 npt_ring_roundtrip_wait_locked(struct npt_ring *ring, uint64_t seqno)
 {
+   if (!seqno)
+      return false;
    npt_profile_record_roundtrip(&ring->profile);
 
    struct npt_cmd_wait_virtqueue_seqno wait_cmd;
@@ -1201,7 +1235,7 @@ npt_ring_roundtrip_wait_locked(struct npt_ring *ring, uint64_t seqno)
    wait_cmd.header.cmd_size = sizeof(wait_cmd);
    wait_cmd.ring_id = ring->id;
    wait_cmd.seqno = seqno;
-   npt_ring_submit_locked(ring, &wait_cmd, sizeof(wait_cmd));
+   return npt_ring_submit_locked(ring, &wait_cmd, sizeof(wait_cmd));
 }
 
 /* A transport that publishes the create to the host before shmem_create
@@ -1213,12 +1247,12 @@ npt_ring_needs_create_roundtrip(const struct npt_ring *ring)
 }
 
 /* Caller holds ring->lock (upload-shmem growth, mid-reservation). */
-static void
+static bool
 npt_ring_roundtrip_locked(struct npt_ring *ring)
 {
    if (!npt_ring_needs_create_roundtrip(ring))
-      return;
-   npt_ring_roundtrip_wait_locked(ring, npt_ring_roundtrip_submit(ring));
+      return true;
+   return npt_ring_roundtrip_wait_locked(ring, npt_ring_roundtrip_submit(ring));
 }
 
 /*
@@ -1239,8 +1273,13 @@ npt_ring_submit_indirect_locked(struct npt_ring *ring, const void *data,
 
    memcpy((uint8_t *)ring->upload_shmem->mmap_ptr + offset, data, size);
 
-   if (upload_fresh)
-      npt_ring_roundtrip_locked(ring);
+   if (atomic_load_explicit(&ring->upload_shmem->visible_ring,
+                            memory_order_acquire) != ring->id) {
+      if (!npt_ring_roundtrip_locked(ring))
+         return false;
+      atomic_store_explicit(&ring->upload_shmem->visible_ring, ring->id,
+                            memory_order_release);
+   }
 
    struct npt_cmd_execute_command_stream cmd;
    memset(&cmd, 0, sizeof(cmd));
@@ -1327,8 +1366,13 @@ npt_ring_submit_indirect_locked_split(struct npt_ring *ring,
    if (payload_size)
       memcpy(dst + header_size, payload, payload_size);
 
-   if (upload_fresh)
-      npt_ring_roundtrip_locked(ring);
+   if (atomic_load_explicit(&ring->upload_shmem->visible_ring,
+                            memory_order_acquire) != ring->id) {
+      if (!npt_ring_roundtrip_locked(ring))
+         return false;
+      atomic_store_explicit(&ring->upload_shmem->visible_ring, ring->id,
+                            memory_order_release);
+   }
 
    struct npt_cmd_execute_command_stream cmd;
    memset(&cmd, 0, sizeof(cmd));
@@ -1377,14 +1421,14 @@ npt_ring_submit_raw_with_payload(struct npt_ring *ring,
    return ok;
 }
 
-void
+bool
 npt_ring_ensure_shmem_visible(struct npt_ring *ring,
                               struct npt_renderer_shmem *shmem)
 {
    if (!ring || !shmem || !npt_ring_needs_create_roundtrip(ring) ||
        atomic_load_explicit(&shmem->visible_ring, memory_order_acquire) ==
           ring->id)
-      return;
+      return true;
    /* Mint and submit outside ring->lock -- every recording thread takes
     * that lock for every wire command, and the submit is a kernel
     * transition.  Seqnos can then enter the ring out of order, which is
@@ -1394,11 +1438,13 @@ npt_ring_ensure_shmem_visible(struct npt_ring *ring,
    npt_ring_stage_flush_self(ring);
    const uint64_t seqno = npt_ring_roundtrip_submit(ring);
    npt_ring_lock_acquire(&ring->lock);
-   npt_ring_roundtrip_wait_locked(ring, seqno);
-   /* Under the lock, after the WAIT: a thread that sees this id takes
-    * the lock later and so lands behind the WAIT. */
-   atomic_store_explicit(&shmem->visible_ring, ring->id, memory_order_release);
+   const bool ok = seqno && npt_ring_roundtrip_wait_locked(ring, seqno);
+   if (ok) {
+      /* A thread observing this id lands behind the WAIT under the lock. */
+      atomic_store_explicit(&shmem->visible_ring, ring->id, memory_order_release);
+   }
    npt_ring_unlock_and_notify(ring);
+   return ok;
 }
 
 bool
@@ -1429,12 +1475,14 @@ npt_ring_submit_command_init(struct npt_ring *ring,
    submit->reply_size = reply_size;
    submit->enc.cur = (uint8_t *)cmd_data;
    submit->enc.end = (uint8_t *)cmd_data + cmd_size;
+   submit->enc.overflow = false;
    memset(&submit->dec, 0, sizeof(submit->dec));
    submit->reply_shmem = NULL;
    submit->reply_offset = 0;
    submit->seqno = 0;
    submit->prof_cmd_type = 0;
    submit->staged = false;
+   submit->submitted = false;
    return &submit->enc;
 }
 
@@ -1453,6 +1501,7 @@ npt_ring_submit_command(struct npt_ring *ring,
    if (submit->staged && !submit->reply_size && ring->staging &&
        npt_ring_stage_append(ring, submit->cmd_data,
                              (uint32_t)submit->cmd_size)) {
+      submit->submitted = true;
       npt_profile_submit_finalize(&ring->profile, &prof);
       return;
    }
@@ -1474,7 +1523,11 @@ npt_ring_submit_command(struct npt_ring *ring,
       submit->reply_offset = (uint32_t)off;
       /* The host must know the window's res_id before the ring thread
        * decodes SET_REPLY_STREAM, or the ring goes fatal. */
-      npt_ring_ensure_shmem_visible(ring, submit->reply_shmem);
+      if (!npt_ring_ensure_shmem_visible(ring, submit->reply_shmem)) {
+         npt_renderer_shmem_unref(ring->renderer, submit->reply_shmem);
+         submit->reply_shmem = NULL;
+         return;
+      }
    }
 
    npt_ring_lock_acquire(&ring->lock);
@@ -1489,7 +1542,12 @@ npt_ring_submit_command(struct npt_ring *ring,
       set_cmd.res_id = submit->reply_shmem->res_id;
       set_cmd.offset = submit->reply_offset;
       set_cmd.size = (uint32_t)submit->reply_size;
-      npt_ring_submit_locked(ring, &set_cmd, sizeof(set_cmd));
+      if (!npt_ring_submit_locked(ring, &set_cmd, sizeof(set_cmd))) {
+         npt_ring_unlock_and_notify(ring);
+         npt_renderer_shmem_unref(ring->renderer, submit->reply_shmem);
+         submit->reply_shmem = NULL;
+         return;
+      }
    }
 
    /* SET_REPLY + (EXECUTE_)CMD stay back-to-back under ring->lock,
@@ -1506,6 +1564,7 @@ npt_ring_submit_command(struct npt_ring *ring,
    }
 
    submit->seqno = ring->cur;
+   submit->submitted = true;
 
    npt_ring_unlock_and_notify(ring);
 
@@ -1539,10 +1598,15 @@ npt_ring_get_command_reply(struct npt_ring *ring,
    }
    if (npt_ring_load_status(ring) & NPT_RING_STATUS_FATAL_BIT) {
       npt_log("ring fatal while waiting for reply");
+      npt_renderer_shmem_unref(ring->renderer, submit->reply_shmem);
+      submit->reply_shmem = NULL;
       return NULL;
    }
-   if (ring->renderer && npt_renderer_is_lost(ring->renderer))
+   if (ring->renderer && npt_renderer_is_lost(ring->renderer)) {
+      npt_renderer_shmem_unref(ring->renderer, submit->reply_shmem);
+      submit->reply_shmem = NULL;
       return NULL;
+   }
 
    const uint8_t *reply_base = (const uint8_t *)submit->reply_shmem->mmap_ptr
                                + submit->reply_offset;

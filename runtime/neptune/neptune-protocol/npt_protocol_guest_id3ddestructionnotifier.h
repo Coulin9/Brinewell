@@ -48,14 +48,13 @@ npt_sizeof_ID3DDestructionNotifier_RegisterDestructionCallback(const PFN_DESTRUC
 }
 
 static inline void
-npt_encode_ID3DDestructionNotifier_RegisterDestructionCallback(struct npt_cs_encoder *enc,
+npt_encode_ID3DDestructionNotifier_RegisterDestructionCallback_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                uint32_t cmd_flags,
                                                                npt_object_id object_id,
                                                                PFN_DESTRUCTION_CALLBACK callbackFn,
                                                                void * pData,
                                                                UINT * pCallbackID)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3DDestructionNotifier_RegisterDestructionCallback(callbackFn,pData,pCallbackID);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3DDestructionNotifier,
                                  NPT_METHOD_ID3DDestructionNotifier_RegisterDestructionCallback),
@@ -69,6 +68,22 @@ npt_encode_ID3DDestructionNotifier_RegisterDestructionCallback(struct npt_cs_enc
     /* ERROR: pData (void) is not serializable */
     return;
 /* skip pCallbackID (output only) */
+}
+
+static inline void
+npt_encode_ID3DDestructionNotifier_RegisterDestructionCallback(struct npt_cs_encoder *enc,
+                                                               uint32_t cmd_flags,
+                                                               npt_object_id object_id,
+                                                               PFN_DESTRUCTION_CALLBACK callbackFn,
+                                                               void * pData,
+                                                               UINT * pCallbackID)
+{
+    const size_t _cmd_size = npt_sizeof_ID3DDestructionNotifier_RegisterDestructionCallback(callbackFn,pData,pCallbackID);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3DDestructionNotifier_RegisterDestructionCallback_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, callbackFn, pData, pCallbackID);
 }
 
 static inline size_t
@@ -127,23 +142,41 @@ npt_submit_ID3DDestructionNotifier_RegisterDestructionCallback(struct npt_ring *
                                                                struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3DDestructionNotifier_RegisterDestructionCallback(callbackFn,pData,pCallbackID);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3DDestructionNotifier_RegisterDestructionCallback_reply(callbackFn,pData,pCallbackID)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3DDestructionNotifier_RegisterDestructionCallback(enc, cmd_flags, object_id, callbackFn, pData, pCallbackID);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3DDestructionNotifier_RegisterDestructionCallback(callbackFn,pData,pCallbackID);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3DDestructionNotifier_RegisterDestructionCallback_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, callbackFn, pData, pCallbackID);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3DDestructionNotifier_RegisterDestructionCallback: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -201,12 +234,11 @@ npt_sizeof_ID3DDestructionNotifier_UnregisterDestructionCallback(const UINT call
 }
 
 static inline void
-npt_encode_ID3DDestructionNotifier_UnregisterDestructionCallback(struct npt_cs_encoder *enc,
+npt_encode_ID3DDestructionNotifier_UnregisterDestructionCallback_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                  uint32_t cmd_flags,
                                                                  npt_object_id object_id,
                                                                  UINT callbackID)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3DDestructionNotifier_UnregisterDestructionCallback(callbackID);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3DDestructionNotifier,
                                  NPT_METHOD_ID3DDestructionNotifier_UnregisterDestructionCallback),
@@ -216,6 +248,20 @@ npt_encode_ID3DDestructionNotifier_UnregisterDestructionCallback(struct npt_cs_e
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
     npt_encode_UINT(enc, &callbackID);
+}
+
+static inline void
+npt_encode_ID3DDestructionNotifier_UnregisterDestructionCallback(struct npt_cs_encoder *enc,
+                                                                 uint32_t cmd_flags,
+                                                                 npt_object_id object_id,
+                                                                 UINT callbackID)
+{
+    const size_t _cmd_size = npt_sizeof_ID3DDestructionNotifier_UnregisterDestructionCallback(callbackID);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3DDestructionNotifier_UnregisterDestructionCallback_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, callbackID);
 }
 
 static inline size_t
@@ -264,23 +310,41 @@ npt_submit_ID3DDestructionNotifier_UnregisterDestructionCallback(struct npt_ring
                                                                  struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3DDestructionNotifier_UnregisterDestructionCallback(callbackID);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3DDestructionNotifier_UnregisterDestructionCallback_reply(callbackID)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3DDestructionNotifier_UnregisterDestructionCallback(enc, cmd_flags, object_id, callbackID);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3DDestructionNotifier_UnregisterDestructionCallback(callbackID);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3DDestructionNotifier_UnregisterDestructionCallback_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, callbackID);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3DDestructionNotifier_UnregisterDestructionCallback: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

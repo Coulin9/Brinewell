@@ -98,6 +98,7 @@ npt_id3d11classinstance_default_GetClassLinkage(void *self, ID3D11ClassLinkage *
     if (ppLinkage)
         ppLinkage = (ID3D11ClassLinkage **)&_raw_ppLinkage;
     npt_call_ID3D11ClassInstance_GetClassLinkage(npt_com_self_ring(self),npt_com_self_id(self),ppLinkage,_refs,1);
+    bool _wrap_oom = false;
     /* The reply's refs come in parameter order: one per single output,
      * then each array's capacity, interleaved as the parameters are. */
     size_t _ref_i = 0;
@@ -107,11 +108,23 @@ npt_id3d11classinstance_default_GetClassLinkage(void *self, ID3D11ClassLinkage *
                 npt_com_self_device(self), &_refs[_ref_i], &NPT_IID_ID3D11ClassLinkage);
         else
             *_orig_ppLinkage = NULL;
-        if (*_orig_ppLinkage)
-            npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11ClassInstance, NPT_METHOD_ID3D11ClassInstance_GetClassLinkage), &NPT_IID_ID3D11ClassLinkage,
-                               *_orig_ppLinkage);
+        if (_refs[_ref_i].id && !*_orig_ppLinkage)
+            _wrap_oom = true;
     }
     _ref_i++;
+    if (_wrap_oom) {
+        /* Roll back every wrapper obtained by this call. */
+        if (_orig_ppLinkage) {
+            if (*_orig_ppLinkage) {
+                struct npt_com_base *_com = (struct npt_com_base *)*_orig_ppLinkage;
+                ((uint32_t (NPT_STDMETHODCALLTYPE *)(void *))_com->lpVtbl[2])(_com);
+            }
+            *_orig_ppLinkage = NULL;
+        }
+        return;
+    }
+    if (_orig_ppLinkage && *_orig_ppLinkage)
+        npt_com_memo_store(self, NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11ClassInstance, NPT_METHOD_ID3D11ClassInstance_GetClassLinkage), &NPT_IID_ID3D11ClassLinkage, *_orig_ppLinkage);
 }
 
 void NPT_STDMETHODCALLTYPE

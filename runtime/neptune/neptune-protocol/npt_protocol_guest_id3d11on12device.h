@@ -61,7 +61,7 @@ cmd_size += sizeof(uint64_t);  /* ppResource11: guest id */
 }
 
 static inline void
-npt_encode_ID3D11On12Device_CreateWrappedResource(struct npt_cs_encoder *enc,
+npt_encode_ID3D11On12Device_CreateWrappedResource_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                   uint32_t cmd_flags,
                                                   npt_object_id object_id,
                                                   IUnknown * pResource12,
@@ -71,7 +71,6 @@ npt_encode_ID3D11On12Device_CreateWrappedResource(struct npt_cs_encoder *enc,
                                                   const IID * riid,
                                                   void ** ppResource11)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11On12Device_CreateWrappedResource(pResource12,pFlags11,InState,OutState,riid,ppResource11);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11On12Device,
                                  NPT_METHOD_ID3D11On12Device_CreateWrappedResource),
@@ -95,6 +94,25 @@ npt_encode_ID3D11On12Device_CreateWrappedResource(struct npt_cs_encoder *enc,
     }
     npt_encode_uint64_t(enc, &_gid_ppResource11);
 }
+}
+
+static inline void
+npt_encode_ID3D11On12Device_CreateWrappedResource(struct npt_cs_encoder *enc,
+                                                  uint32_t cmd_flags,
+                                                  npt_object_id object_id,
+                                                  IUnknown * pResource12,
+                                                  const D3D11_RESOURCE_FLAGS * pFlags11,
+                                                  D3D12_RESOURCE_STATES InState,
+                                                  D3D12_RESOURCE_STATES OutState,
+                                                  const IID * riid,
+                                                  void ** ppResource11)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11On12Device_CreateWrappedResource(pResource12,pFlags11,InState,OutState,riid,ppResource11);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11On12Device_CreateWrappedResource_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pResource12, pFlags11, InState, OutState, riid, ppResource11);
 }
 
 static inline size_t
@@ -155,23 +173,44 @@ npt_submit_ID3D11On12Device_CreateWrappedResource(struct npt_ring *ring,
                                                   struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11On12Device_CreateWrappedResource(pResource12,pFlags11,InState,OutState,riid,ppResource11);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11On12Device_CreateWrappedResource_reply(pResource12,pFlags11,InState,OutState,riid,ppResource11)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11On12Device_CreateWrappedResource(enc, cmd_flags, object_id, pResource12, pFlags11, InState, OutState, riid, ppResource11);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11On12Device_CreateWrappedResource(pResource12,pFlags11,InState,OutState,riid,ppResource11);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11On12Device_CreateWrappedResource_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pResource12, pFlags11, InState, OutState, riid, ppResource11);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11On12Device_CreateWrappedResource: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppResource11) *ppResource11 = NULL;
     }
 }
 
@@ -237,13 +276,12 @@ npt_sizeof_ID3D11On12Device_ReleaseWrappedResources(ID3D11Resource ** ppResource
 }
 
 static inline void
-npt_encode_ID3D11On12Device_ReleaseWrappedResources(struct npt_cs_encoder *enc,
+npt_encode_ID3D11On12Device_ReleaseWrappedResources_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                     uint32_t cmd_flags,
                                                     npt_object_id object_id,
                                                     ID3D11Resource ** ppResources,
                                                     UINT NumResources)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11On12Device_ReleaseWrappedResources(ppResources,NumResources);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11On12Device,
                                  NPT_METHOD_ID3D11On12Device_ReleaseWrappedResources),
@@ -260,6 +298,21 @@ npt_encode_ID3D11On12Device_ReleaseWrappedResources(struct npt_cs_encoder *enc,
         npt_encode_array_count(enc, 0);
     }
     npt_encode_UINT(enc, &NumResources);
+}
+
+static inline void
+npt_encode_ID3D11On12Device_ReleaseWrappedResources(struct npt_cs_encoder *enc,
+                                                    uint32_t cmd_flags,
+                                                    npt_object_id object_id,
+                                                    ID3D11Resource ** ppResources,
+                                                    UINT NumResources)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11On12Device_ReleaseWrappedResources(ppResources,NumResources);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11On12Device_ReleaseWrappedResources_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, ppResources, NumResources);
 }
 
 static inline size_t
@@ -285,23 +338,41 @@ npt_submit_ID3D11On12Device_ReleaseWrappedResources(struct npt_ring *ring,
                                                     struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11On12Device_ReleaseWrappedResources(ppResources,NumResources);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11On12Device_ReleaseWrappedResources_reply(ppResources,NumResources)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11On12Device_ReleaseWrappedResources(enc, cmd_flags, object_id, ppResources, NumResources);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11On12Device_ReleaseWrappedResources(ppResources,NumResources);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11On12Device_ReleaseWrappedResources_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, ppResources, NumResources);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11On12Device_ReleaseWrappedResources: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -354,13 +425,12 @@ npt_sizeof_ID3D11On12Device_AcquireWrappedResources(ID3D11Resource ** ppResource
 }
 
 static inline void
-npt_encode_ID3D11On12Device_AcquireWrappedResources(struct npt_cs_encoder *enc,
+npt_encode_ID3D11On12Device_AcquireWrappedResources_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                     uint32_t cmd_flags,
                                                     npt_object_id object_id,
                                                     ID3D11Resource ** ppResources,
                                                     UINT NumResources)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11On12Device_AcquireWrappedResources(ppResources,NumResources);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11On12Device,
                                  NPT_METHOD_ID3D11On12Device_AcquireWrappedResources),
@@ -377,6 +447,21 @@ npt_encode_ID3D11On12Device_AcquireWrappedResources(struct npt_cs_encoder *enc,
         npt_encode_array_count(enc, 0);
     }
     npt_encode_UINT(enc, &NumResources);
+}
+
+static inline void
+npt_encode_ID3D11On12Device_AcquireWrappedResources(struct npt_cs_encoder *enc,
+                                                    uint32_t cmd_flags,
+                                                    npt_object_id object_id,
+                                                    ID3D11Resource ** ppResources,
+                                                    UINT NumResources)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11On12Device_AcquireWrappedResources(ppResources,NumResources);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11On12Device_AcquireWrappedResources_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, ppResources, NumResources);
 }
 
 static inline size_t
@@ -402,23 +487,41 @@ npt_submit_ID3D11On12Device_AcquireWrappedResources(struct npt_ring *ring,
                                                     struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11On12Device_AcquireWrappedResources(ppResources,NumResources);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11On12Device_AcquireWrappedResources_reply(ppResources,NumResources)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11On12Device_AcquireWrappedResources(enc, cmd_flags, object_id, ppResources, NumResources);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11On12Device_AcquireWrappedResources(ppResources,NumResources);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11On12Device_AcquireWrappedResources_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, ppResources, NumResources);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11On12Device_AcquireWrappedResources: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -479,13 +582,12 @@ cmd_size += sizeof(uint64_t);  /* ppvDevice: guest id */
 }
 
 static inline void
-npt_encode_ID3D11On12Device1_GetD3D12Device(struct npt_cs_encoder *enc,
+npt_encode_ID3D11On12Device1_GetD3D12Device_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                             uint32_t cmd_flags,
                                             npt_object_id object_id,
                                             const IID * riid,
                                             void ** ppvDevice)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11On12Device1_GetD3D12Device(riid,ppvDevice);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11On12Device1,
                                  NPT_METHOD_ID3D11On12Device1_GetD3D12Device),
@@ -504,6 +606,21 @@ npt_encode_ID3D11On12Device1_GetD3D12Device(struct npt_cs_encoder *enc,
     }
     npt_encode_uint64_t(enc, &_gid_ppvDevice);
 }
+}
+
+static inline void
+npt_encode_ID3D11On12Device1_GetD3D12Device(struct npt_cs_encoder *enc,
+                                            uint32_t cmd_flags,
+                                            npt_object_id object_id,
+                                            const IID * riid,
+                                            void ** ppvDevice)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11On12Device1_GetD3D12Device(riid,ppvDevice);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11On12Device1_GetD3D12Device_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, riid, ppvDevice);
 }
 
 static inline size_t
@@ -566,23 +683,44 @@ npt_submit_ID3D11On12Device1_GetD3D12Device(struct npt_ring *ring,
                                             struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11On12Device1_GetD3D12Device(riid,ppvDevice);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11On12Device1_GetD3D12Device_reply(riid,ppvDevice)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11On12Device1_GetD3D12Device(enc, cmd_flags, object_id, riid, ppvDevice);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11On12Device1_GetD3D12Device(riid,ppvDevice);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11On12Device1_GetD3D12Device_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, riid, ppvDevice);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11On12Device1_GetD3D12Device: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppvDevice) *ppvDevice = NULL;
     }
 }
 
@@ -644,7 +782,7 @@ cmd_size += sizeof(uint64_t);  /* ppvResource12: guest id */
 }
 
 static inline void
-npt_encode_ID3D11On12Device2_UnwrapUnderlyingResource(struct npt_cs_encoder *enc,
+npt_encode_ID3D11On12Device2_UnwrapUnderlyingResource_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                       uint32_t cmd_flags,
                                                       npt_object_id object_id,
                                                       ID3D11Resource * pResource11,
@@ -652,7 +790,6 @@ npt_encode_ID3D11On12Device2_UnwrapUnderlyingResource(struct npt_cs_encoder *enc
                                                       const IID * riid,
                                                       void ** ppvResource12)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11On12Device2_UnwrapUnderlyingResource(pResource11,pCommandQueue,riid,ppvResource12);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11On12Device2,
                                  NPT_METHOD_ID3D11On12Device2_UnwrapUnderlyingResource),
@@ -673,6 +810,23 @@ npt_encode_ID3D11On12Device2_UnwrapUnderlyingResource(struct npt_cs_encoder *enc
     }
     npt_encode_uint64_t(enc, &_gid_ppvResource12);
 }
+}
+
+static inline void
+npt_encode_ID3D11On12Device2_UnwrapUnderlyingResource(struct npt_cs_encoder *enc,
+                                                      uint32_t cmd_flags,
+                                                      npt_object_id object_id,
+                                                      ID3D11Resource * pResource11,
+                                                      ID3D12CommandQueue * pCommandQueue,
+                                                      const IID * riid,
+                                                      void ** ppvResource12)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11On12Device2_UnwrapUnderlyingResource(pResource11,pCommandQueue,riid,ppvResource12);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11On12Device2_UnwrapUnderlyingResource_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pResource11, pCommandQueue, riid, ppvResource12);
 }
 
 static inline size_t
@@ -739,23 +893,44 @@ npt_submit_ID3D11On12Device2_UnwrapUnderlyingResource(struct npt_ring *ring,
                                                       struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11On12Device2_UnwrapUnderlyingResource(pResource11,pCommandQueue,riid,ppvResource12);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11On12Device2_UnwrapUnderlyingResource_reply(pResource11,pCommandQueue,riid,ppvResource12)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11On12Device2_UnwrapUnderlyingResource(enc, cmd_flags, object_id, pResource11, pCommandQueue, riid, ppvResource12);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11On12Device2_UnwrapUnderlyingResource(pResource11,pCommandQueue,riid,ppvResource12);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11On12Device2_UnwrapUnderlyingResource_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pResource11, pCommandQueue, riid, ppvResource12);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11On12Device2_UnwrapUnderlyingResource: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppvResource12) *ppvResource12 = NULL;
     }
 }
 
@@ -814,7 +989,7 @@ npt_sizeof_ID3D11On12Device2_ReturnUnderlyingResource(const ID3D11Resource * pRe
 }
 
 static inline void
-npt_encode_ID3D11On12Device2_ReturnUnderlyingResource(struct npt_cs_encoder *enc,
+npt_encode_ID3D11On12Device2_ReturnUnderlyingResource_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                       uint32_t cmd_flags,
                                                       npt_object_id object_id,
                                                       ID3D11Resource * pResource11,
@@ -822,7 +997,6 @@ npt_encode_ID3D11On12Device2_ReturnUnderlyingResource(struct npt_cs_encoder *enc
                                                       UINT64 * pSignalValues,
                                                       ID3D12Fence ** ppFences)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D11On12Device2_ReturnUnderlyingResource(pResource11,NumSync,pSignalValues,ppFences);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D11On12Device2,
                                  NPT_METHOD_ID3D11On12Device2_ReturnUnderlyingResource),
@@ -846,6 +1020,23 @@ npt_encode_ID3D11On12Device2_ReturnUnderlyingResource(struct npt_cs_encoder *enc
     } else {
         npt_encode_array_count(enc, 0);
     }
+}
+
+static inline void
+npt_encode_ID3D11On12Device2_ReturnUnderlyingResource(struct npt_cs_encoder *enc,
+                                                      uint32_t cmd_flags,
+                                                      npt_object_id object_id,
+                                                      ID3D11Resource * pResource11,
+                                                      UINT NumSync,
+                                                      UINT64 * pSignalValues,
+                                                      ID3D12Fence ** ppFences)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D11On12Device2_ReturnUnderlyingResource(pResource11,NumSync,pSignalValues,ppFences);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D11On12Device2_ReturnUnderlyingResource_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pResource11, NumSync, pSignalValues, ppFences);
 }
 
 static inline size_t
@@ -900,23 +1091,41 @@ npt_submit_ID3D11On12Device2_ReturnUnderlyingResource(struct npt_ring *ring,
                                                       struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D11On12Device2_ReturnUnderlyingResource(pResource11,NumSync,pSignalValues,ppFences);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D11On12Device2_ReturnUnderlyingResource_reply(pResource11,NumSync,pSignalValues,ppFences)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D11On12Device2_ReturnUnderlyingResource(enc, cmd_flags, object_id, pResource11, NumSync, pSignalValues, ppFences);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D11On12Device2_ReturnUnderlyingResource(pResource11,NumSync,pSignalValues,ppFences);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D11On12Device2_ReturnUnderlyingResource_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pResource11, NumSync, pSignalValues, ppFences);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D11On12Device2_ReturnUnderlyingResource: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 

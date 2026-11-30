@@ -641,6 +641,7 @@ private struct MainView: View {
                 LabeledContent("Logical CPUs", value: "\(model.host.logicalCPUCount)")
                 LabeledContent("Unified Memory", value: ByteCountFormatter.string(fromByteCount: Int64(model.host.physicalMemoryBytes), countStyle: .memory))
                 LabeledContent("GPU", value: model.host.metalDeviceName ?? String(localized: "Unavailable"))
+                LabeledContent("Hardware Ray Tracing", value: model.host.supportsHardwareRaytracing ? String(localized: "Supported") : String(localized: "Not Supported"))
             }
             Section("Configuration") {
                 LabeledContent("Disk", value: model.hasUsableDisk ? (model.configuration.diskImagePath ?? "") : String(localized: "No usable system disk")).textSelection(.enabled)

@@ -40,11 +40,10 @@ npt_sizeof_ID3D12DeviceConfiguration_GetDesc(void)
 }
 
 static inline void
-npt_encode_ID3D12DeviceConfiguration_GetDesc(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceConfiguration_GetDesc_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                              uint32_t cmd_flags,
                                              npt_object_id object_id)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceConfiguration_GetDesc();
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceConfiguration,
                                  NPT_METHOD_ID3D12DeviceConfiguration_GetDesc),
@@ -53,6 +52,19 @@ npt_encode_ID3D12DeviceConfiguration_GetDesc(struct npt_cs_encoder *enc,
         .cmd_size = _cmd_size,
     };
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
+}
+
+static inline void
+npt_encode_ID3D12DeviceConfiguration_GetDesc(struct npt_cs_encoder *enc,
+                                             uint32_t cmd_flags,
+                                             npt_object_id object_id)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceConfiguration_GetDesc();
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceConfiguration_GetDesc_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id);
 }
 
 static inline size_t
@@ -100,23 +112,41 @@ npt_submit_ID3D12DeviceConfiguration_GetDesc(struct npt_ring *ring,
                                              struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceConfiguration_GetDesc();
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceConfiguration_GetDesc_reply()
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceConfiguration_GetDesc(enc, cmd_flags, object_id);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceConfiguration_GetDesc();
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceConfiguration_GetDesc_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceConfiguration_GetDesc: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -170,13 +200,12 @@ npt_sizeof_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures(const GUID *
 }
 
 static inline void
-npt_encode_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                     uint32_t cmd_flags,
                                                                     npt_object_id object_id,
                                                                     GUID * pGuids,
                                                                     UINT NumGuids)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures(pGuids,NumGuids);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceConfiguration,
                                  NPT_METHOD_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures),
@@ -187,6 +216,21 @@ npt_encode_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures(struct npt_c
     npt_cs_encoder_write(enc, sizeof(_hdr), &_hdr, sizeof(_hdr));
 /* skip pGuids (output only) */
     npt_encode_UINT(enc, &NumGuids);
+}
+
+static inline void
+npt_encode_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures(struct npt_cs_encoder *enc,
+                                                                    uint32_t cmd_flags,
+                                                                    npt_object_id object_id,
+                                                                    GUID * pGuids,
+                                                                    UINT NumGuids)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures(pGuids,NumGuids);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pGuids, NumGuids);
 }
 
 static inline size_t
@@ -248,23 +292,41 @@ npt_submit_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures(struct npt_r
                                                                     struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures(pGuids,NumGuids);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures_reply(pGuids,NumGuids)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures(enc, cmd_flags, object_id, pGuids, NumGuids);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures(pGuids,NumGuids);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pGuids, NumGuids);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceConfiguration_GetEnabledExperimentalFeatures: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
     }
 }
 
@@ -338,14 +400,13 @@ cmd_size += sizeof(uint64_t);  /* ppError: guest id */
 }
 
 static inline void
-npt_encode_ID3D12DeviceConfiguration_SerializeVersionedRootSignature(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceConfiguration_SerializeVersionedRootSignature_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                      uint32_t cmd_flags,
                                                                      npt_object_id object_id,
                                                                      const D3D12_VERSIONED_ROOT_SIGNATURE_DESC * pDesc,
                                                                      ID3DBlob ** ppResult,
                                                                      ID3DBlob ** ppError)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceConfiguration_SerializeVersionedRootSignature(pDesc,ppResult,ppError);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceConfiguration,
                                  NPT_METHOD_ID3D12DeviceConfiguration_SerializeVersionedRootSignature),
@@ -372,6 +433,22 @@ npt_encode_ID3D12DeviceConfiguration_SerializeVersionedRootSignature(struct npt_
     }
     npt_encode_uint64_t(enc, &_gid_ppError);
 }
+}
+
+static inline void
+npt_encode_ID3D12DeviceConfiguration_SerializeVersionedRootSignature(struct npt_cs_encoder *enc,
+                                                                     uint32_t cmd_flags,
+                                                                     npt_object_id object_id,
+                                                                     const D3D12_VERSIONED_ROOT_SIGNATURE_DESC * pDesc,
+                                                                     ID3DBlob ** ppResult,
+                                                                     ID3DBlob ** ppError)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceConfiguration_SerializeVersionedRootSignature(pDesc,ppResult,ppError);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceConfiguration_SerializeVersionedRootSignature_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pDesc, ppResult, ppError);
 }
 
 static inline size_t
@@ -442,23 +519,45 @@ npt_submit_ID3D12DeviceConfiguration_SerializeVersionedRootSignature(struct npt_
                                                                      struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceConfiguration_SerializeVersionedRootSignature(pDesc,ppResult,ppError);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceConfiguration_SerializeVersionedRootSignature_reply(pDesc,ppResult,ppError)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceConfiguration_SerializeVersionedRootSignature(enc, cmd_flags, object_id, pDesc, ppResult, ppError);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceConfiguration_SerializeVersionedRootSignature(pDesc,ppResult,ppError);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceConfiguration_SerializeVersionedRootSignature_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pDesc, ppResult, ppError);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceConfiguration_SerializeVersionedRootSignature: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppResult) *ppResult = NULL;
+        if (ppError) *ppError = NULL;
     }
 }
 
@@ -525,7 +624,7 @@ cmd_size += sizeof(uint64_t);  /* ppvDeserializer: guest id */
 }
 
 static inline void
-npt_encode_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                               uint32_t cmd_flags,
                                                                               npt_object_id object_id,
                                                                               const void * pBlob,
@@ -533,7 +632,6 @@ npt_encode_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer(st
                                                                               const IID * riid,
                                                                               void ** ppvDeserializer)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer(pBlob,Size,riid,ppvDeserializer);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceConfiguration,
                                  NPT_METHOD_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer),
@@ -559,6 +657,23 @@ npt_encode_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer(st
     }
     npt_encode_uint64_t(enc, &_gid_ppvDeserializer);
 }
+}
+
+static inline void
+npt_encode_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer(struct npt_cs_encoder *enc,
+                                                                              uint32_t cmd_flags,
+                                                                              npt_object_id object_id,
+                                                                              const void * pBlob,
+                                                                              SIZE_T Size,
+                                                                              const IID * riid,
+                                                                              void ** ppvDeserializer)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer(pBlob,Size,riid,ppvDeserializer);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pBlob, Size, riid, ppvDeserializer);
 }
 
 static inline size_t
@@ -615,23 +730,44 @@ npt_submit_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer(st
                                                                               struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer(pBlob,Size,riid,ppvDeserializer);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer_reply(pBlob,Size,riid,ppvDeserializer)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer(enc, cmd_flags, object_id, pBlob, Size, riid, ppvDeserializer);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer(pBlob,Size,riid,ppvDeserializer);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pBlob, Size, riid, ppvDeserializer);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceConfiguration_CreateVersionedRootSignatureDeserializer: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppvDeserializer) *ppvDeserializer = NULL;
     }
 }
 
@@ -717,7 +853,7 @@ cmd_size += sizeof(uint64_t);  /* ppvDeserializer: guest id */
 }
 
 static inline void
-npt_encode_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary(struct npt_cs_encoder *enc,
+npt_encode_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary_sized(struct npt_cs_encoder *enc, uint32_t _cmd_size,
                                                                                                      uint32_t cmd_flags,
                                                                                                      npt_object_id object_id,
                                                                                                      const void * pLibraryBlob,
@@ -726,7 +862,6 @@ npt_encode_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFr
                                                                                                      const IID * riid,
                                                                                                      void ** ppvDeserializer)
 {
-    const uint32_t _cmd_size = (uint32_t)npt_sizeof_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary(pLibraryBlob,Size,RootSignatureSubobjectName,riid,ppvDeserializer);
     struct npt_command_header _hdr = {
         .cmd_type = NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12DeviceConfiguration1,
                                  NPT_METHOD_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary),
@@ -759,6 +894,24 @@ npt_encode_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFr
     }
     npt_encode_uint64_t(enc, &_gid_ppvDeserializer);
 }
+}
+
+static inline void
+npt_encode_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary(struct npt_cs_encoder *enc,
+                                                                                                     uint32_t cmd_flags,
+                                                                                                     npt_object_id object_id,
+                                                                                                     const void * pLibraryBlob,
+                                                                                                     SIZE_T Size,
+                                                                                                     const WCHAR * RootSignatureSubobjectName,
+                                                                                                     const IID * riid,
+                                                                                                     void ** ppvDeserializer)
+{
+    const size_t _cmd_size = npt_sizeof_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary(pLibraryBlob,Size,RootSignatureSubobjectName,riid,ppvDeserializer);
+    if (unlikely(_cmd_size > UINT32_MAX)) {
+        npt_cs_encoder_set_fatal(enc);
+        return;
+    }
+    npt_encode_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary_sized(enc, (uint32_t)_cmd_size, cmd_flags, object_id, pLibraryBlob, Size, RootSignatureSubobjectName, riid, ppvDeserializer);
 }
 
 static inline size_t
@@ -817,23 +970,44 @@ npt_submit_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFr
                                                                                                      struct npt_ring_submit_command *submit)
 {
     uint8_t local_cmd_data[NPT_SUBMIT_LOCAL_CMD_SIZE];
-    void *cmd_data = local_cmd_data;
-    size_t cmd_size = npt_sizeof_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary(pLibraryBlob,Size,RootSignatureSubobjectName,riid,ppvDeserializer);
-    if (cmd_size > sizeof(local_cmd_data)) {
-        cmd_data = malloc(cmd_size);
-        if (!cmd_data)
-            cmd_size = 0;
-    }
     const size_t reply_size = (cmd_flags & NPT_CMD_FLAG_REPLY)
         ? npt_sizeof_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary_reply(pLibraryBlob,Size,RootSignatureSubobjectName,riid,ppvDeserializer)
         : 0;
-
-    struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
-    if (cmd_size) {
-        npt_encode_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary(enc, cmd_flags, object_id, pLibraryBlob, Size, RootSignatureSubobjectName, riid, ppvDeserializer);
-        npt_ring_submit_command(ring, submit);
+    for (int _attempt = 0; _attempt < 4; _attempt++) {
+        size_t cmd_size = npt_sizeof_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary(pLibraryBlob,Size,RootSignatureSubobjectName,riid,ppvDeserializer);
+        if (cmd_size > (1u << 30))
+            cmd_size = 0;
+        void *cmd_data = local_cmd_data;
+        if (cmd_size > sizeof(local_cmd_data)) {
+            cmd_data = malloc(cmd_size);
+            if (!cmd_data) {
+                cmd_data = local_cmd_data;
+                cmd_size = 0;
+            }
+        }
+        struct npt_cs_encoder *enc = npt_ring_submit_command_init(ring, submit, cmd_data, cmd_size, reply_size);
+        if (!cmd_size) {
+            npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+            break;
+        }
+        npt_encode_ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary_sized(enc, (uint32_t)cmd_size, cmd_flags, object_id, pLibraryBlob, Size, RootSignatureSubobjectName, riid, ppvDeserializer);
+        const size_t _written = (size_t)(enc->cur - (uint8_t *)cmd_data);
+        const bool _fatal = npt_cs_encoder_get_fatal(enc);
+        if (likely(!_fatal && _written == cmd_size)) {
+            npt_ring_submit_command(ring, submit);
+            if (cmd_data != local_cmd_data)
+                free(cmd_data);
+            break;
+        }
         if (cmd_data != local_cmd_data)
             free(cmd_data);
+        npt_ring_submit_command_init(ring, submit, local_cmd_data, 0, 0);
+        if (_attempt == 3)
+            npt_log("ID3D12DeviceConfiguration1_CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary: command size changed during encode (expected=%zu actual=%zu overflow=%d)",
+                    cmd_size, _written, (int)_fatal);
+    }
+    if (unlikely(!submit->submitted)) {
+        if (ppvDeserializer) *ppvDeserializer = NULL;
     }
 }
 

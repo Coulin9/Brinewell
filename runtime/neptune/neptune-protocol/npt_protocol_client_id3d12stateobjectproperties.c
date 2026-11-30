@@ -15,6 +15,21 @@
 #include <stdlib.h>
 #include <string.h>
 
+bool
+npt_client_ID3D12StateObjectProperties_FetchShaderIdentifier(
+    void *self, const WCHAR *pExportName, uint8_t out_identifier[32])
+{
+    return npt_wire_ID3D12StateObjectProperties_GetShaderIdentifier(
+        npt_com_self_ring(self), npt_com_self_id(self), pExportName, out_identifier);
+}
+
+void
+npt_id3d12stateobjectproperties_override_GetShaderIdentifier(
+    void *(NPT_STDMETHODCALLTYPE *fn)(void *self, const WCHAR *pExportName))
+{
+    npt_id3d12stateobjectproperties1_default_vtbl_storage.GetShaderIdentifier = fn ? fn :
+        npt_id3d12stateobjectproperties_default_GetShaderIdentifier;
+}
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #pragma GCC diagnostic ignored "-Wunused-variable"
@@ -78,18 +93,12 @@ npt_id3d12stateobjectproperties_default_Release(void *self)
 /* ID3D12StateObjectProperties (tier 0)                                  */
 /* ================================================================== */
 
-/* ID3D12StateObjectProperties::GetShaderIdentifier has no transport (unsupported): fail the
- * call without touching the wire. */
+/* A persistent guest cache must override this; the default returns NULL. */
 void * NPT_STDMETHODCALLTYPE
 npt_id3d12stateobjectproperties_default_GetShaderIdentifier(void *self, const WCHAR * pExportName)
 {
     (void)self;
     (void)pExportName;
-    static bool _logged;
-    if (!_logged) {
-        _logged = true;
-        npt_log("ID3D12StateObjectProperties::GetShaderIdentifier is not supported over Neptune");
-    }
     return NULL;
 }
 
