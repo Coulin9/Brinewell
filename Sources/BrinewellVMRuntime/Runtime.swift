@@ -217,6 +217,7 @@ public final class Runtime {
             let ctx = UInt32(try krunCheck("krun_create_ctx", krun_create_ctx()))
             context = ctx
             try krunCheck("krun_set_vm_config", krun_set_vm_config(ctx, options.cpus, options.memoryMiB))
+            try krunCheck("krun_set_balloon_free_page_reporting_mode", krun_set_balloon_free_page_reporting_mode(ctx, UInt32(KRUN_FREE_PAGE_REPORTING_MODE_REPLACE)))
             try krunCheck("krun_disable_implicit_vsock", krun_disable_implicit_vsock(ctx))
             try ports.attach(context: ctx)
             try input.attach(context: ctx)
