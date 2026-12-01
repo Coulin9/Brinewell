@@ -147,6 +147,9 @@ public final class Runtime {
         do {
             try Task.checkCancellation()
             guard !stopping else { throw CancellationError() }
+            Task.detached(priority: .utility) {
+                _ = ShaderCacheManager().pruneStaleGPUArchiverFolders(minimumAge: 300)
+            }
             let launchEnvironment = Self.launchEnvironment
             let hardwareRaytracing = HostCapabilities.detect().supportsHardwareRaytracing
             // Evaluate the original capset mask before sanitizing NPT_*; a cleared DXR bit disables all three gates below.

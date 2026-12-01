@@ -81,16 +81,22 @@ def install_dir(libraries, app_id):
 
 def skip_pipelines(steam, args, mode):
     app_id = replay_app_id(args)
-    if mode not in ("automatic", "neptune") or not app_id or graphics.graphics_overridden(os.environ):
+    if mode not in ("automatic", "neptune", "mullion") or not app_id or graphics.graphics_overridden(os.environ):
         return False
     entries, _, _ = vdf_entries((steam / "config/libraryfolders.vdf").read_text())
     libraries = [Path(value[0]) for key, value in entries.items()
                  if len(key) == 3 and key[0] == "libraryfolders" and key[-1] == "path"]
     tool = selected_tool(steam, app_id, libraries)
-    if not tool or not (tool / "proton").is_file() or graphics.select_arch(tool) != "x86_64":
+    if not tool or not (tool / "proton").is_file():
+        return False
+    arch = graphics.select_arch(tool)
+    if arch is None:
         return False
     game = install_dir(libraries, app_id)
-    return graphics.effective_mode(mode, app_id, install_dir=game) == "neptune"
+    effective = graphics.effective_mode(mode, app_id, install_dir=game)
+    if effective == "neptune":
+        return arch == "x86_64"
+    return effective == "mullion"
 
 
 def main(argv):

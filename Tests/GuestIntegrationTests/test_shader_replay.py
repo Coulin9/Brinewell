@@ -63,7 +63,7 @@ class ShaderReplayTests(unittest.TestCase):
                 path, args = execute.call_args.args
                 self.assertEqual(path, binary)
                 expected = [str(binary), *self.args]
-                if mode == "neptune":
+                if mode in ("neptune", "mullion"):
                     expected += ["--graphics-pipeline-range", "0", "0", "--compute-pipeline-range", "0", "0",
                                  "--raytracing-pipeline-range", "0", "0"]
                 self.assertEqual(args, expected)
@@ -77,6 +77,8 @@ class ShaderReplayTests(unittest.TestCase):
                 patch.object(replay.graphics, "probe_local_backend", return_value="neptune") as probe:
             self.assertTrue(replay.skip_pipelines(self.steam, self.args, "automatic"))
             self.assertEqual(probe.call_args.args[1], game)
+        with patch.object(replay.graphics, "resolve_backend_for_app", return_value="mullion"):
+            self.assertTrue(replay.skip_pipelines(self.steam, self.args, "automatic"))
         with patch.object(replay.graphics, "resolve_backend_for_app", return_value="venus"):
             self.assertFalse(replay.skip_pipelines(self.steam, self.args, "automatic"))
 
@@ -86,9 +88,11 @@ class ShaderReplayTests(unittest.TestCase):
                        "Client version: 2"):
             self.log.write_text(mapped + f"[now] {change}\n")
             self.assertFalse(replay.skip_pipelines(self.steam, self.args, "neptune"))
+            self.assertFalse(replay.skip_pipelines(self.steam, self.args, "mullion"))
         self.log.write_text(mapped)
         with patch.object(replay.graphics, "select_arch", return_value="aarch64"):
             self.assertFalse(replay.skip_pipelines(self.steam, self.args, "neptune"))
+            self.assertTrue(replay.skip_pipelines(self.steam, self.args, "mullion"))
 
     def test_local_proton_uses_registered_install_path(self):
         manifest = self.library / "steamapps/common/Proton/compatibilitytool.vdf"

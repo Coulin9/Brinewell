@@ -1,0 +1,1250 @@
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.h b/src/kosmickrisp/bridge/mtl_compiler.h
+index f9496cf..13e2695 100644
+--- a/src/kosmickrisp/bridge/mtl_compiler.h
++++ b/src/kosmickrisp/bridge/mtl_compiler.h
+@@ -17,6 +17,11 @@ enum mtl_pixel_format;
+ 
+ /* Compiler */
+ mtl_compiler *mtl_new_compiler(mtl_device *device);
++mtl_compiler *mtl_new_cached_compiler(mtl_device *device,
++                                      const char *cache_dir,
++                                      const char *version_tag);
++void mtl_compiler_flush(mtl_compiler *compiler);
++void mtl_compiler_destroy(mtl_compiler *compiler);
+ 
+ /* Library */
+ mtl_library *
+diff --git a/src/kosmickrisp/bridge/mtl_compiler.m b/src/kosmickrisp/bridge/mtl_compiler.m
+index bfbcfa1..683e26e 100644
+--- a/src/kosmickrisp/bridge/mtl_compiler.m
++++ b/src/kosmickrisp/bridge/mtl_compiler.m
+@@ -7,30 +7,509 @@
+ #include "mtl_compiler.h"
+ #include "mtl_format.h"
+ 
++#include <Foundation/Foundation.h>
++#include <Metal/MTL4Archive.h>
++#include <Metal/MTL4Compiler.h>
+ #include <Metal/MTL4ComputePipeline.h>
+ #include <Metal/MTL4LibraryDescriptor.h>
+ #include <Metal/MTL4LibraryFunctionDescriptor.h>
+ #include <Metal/MTL4MeshRenderPipeline.h>
++#include <Metal/MTL4PipelineDataSetSerializer.h>
+ #include <Metal/MTL4RenderPipeline.h>
+ #include <Metal/MTLDevice.h>
+ 
+-/* Compiler */
+-mtl_compiler *
+-mtl_new_compiler(mtl_device *device)
++#include <dispatch/dispatch.h>
++#include <os/lock.h>
++#include <pthread.h>
++#include <stdio.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++enum {
++   kKKPipelinesPerShard = 256,
++   kKKMaxArchiveShards = 64,
++   kKKMaxDebounceDeferrals = 4,
++};
++static const uint64_t kKKMaxArchiveBytes = 512ULL * 1024 * 1024;
++
++@interface KKMtlCompiler : NSObject {
++   id<MTLDevice> _device;
++   id<MTL4Compiler> _compiler;
++   id<MTL4PipelineDataSetSerializer> _serializer;
++   NSMutableArray<id<MTL4Archive>> *_archives;
++   NSArray<id<MTL4Archive>> *_lookupSnapshot;
++   NSString *_cacheDir;
++   NSString *_shardPrefix;
++   NSUInteger _nextShardIndex;
++   NSUInteger _pendingCount;
++   uint64_t _totalArchiveBytes;
++   uint64_t _compileGen;
++   BOOL _flushScheduled;
++   BOOL _closing;
++   os_unfair_lock _lock;
++   pthread_rwlock_t _serRwLock;
++   dispatch_queue_t _flushQueue;
++}
++- (instancetype)initWithDevice:(id<MTLDevice>)device
++                      cacheDir:(const char *)cacheDir
++                    versionTag:(const char *)versionTag;
++- (id<MTLLibrary>)newLibraryWithDescriptor:(MTL4LibraryDescriptor *)desc
++                                     error:(NSError **)error;
++- (id<MTLComputePipelineState>)
++   newComputePipelineWithDescriptor:(MTL4ComputePipelineDescriptor *)desc
++                              error:(NSError **)error;
++- (id<MTLRenderPipelineState>)
++   newRenderPipelineWithDescriptor:(MTL4PipelineDescriptor *)desc
++                             error:(NSError **)error;
++- (void)flushNow;
++- (void)shutdownAndFlush;
++@end
++
++@implementation KKMtlCompiler
++
++- (BOOL)createCompilerWithSerializer:(BOOL)withSerializer
++                          outCompiler:(id<MTL4Compiler> *)outCompiler
++                        outSerializer:(id<MTL4PipelineDataSetSerializer> *)outSerializer
+ {
++   id<MTL4PipelineDataSetSerializer> ser = nil;
++   if (withSerializer) {
++      MTL4PipelineDataSetSerializerDescriptor *serDesc =
++         [[MTL4PipelineDataSetSerializerDescriptor new] autorelease];
++      serDesc.configuration =
++         MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
++      ser = [_device newPipelineDataSetSerializerWithDescriptor:serDesc];
++   }
++
++   MTL4CompilerDescriptor *desc = [[MTL4CompilerDescriptor new] autorelease];
++   if (ser)
++      desc.pipelineDataSetSerializer = ser;
++
++   NSError *error = nil;
++   id<MTL4Compiler> comp = [_device newCompilerWithDescriptor:desc error:&error];
++   if (!comp) {
++      fprintf(stderr, "Failed to create MTL4Compiler: %s\n",
++              error ? [error.localizedDescription UTF8String] : "unknown");
++      [ser release];
++      return NO;
++   }
++
++   *outCompiler = comp;
++   *outSerializer = ser;
++   return YES;
++}
++
++- (void)pruneMismatchedShards
++{
++   NSFileManager *fm = [NSFileManager defaultManager];
++   NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:_cacheDir error:nil];
++   for (NSString *name in entries) {
++      BOOL isArchive = [name hasPrefix:@"pipelines_v"] && [name hasSuffix:@".metallib"];
++      BOOL isStaleTmp = [name hasPrefix:@".pipelines_v"];
++      if ((isArchive && ![name hasPrefix:_shardPrefix]) || isStaleTmp) {
++         NSString *full = [_cacheDir stringByAppendingPathComponent:name];
++         unlink(full.fileSystemRepresentation);
++      }
++   }
++}
++
++- (void)loadExistingShards
++{
++   for (NSUInteger idx = 0; idx < kKKMaxArchiveShards; idx++) {
++      NSString *name = [NSString stringWithFormat:@"%@%lu.metallib",
++                                                  _shardPrefix, (unsigned long)idx];
++      NSString *path = [_cacheDir stringByAppendingPathComponent:name];
++      if (![[NSFileManager defaultManager] fileExistsAtPath:path])
++         break;
++
++      NSError *error = nil;
++      NSURL *url = [NSURL fileURLWithPath:path];
++      id<MTL4Archive> archive = [_device newArchiveWithURL:url error:&error];
++      if (!archive) {
++         unlink(path.fileSystemRepresentation);
++         break;
++      }
++      [_archives addObject:archive];
++      [archive release];
++      struct stat st;
++      if (stat(path.fileSystemRepresentation, &st) == 0 && st.st_size > 0)
++         _totalArchiveBytes += (uint64_t)st.st_size;
++      _nextShardIndex = idx + 1;
++   }
++}
++
++- (instancetype)initWithDevice:(id<MTLDevice>)device
++                      cacheDir:(const char *)cacheDir
++                    versionTag:(const char *)versionTag
++{
++   if ((self = [super init])) {
++      _device = [device retain];
++      _lock = OS_UNFAIR_LOCK_INIT;
++      pthread_rwlock_init(&_serRwLock, NULL);
++      _archives = [[NSMutableArray alloc] init];
++      _lookupSnapshot = [[NSArray alloc] init];
++
++      BOOL enableCache = (cacheDir && cacheDir[0] != '\0');
++      if (enableCache) {
++         _cacheDir = [[NSString alloc] initWithUTF8String:cacheDir];
++         const char *tag = (versionTag && versionTag[0]) ? versionTag : "1";
++         _shardPrefix = [[NSString alloc] initWithFormat:@"pipelines_v%s_", tag];
++
++         [[NSFileManager defaultManager]
++            createDirectoryAtPath:_cacheDir
++            withIntermediateDirectories:YES
++            attributes:@{NSFilePosixPermissions : @0700}
++            error:nil];
++
++         [self pruneMismatchedShards];
++         [self loadExistingShards];
++         [_lookupSnapshot release];
++         _lookupSnapshot = [_archives copy];
++
++         _flushQueue = dispatch_queue_create(
++            "kosmickrisp.mtl4.archive-flush",
++            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
++                                                    QOS_CLASS_UTILITY, 0));
++      }
++
++      BOOL wantSer = enableCache && (_nextShardIndex < kKKMaxArchiveShards) &&
++                     (_totalArchiveBytes < kKKMaxArchiveBytes);
++      if (![self createCompilerWithSerializer:wantSer
++                                  outCompiler:&_compiler
++                                outSerializer:&_serializer]) {
++         [self release];
++         return nil;
++      }
++   }
++   return self;
++}
++
++- (void)dealloc
++{
++   if (_flushQueue) {
++      dispatch_release(_flushQueue);
++      _flushQueue = nil;
++   }
++   pthread_rwlock_destroy(&_serRwLock);
++   [_compiler release];
++   [_serializer release];
++   [_lookupSnapshot release];
++   [_archives release];
++   [_cacheDir release];
++   [_shardPrefix release];
++   [_device release];
++   [super dealloc];
++}
++
++- (void)flushPendingRotate:(BOOL)rotate
++{
++   id<MTL4PipelineDataSetSerializer> serToFlush = nil;
++   NSUInteger shardIdx = 0;
++
++   pthread_rwlock_wrlock(&_serRwLock);
++   os_unfair_lock_lock(&_lock);
++   if (_pendingCount == 0 || !_serializer || !_cacheDir || (rotate && _closing)) {
++      _flushScheduled = NO;
++      os_unfair_lock_unlock(&_lock);
++      pthread_rwlock_unlock(&_serRwLock);
++      return;
++   }
++
++   serToFlush = _serializer;
++   _serializer = nil;
++   shardIdx = _nextShardIndex++;
++   _pendingCount = 0;
++   _flushScheduled = NO;
++
++   if (rotate) {
++      BOOL wantSer = (_nextShardIndex < kKKMaxArchiveShards) &&
++                     (_totalArchiveBytes < kKKMaxArchiveBytes);
++      id<MTL4Compiler> newComp = nil;
++      id<MTL4PipelineDataSetSerializer> newSer = nil;
++      if ([self createCompilerWithSerializer:wantSer
++                                 outCompiler:&newComp
++                               outSerializer:&newSer]) {
++         [_compiler release];
++         _compiler = newComp;
++         _serializer = newSer;
++      }
++   }
++   os_unfair_lock_unlock(&_lock);
++   pthread_rwlock_unlock(&_serRwLock);
++
+    @autoreleasepool {
+-      id<MTLDevice> dev = (id<MTLDevice>)device;
++      NSString *finalName = [NSString stringWithFormat:@"%@%lu.metallib",
++                                                       _shardPrefix,
++                                                       (unsigned long)shardIdx];
++      NSString *finalPath = [_cacheDir stringByAppendingPathComponent:finalName];
++      NSString *tmpName = [NSString stringWithFormat:@".%@.tmp.%ld",
++                                                     finalName, (long)getpid()];
++      NSString *tmpPath = [_cacheDir stringByAppendingPathComponent:tmpName];
++      NSURL *tmpURL = [NSURL fileURLWithPath:tmpPath];
++
++      NSError *error = nil;
++      BOOL ok = [serToFlush serializeAsArchiveAndFlushToURL:tmpURL error:&error];
++      if (ok && rename(tmpPath.fileSystemRepresentation,
++                       finalPath.fileSystemRepresentation) == 0) {
++         struct stat st;
++         uint64_t writtenBytes =
++            (stat(finalPath.fileSystemRepresentation, &st) == 0 && st.st_size > 0)
++               ? (uint64_t)st.st_size
++               : 0;
++         BOOL budgetExceeded = NO;
++         if (rotate) {
++            NSError *openErr = nil;
++            NSURL *finalURL = [NSURL fileURLWithPath:finalPath];
++            id<MTL4Archive> archive = [_device newArchiveWithURL:finalURL
++                                                           error:&openErr];
++            os_unfair_lock_lock(&_lock);
++            _totalArchiveBytes += writtenBytes;
++            budgetExceeded = (_totalArchiveBytes >= kKKMaxArchiveBytes);
++            if (archive) {
++               [_archives addObject:archive];
++               [_lookupSnapshot release];
++               _lookupSnapshot = [_archives copy];
++            }
++            os_unfair_lock_unlock(&_lock);
++            [archive release];
++         }
++         if (rotate && budgetExceeded) {
++            pthread_rwlock_wrlock(&_serRwLock);
++            os_unfair_lock_lock(&_lock);
++            if (_serializer && !_closing) {
++               id<MTL4Compiler> plainComp = nil;
++               id<MTL4PipelineDataSetSerializer> noSer = nil;
++               if ([self createCompilerWithSerializer:NO
++                                          outCompiler:&plainComp
++                                        outSerializer:&noSer]) {
++                  [_compiler release];
++                  [_serializer release];
++                  _compiler = plainComp;
++                  _serializer = nil;
++                  _pendingCount = 0;
++               }
++            }
++            os_unfair_lock_unlock(&_lock);
++            pthread_rwlock_unlock(&_serRwLock);
++         }
++      } else {
++         unlink(tmpPath.fileSystemRepresentation);
++      }
++   }
+ 
+-      MTL4CompilerDescriptor *desc = [[MTL4CompilerDescriptor new] autorelease];
++   [serToFlush release];
++}
+ 
+-      NSError *error;
+-      id<MTL4Compiler> compiler = [dev newCompilerWithDescriptor:desc error:&error];
++- (void)scheduleDebouncedFlush:(uint64_t)gen deferralsLeft:(NSUInteger)deferralsLeft
++{
++   [self retain];
++   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2500 * NSEC_PER_MSEC)),
++                  _flushQueue, ^{
++                     @autoreleasepool {
++                        BOOL defer = NO;
++                        uint64_t nextGen = 0;
++                        os_unfair_lock_lock(&_lock);
++                        if (!_closing && _pendingCount > 0 &&
++                            _pendingCount < kKKPipelinesPerShard &&
++                            _compileGen != gen && deferralsLeft > 0) {
++                           defer = YES;
++                           nextGen = _compileGen;
++                        }
++                        os_unfair_lock_unlock(&_lock);
++                        if (defer) {
++                           [self scheduleDebouncedFlush:nextGen
++                                          deferralsLeft:deferralsLeft - 1];
++                        } else {
++                           [self flushPendingRotate:YES];
++                        }
++                     }
++                     [self release];
++                  });
++}
+ 
+-      if (compiler == nil) {
+-         fprintf(stderr, "Failed to create MTL4Compiler: %s\n", [error.localizedDescription UTF8String]);
++- (void)noteCompiledPipeline
++{
++   BOOL immediate = NO;
++   BOOL debounced = NO;
++   uint64_t scheduledGen = 0;
++
++   os_unfair_lock_lock(&_lock);
++   if (_serializer && _flushQueue && !_closing) {
++      _compileGen++;
++      _pendingCount++;
++      if (_pendingCount >= kKKPipelinesPerShard) {
++         immediate = YES;
++         _flushScheduled = YES;
++      } else if (!_flushScheduled) {
++         debounced = YES;
++         _flushScheduled = YES;
++         scheduledGen = _compileGen;
+       }
++   }
++   os_unfair_lock_unlock(&_lock);
++
++   if (immediate) {
++      [self retain];
++      dispatch_async(_flushQueue, ^{
++         @autoreleasepool {
++            [self flushPendingRotate:YES];
++         }
++         [self release];
++      });
++   } else if (debounced) {
++      [self scheduleDebouncedFlush:scheduledGen
++                     deferralsLeft:kKKMaxDebounceDeferrals];
++   }
++}
++
++- (void)flushNow
++{
++   if (!_flushQueue)
++      return;
++   dispatch_sync(_flushQueue, ^{
++      @autoreleasepool {
++         [self flushPendingRotate:YES];
++      }
++   });
++}
++
++- (void)shutdownAndFlush
++{
++   os_unfair_lock_lock(&_lock);
++   _closing = YES;
++   os_unfair_lock_unlock(&_lock);
++
++   if (_flushQueue) {
++      dispatch_sync(_flushQueue, ^{
++         @autoreleasepool {
++            [self flushPendingRotate:NO];
++         }
++      });
++   }
++}
++
++- (id<MTLLibrary>)newLibraryWithDescriptor:(MTL4LibraryDescriptor *)desc
++                                     error:(NSError **)error
++{
++   os_unfair_lock_lock(&_lock);
++   id<MTL4Compiler> comp = [_compiler retain];
++   os_unfair_lock_unlock(&_lock);
++
++   id<MTLLibrary> lib = [comp newLibraryWithDescriptor:desc error:error];
++   [comp release];
++   return lib;
++}
++
++- (id<MTLComputePipelineState>)
++   newComputePipelineWithDescriptor:(MTL4ComputePipelineDescriptor *)desc
++                              error:(NSError **)error
++{
++   os_unfair_lock_lock(&_lock);
++   NSArray<id<MTL4Archive>> *archives = [_lookupSnapshot retain];
++   os_unfair_lock_unlock(&_lock);
++
++   for (id<MTL4Archive> archive in archives) {
++      NSError *archErr = nil;
++      id<MTLComputePipelineState> hit =
++         [archive newComputePipelineStateWithDescriptor:desc error:&archErr];
++      if (hit) {
++         [archives release];
++         return hit;
++      }
++   }
++   [archives release];
++
++   pthread_rwlock_rdlock(&_serRwLock);
++   os_unfair_lock_lock(&_lock);
++   id<MTL4Compiler> comp = [_compiler retain];
++   os_unfair_lock_unlock(&_lock);
++
++   id<MTLComputePipelineState> pipeline =
++      [comp newComputePipelineStateWithDescriptor:desc
++                              compilerTaskOptions:nil
++                                            error:error];
++   [comp release];
++   pthread_rwlock_unlock(&_serRwLock);
++
++   if (pipeline)
++      [self noteCompiledPipeline];
++   return pipeline;
++}
++
++- (id<MTLRenderPipelineState>)
++   newRenderPipelineWithDescriptor:(MTL4PipelineDescriptor *)desc
++                             error:(NSError **)error
++{
++   os_unfair_lock_lock(&_lock);
++   NSArray<id<MTL4Archive>> *archives = [_lookupSnapshot retain];
++   os_unfair_lock_unlock(&_lock);
++
++   for (id<MTL4Archive> archive in archives) {
++      NSError *archErr = nil;
++      id<MTLRenderPipelineState> hit =
++         [archive newRenderPipelineStateWithDescriptor:desc error:&archErr];
++      if (hit) {
++         [archives release];
++         return hit;
++      }
++   }
++   [archives release];
++
++   pthread_rwlock_rdlock(&_serRwLock);
++   os_unfair_lock_lock(&_lock);
++   id<MTL4Compiler> comp = [_compiler retain];
++   os_unfair_lock_unlock(&_lock);
++
++   id<MTLRenderPipelineState> pipeline =
++      [comp newRenderPipelineStateWithDescriptor:desc
++                             compilerTaskOptions:nil
++                                           error:error];
++   [comp release];
++   pthread_rwlock_unlock(&_serRwLock);
++
++   if (pipeline)
++      [self noteCompiledPipeline];
++   return pipeline;
++}
++
++@end
+ 
+-      return compiler;
++/* Compiler */
++mtl_compiler *
++mtl_new_cached_compiler(mtl_device *device, const char *cache_dir,
++                        const char *version_tag)
++{
++   @autoreleasepool {
++      return [[KKMtlCompiler alloc] initWithDevice:(id<MTLDevice>)device
++                                          cacheDir:cache_dir
++                                        versionTag:version_tag];
++   }
++}
++
++mtl_compiler *
++mtl_new_compiler(mtl_device *device)
++{
++   return mtl_new_cached_compiler(device, NULL, NULL);
++}
++
++void
++mtl_compiler_flush(mtl_compiler *compiler)
++{
++   if (!compiler)
++      return;
++   @autoreleasepool {
++      [(KKMtlCompiler *)compiler flushNow];
++   }
++}
++
++void
++mtl_compiler_destroy(mtl_compiler *compiler)
++{
++   if (!compiler)
++      return;
++   @autoreleasepool {
++      KKMtlCompiler *comp = (KKMtlCompiler *)compiler;
++      [comp shutdownAndFlush];
++      [comp release];
+    }
+ }
+ 
+@@ -42,7 +521,7 @@
+                 enum mtl_math_floating_point_functions math_fp_fns)
+ {
+    @autoreleasepool {
+-      id<MTL4Compiler> comp = (id<MTL4Compiler>)compiler;
++      KKMtlCompiler *comp = (KKMtlCompiler *)compiler;
+       NSString *ns_src = [NSString stringWithCString:src encoding:NSASCIIStringEncoding];
+ 
+       MTLCompileOptions *opts = [[MTLCompileOptions new] autorelease];
+@@ -54,11 +533,12 @@
+       desc.source = ns_src;
+       desc.options = opts;
+ 
+-      NSError *error;
++      NSError *error = nil;
+       id<MTLLibrary> lib = [comp newLibraryWithDescriptor:desc error:&error];
+ 
+       if (lib == nil) {
+-         fprintf(stderr, "Failed to create MTLLibrary: %s\n", [error.localizedDescription UTF8String]);
++         fprintf(stderr, "Failed to create MTLLibrary: %s\n",
++                 error ? [error.localizedDescription UTF8String] : "unknown");
+       }
+ 
+       return lib;
+@@ -86,18 +566,19 @@
+                                uint64_t max_total_threads_per_threadgroup)
+ {
+    @autoreleasepool {
+-      id<MTL4Compiler> comp = (id<MTL4Compiler>)compiler;
++      KKMtlCompiler *comp = (KKMtlCompiler *)compiler;
+ 
+       MTL4ComputePipelineDescriptor *desc = [[MTL4ComputePipelineDescriptor new] autorelease];
+       desc.computeFunctionDescriptor = (MTL4FunctionDescriptor *)function;
+       desc.maxTotalThreadsPerThreadgroup = max_total_threads_per_threadgroup;
+ 
+-      NSError *error;
+-      id<MTLComputePipelineState> pipeline = [comp newComputePipelineStateWithDescriptor:desc compilerTaskOptions:nil
+-                                                                                   error:&error];
++      NSError *error = nil;
++      id<MTLComputePipelineState> pipeline =
++         [comp newComputePipelineWithDescriptor:desc error:&error];
+ 
+       if (pipeline == nil) {
+-         fprintf(stderr, "Failed to create MTLComputePipelineState: %s\n", [error.localizedDescription UTF8String]);
++         fprintf(stderr, "Failed to create MTLComputePipelineState: %s\n",
++                 error ? [error.localizedDescription UTF8String] : "unknown");
+       }
+ 
+       return pipeline;
+@@ -201,15 +682,16 @@
+ mtl_new_render_pipeline(mtl_compiler *compiler, mtl_render_pass_descriptor *descriptor)
+ {
+    @autoreleasepool {
+-      id<MTL4Compiler> comp = (id<MTL4Compiler>)compiler;
+-      MTL4RenderPipelineDescriptor *desc = (MTL4RenderPipelineDescriptor *)descriptor;
++      KKMtlCompiler *comp = (KKMtlCompiler *)compiler;
++      MTL4PipelineDescriptor *desc = (MTL4PipelineDescriptor *)descriptor;
+ 
+       NSError *error = nil;
+-      id<MTLRenderPipelineState> pipeline = [comp newRenderPipelineStateWithDescriptor:desc compilerTaskOptions:nil
+-                                                                                 error:&error];
++      id<MTLRenderPipelineState> pipeline =
++         [comp newRenderPipelineWithDescriptor:desc error:&error];
+ 
+       if (pipeline == nil) {
+-         fprintf(stderr, "Failed to create MTLRenderPipelineState: %s\n", [error.localizedDescription UTF8String]);
++         fprintf(stderr, "Failed to create MTLRenderPipelineState: %s\n",
++                 error ? [error.localizedDescription UTF8String] : "unknown");
+       }
+ 
+       return pipeline;
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_compiler.c b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
+index 26973a4..0fea8b3 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_compiler.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_compiler.c
+@@ -15,6 +15,23 @@ mtl_new_compiler(mtl_device *device)
+    return NULL;
+ }
+ 
++mtl_compiler *
++mtl_new_cached_compiler(mtl_device *device, const char *cache_dir,
++                        const char *version_tag)
++{
++   return NULL;
++}
++
++void
++mtl_compiler_flush(mtl_compiler *compiler)
++{
++}
++
++void
++mtl_compiler_destroy(mtl_compiler *compiler)
++{
++}
++
+ /* Library */
+ mtl_library *
+ mtl_new_library(mtl_compiler *compiler, const char *src,
+diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index 9950b19..e311c62 100644
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -32,35 +32,62 @@
+ #include <time.h>
+ 
+ struct kk_mtl_compiler {
++   char *key;
+    mtl_compiler *handle;
+    uint32_t refcount;
+ };
+ 
+-static struct hash_table compilers_ht;
++static struct hash_table *compilers_ht;
+ static simple_mtx_t compilers_ht_lock;
+ static once_flag compilers_ht_once = ONCE_FLAG_INIT;
+ 
+ static void
+ kk_init_compiler_table()
+ {
+-   _mesa_pointer_hash_table_init(&compilers_ht, NULL);
++   compilers_ht =
++      _mesa_hash_table_create(NULL, _mesa_hash_string, _mesa_key_string_equal);
+    simple_mtx_init(&compilers_ht_lock, mtx_plain);
+ }
+ 
++static void
++kk_compiler_cache_params(struct kk_device *dev, const char **out_dir,
++                         char out_version[17], char *out_key,
++                         size_t out_key_size)
++{
++   struct kk_physical_device *pdev = kk_device_physical(dev);
++   struct kk_instance *instance = kk_physical_device_instance(pdev);
++   const char *dir =
++      (instance && instance->cache_dir[0] && !pdev->settings.gpu_capture_enabled)
++         ? instance->cache_dir
++         : "";
++   *out_dir = dir[0] ? dir : NULL;
++   for (size_t i = 0; i < 8; i++)
++      snprintf(out_version + i * 2, 3, "%02x",
++               (unsigned)pdev->vk.properties.pipelineCacheUUID[i]);
++   out_version[16] = '\0';
++   snprintf(out_key, out_key_size, "%p|%s", dev->mtl_handle, dir);
++}
++
+ static mtl_compiler *
+ kk_acquire_compiler(struct kk_device *dev)
+ {
++   const char *cache_dir = NULL;
++   char version_tag[17];
++   char key_buf[PATH_MAX + 32];
++   kk_compiler_cache_params(dev, &cache_dir, version_tag, key_buf,
++                            sizeof(key_buf));
++
+    /* KK_WORKAROUND_11 */
+    struct kk_physical_device *pdev = kk_device_physical(dev);
+    if (pdev->settings.disabled_workarounds & BITFIELD64_BIT(11)) {
+-      return mtl_new_compiler(dev->mtl_handle);
++      return mtl_new_cached_compiler(dev->mtl_handle, cache_dir, version_tag);
+    }
+ 
+    call_once(&compilers_ht_once, kk_init_compiler_table);
+    simple_mtx_lock(&compilers_ht_lock);
+ 
+    struct hash_entry *ent =
+-      _mesa_hash_table_search(&compilers_ht, dev->mtl_handle);
++      compilers_ht ? _mesa_hash_table_search(compilers_ht, key_buf) : NULL;
+ 
+    struct kk_mtl_compiler *compiler;
+    if (ent == NULL) {
+@@ -70,15 +97,19 @@ kk_acquire_compiler(struct kk_device *dev)
+          return NULL;
+       }
+ 
+-      compiler->handle = mtl_new_compiler(dev->mtl_handle);
+-      if (compiler->handle == NULL) {
++      compiler->key = ralloc_strdup(compiler, key_buf);
++      compiler->handle =
++         mtl_new_cached_compiler(dev->mtl_handle, cache_dir, version_tag);
++      if (compiler->key == NULL || compiler->handle == NULL) {
++         mtl_compiler_destroy(compiler->handle);
+          ralloc_free(compiler);
+          simple_mtx_unlock(&compilers_ht_lock);
+          return NULL;
+       }
+ 
+       compiler->refcount = 1;
+-      _mesa_hash_table_insert(&compilers_ht, dev->mtl_handle, compiler);
++      if (compilers_ht)
++         _mesa_hash_table_insert(compilers_ht, compiler->key, compiler);
+    } else {
+       compiler = ent->data;
+       compiler->refcount++;
+@@ -94,26 +125,37 @@ kk_release_compiler(struct kk_device *dev)
+    /* KK_WORKAROUND_11 */
+    struct kk_physical_device *pdev = kk_device_physical(dev);
+    if (pdev->settings.disabled_workarounds & BITFIELD64_BIT(11)) {
+-      mtl_release(dev->mtl_compiler_handle);
++      mtl_compiler_destroy(dev->mtl_compiler_handle);
+       return;
+    }
+ 
++   const char *cache_dir = NULL;
++   char version_tag[17];
++   char key_buf[PATH_MAX + 32];
++   kk_compiler_cache_params(dev, &cache_dir, version_tag, key_buf,
++                            sizeof(key_buf));
++
+    simple_mtx_lock(&compilers_ht_lock);
+ 
++   struct kk_mtl_compiler *to_destroy = NULL;
+    struct hash_entry *ent =
+-      _mesa_hash_table_search(&compilers_ht, dev->mtl_handle);
++      compilers_ht ? _mesa_hash_table_search(compilers_ht, key_buf) : NULL;
+    if (ent != NULL) {
+       struct kk_mtl_compiler *compiler = ent->data;
+       --compiler->refcount;
+ 
+       if (compiler->refcount == 0) {
+-         _mesa_hash_table_remove(&compilers_ht, ent);
+-         mtl_release(compiler->handle);
+-         ralloc_free(compiler);
++         _mesa_hash_table_remove(compilers_ht, ent);
++         to_destroy = compiler;
+       }
+    }
+ 
+    simple_mtx_unlock(&compilers_ht_lock);
++
++   if (to_destroy != NULL) {
++      mtl_compiler_destroy(to_destroy->handle);
++      ralloc_free(to_destroy);
++   }
+ }
+ 
+ DERIVE_HASH_TABLE(mtl_sampler_packed);
+@@ -314,6 +356,15 @@ kk_CreateDevice(VkPhysicalDevice physicalDevice,
+       dev->has_queue = true;
+    }
+ 
++   struct vk_pipeline_cache_create_info cache_info = {
++      .weak_ref = true,
++   };
++   dev->vk.mem_cache = vk_pipeline_cache_create(&dev->vk, &cache_info, NULL);
++   if (dev->vk.mem_cache == NULL) {
++      result = VK_ERROR_OUT_OF_HOST_MEMORY;
++      goto fail_queues;
++   }
++
+    result = kk_device_init_meta(dev);
+    if (result != VK_SUCCESS)
+       goto fail_mem_cache;
+@@ -348,6 +399,9 @@ fail_query_table:
+ fail_meta:
+    kk_device_finish_meta(dev);
+ fail_mem_cache:
++   vk_pipeline_cache_destroy(dev->vk.mem_cache, NULL);
++   dev->vk.mem_cache = NULL;
++fail_queues:
+    if (dev->has_queue) {
+       kk_queue_finish(dev, &dev->queue);
+       dev->has_queue = false;
+@@ -381,6 +435,10 @@ kk_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+ 
+    /* Meta first since it may destroy Vulkan objects */
+    kk_device_finish_meta(dev);
++   if (dev->vk.mem_cache) {
++      vk_pipeline_cache_destroy(dev->vk.mem_cache, NULL);
++      dev->vk.mem_cache = NULL;
++   }
+    kk_device_finish_lib(dev);
+    kk_query_table_finish(dev, &dev->occlusion_queries);
+    kk_destroy_sampler_heap(dev, &dev->samplers);
+diff --git a/src/kosmickrisp/vulkan/kk_instance.c b/src/kosmickrisp/vulkan/kk_instance.c
+index 90abd52..c529ef7 100644
+--- a/src/kosmickrisp/vulkan/kk_instance.c
++++ b/src/kosmickrisp/vulkan/kk_instance.c
+@@ -15,11 +15,293 @@
+ 
+ #include "vulkan/wsi/wsi_common.h"
+ 
+-#include "util/build_id.h"
++#include "git_sha1.h"
+ #include "util/driconf.h"
+ #include "util/mesa-blake3.h"
+ #include "util/u_debug.h"
+ 
++#include <ctype.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <strings.h>
++#include <sys/stat.h>
++#include <time.h>
++#include <unistd.h>
++
++#define KK_SHADER_CACHE_FORMAT_VERSION "kk-cache-v1"
++
++static _Thread_local char kk_tls_cache_key[128];
++static _Thread_local char kk_tls_display_name[256];
++
++static bool
++kk_sanitize_cache_key(const char *in, char *out, size_t out_size)
++{
++   if (!in || !in[0] || out_size < 2)
++      return false;
++   size_t len = 0;
++   for (const char *p = in; *p && len + 1 < out_size; p++) {
++      unsigned char c = (unsigned char)*p;
++      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++          (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
++         out[len++] = (char)c;
++      } else {
++         return false;
++      }
++   }
++   if (len == 0 || (len == 1 && out[0] == '.') ||
++       (len == 2 && out[0] == '.' && out[1] == '.'))
++      return false;
++   out[len] = '\0';
++   return true;
++}
++
++PUBLIC void
++kk_set_thread_cache_context(const char *cache_key, const char *display_name)
++{
++   if (!cache_key || !kk_sanitize_cache_key(cache_key, kk_tls_cache_key,
++                                            sizeof(kk_tls_cache_key))) {
++      kk_tls_cache_key[0] = '\0';
++      kk_tls_display_name[0] = '\0';
++      return;
++   }
++   snprintf(kk_tls_display_name, sizeof(kk_tls_display_name), "%s",
++            (display_name && display_name[0]) ? display_name : kk_tls_cache_key);
++}
++
++static bool
++kk_is_system_process_name(const char *name)
++{
++   if (!name || !*name)
++      return false;
++   static const char *const names[] = {
++      "gamescope",    "gamescopereaper", "gamescopestream", "xwayland",
++      "steam",        "steamwebhelper",  "steamservice",    "steam-runtime-l",
++      "mangoapp",     "mangohud",        "kwin_wayland",    "plasmashell",
++      "pipewire",     "gst-plugin-scan", "vulkaninfo",      "vkvia",
++   };
++   for (size_t i = 0; i < ARRAY_SIZE(names); i++) {
++      if (!strcasecmp(name, names[i]))
++         return true;
++   }
++   return false;
++}
++
++static bool
++kk_ensure_private_dir_chain(const char *abs_path)
++{
++   if (!abs_path || abs_path[0] != '/')
++      return false;
++   char buf[PATH_MAX];
++   size_t len = strnlen(abs_path, sizeof(buf) - 1);
++   if (len == 0 || len >= sizeof(buf) - 1)
++      return false;
++   memcpy(buf, abs_path, len);
++   buf[len] = '\0';
++
++   for (char *p = buf + 1; *p; p++) {
++      if (*p == '/') {
++         *p = '\0';
++         if (mkdir(buf, 0700) != 0 && errno != EEXIST)
++            return false;
++         *p = '/';
++      }
++   }
++   if (mkdir(buf, 0700) != 0 && errno != EEXIST)
++      return false;
++
++   struct stat st;
++   return stat(buf, &st) == 0 && S_ISDIR(st.st_mode);
++}
++
++static size_t
++kk_json_escape(const char *in, char *out, size_t out_size)
++{
++   size_t n = 0;
++   for (const unsigned char *p = (const unsigned char *)in; *p && n + 6 < out_size;
++        p++) {
++      switch (*p) {
++      case '"':
++         out[n++] = '\\';
++         out[n++] = '"';
++         break;
++      case '\\':
++         out[n++] = '\\';
++         out[n++] = '\\';
++         break;
++      case '\n':
++         out[n++] = '\\';
++         out[n++] = 'n';
++         break;
++      case '\r':
++         out[n++] = '\\';
++         out[n++] = 'r';
++         break;
++      case '\t':
++         out[n++] = '\\';
++         out[n++] = 't';
++         break;
++      default:
++         if (*p >= 0x20)
++            out[n++] = (char)*p;
++         break;
++      }
++   }
++   out[n] = '\0';
++   return n;
++}
++
++static void
++kk_write_cache_meta_json(const char *cache_dir, const char *cache_key,
++                         const char *display_name)
++{
++   char esc_key[256];
++   char esc_disp[512];
++   kk_json_escape(cache_key, esc_key, sizeof(esc_key));
++   kk_json_escape(display_name, esc_disp, sizeof(esc_disp));
++
++   char payload[1024];
++   int plen = snprintf(
++      payload, sizeof(payload),
++      "{\n"
++      "  \"schemaVersion\": 1,\n"
++      "  \"backend\": \"kosmickrisp\",\n"
++      "  \"gameKey\": \"%s\",\n"
++      "  \"displayName\": \"%s\",\n"
++      "  \"updatedAt\": %lld\n"
++      "}\n",
++      esc_key, esc_disp, (long long)time(NULL));
++   if (plen <= 0 || (size_t)plen >= sizeof(payload))
++      return;
++
++   char tmp_path[PATH_MAX];
++   char final_path[PATH_MAX];
++   if (snprintf(tmp_path, sizeof(tmp_path), "%s/.meta.json.tmp.%ld", cache_dir,
++                (long)getpid()) >= (int)sizeof(tmp_path))
++      return;
++   if (snprintf(final_path, sizeof(final_path), "%s/meta.json", cache_dir) >=
++       (int)sizeof(final_path))
++      return;
++
++   int fd =
++      open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
++   if (fd < 0)
++      return;
++   const char *ptr = payload;
++   size_t remaining = (size_t)plen;
++   bool ok = true;
++   while (remaining > 0) {
++      ssize_t w = write(fd, ptr, remaining);
++      if (w <= 0) {
++         if (errno == EINTR)
++            continue;
++         ok = false;
++         break;
++      }
++      ptr += w;
++      remaining -= (size_t)w;
++   }
++   if (close(fd) != 0)
++      ok = false;
++   if (!ok || rename(tmp_path, final_path) != 0)
++      unlink(tmp_path);
++}
++
++static void
++kk_init_instance_cache_context(struct kk_instance *instance)
++{
++   instance->cache_key[0] = '\0';
++   instance->cache_display_name[0] = '\0';
++   instance->cache_dir[0] = '\0';
++
++   const char *env_key = getenv("KK_SHADER_CACHE_KEY");
++   if (kk_tls_cache_key[0]) {
++      snprintf(instance->cache_key, sizeof(instance->cache_key), "%s",
++               kk_tls_cache_key);
++      snprintf(instance->cache_display_name, sizeof(instance->cache_display_name),
++               "%s", kk_tls_display_name);
++   } else if (env_key && kk_sanitize_cache_key(env_key, instance->cache_key,
++                                               sizeof(instance->cache_key))) {
++      snprintf(instance->cache_display_name, sizeof(instance->cache_display_name),
++               "%s", instance->cache_key);
++   } else {
++      const char *app = instance->vk.app_info.app_name;
++      if (app && app[0]) {
++         const char *slash = strrchr(app, '/');
++         const char *bslash = strrchr(app, '\\');
++         const char *base = slash > bslash ? slash + 1 : (bslash ? bslash + 1 : app);
++         if (kk_is_system_process_name(base)) {
++            snprintf(instance->cache_key, sizeof(instance->cache_key), "system");
++            snprintf(instance->cache_display_name,
++                     sizeof(instance->cache_display_name), "SteamOS System");
++         } else if (base[0]) {
++            char lower[256];
++            size_t len = strnlen(base, sizeof(lower) - 1);
++            for (size_t i = 0; i < len; i++)
++               lower[i] = (char)tolower((unsigned char)base[i]);
++            lower[len] = '\0';
++            uint8_t digest[BLAKE3_KEY_LEN];
++            _mesa_blake3_compute(lower, len, digest);
++            char hex16[17];
++            for (size_t i = 0; i < 8; i++)
++               snprintf(hex16 + i * 2, 3, "%02x", (unsigned)digest[i]);
++            hex16[16] = '\0';
++            const bool is_exe = len >= 5 && !strcasecmp(lower + len - 4, ".exe");
++            snprintf(instance->cache_key, sizeof(instance->cache_key), "%s-%s",
++                     is_exe ? "exe" : "app", hex16);
++            snprintf(instance->cache_display_name,
++                     sizeof(instance->cache_display_name), "%s", base);
++         }
++      }
++      if (!instance->cache_key[0]) {
++         snprintf(instance->cache_key, sizeof(instance->cache_key), "default");
++         snprintf(instance->cache_display_name,
++                  sizeof(instance->cache_display_name), "default");
++      }
++   }
++
++   const char *kk_disable = getenv("KK_SHADER_CACHE");
++   const char *mesa_disable = getenv("MESA_SHADER_CACHE_DISABLE");
++   if ((kk_disable && !strcmp(kk_disable, "0")) ||
++       (mesa_disable && (!strcmp(mesa_disable, "1") || !strcasecmp(mesa_disable, "true"))))
++      return;
++
++   char root[PATH_MAX];
++   const char *env_root = getenv("KK_SHADER_CACHE_DIR");
++   if (env_root && env_root[0] == '/') {
++      snprintf(root, sizeof(root), "%s", env_root);
++   } else {
++      char user_cache[PATH_MAX];
++      size_t len = confstr(_CS_DARWIN_USER_CACHE_DIR, user_cache, sizeof(user_cache));
++      if (!len || len > sizeof(user_cache))
++         return;
++      size_t ulen = strlen(user_cache);
++      while (ulen > 1 && user_cache[ulen - 1] == '/')
++         user_cache[--ulen] = '\0';
++      if (snprintf(root, sizeof(root), "%s/brinewell-shader-cache/kosmickrisp",
++                   user_cache) >= (int)sizeof(root))
++         return;
++   }
++
++   size_t rlen = strlen(root);
++   while (rlen > 1 && root[rlen - 1] == '/')
++      root[--rlen] = '\0';
++
++   char full_dir[PATH_MAX];
++   if (snprintf(full_dir, sizeof(full_dir), "%s/%s", root, instance->cache_key) >=
++       (int)sizeof(full_dir))
++      return;
++
++   if (!kk_ensure_private_dir_chain(full_dir))
++      return;
++
++   snprintf(instance->cache_dir, sizeof(instance->cache_dir), "%s", full_dir);
++   kk_write_cache_meta_json(instance->cache_dir, instance->cache_key,
++                            instance->cache_display_name);
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ kk_EnumerateInstanceVersion(uint32_t *pApiVersion)
+ {
+@@ -115,33 +397,27 @@ kk_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
+    instance->vk.physical_devices.enumerate = kk_enumerate_physical_devices;
+    instance->vk.physical_devices.destroy = kk_physical_device_destroy;
+ 
+-   const struct build_id_note *note =
+-      build_id_find_nhdr_for_addr(kk_CreateInstance);
+-   if (!note) {
+-      result = vk_errorf(NULL, VK_ERROR_INITIALIZATION_FAILED,
+-                         "Failed to find build-id");
+-      goto fail_init;
+-   }
+-
+-   unsigned build_id_len = build_id_length(note);
+-   if (build_id_len != VK_UUID_SIZE) {
+-      result = vk_errorf(
+-         NULL, VK_ERROR_INITIALIZATION_FAILED,
+-         "build-id size does not match expected size (VK_UUID_SIZE which is 16 bytes)");
+-      goto fail_init;
+-   }
++   /* Use a deterministic version hash instead of the volatile Mach-O LC_UUID
++    * so pipeline/shader disk caches survive identical rebuilds. */
++   blake3_hasher build_hasher;
++   _mesa_blake3_init(&build_hasher);
++   const char *build_id_str =
++      KK_SHADER_CACHE_FORMAT_VERSION "|" PACKAGE_VERSION "|" MESA_GIT_SHA1;
++   _mesa_blake3_update(&build_hasher, build_id_str, strlen(build_id_str));
++   unsigned char build_blake3[BLAKE3_KEY_LEN];
++   _mesa_blake3_final(&build_hasher, build_blake3);
+ 
+    static_assert(sizeof(instance->driver_build_sha) == VK_UUID_SIZE,
+                  "UUID size mismatch");
+-   memcpy(instance->driver_build_sha, build_id_data(note), VK_UUID_SIZE);
++   static_assert(BLAKE3_KEY_LEN >= VK_UUID_SIZE, "BLAKE3 too small");
++   memcpy(instance->driver_build_sha, build_blake3, VK_UUID_SIZE);
+ 
++   kk_init_instance_cache_context(instance);
+    kk_process_debug_variable();
+ 
+    *pInstance = kk_instance_to_handle(instance);
+    return VK_SUCCESS;
+ 
+-fail_init:
+-   vk_instance_finish(&instance->vk);
+ fail_alloc:
+    vk_free(pAllocator, instance);
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_instance.h b/src/kosmickrisp/vulkan/kk_instance.h
+index c77a2e4..fb4bd97 100644
+--- a/src/kosmickrisp/vulkan/kk_instance.h
++++ b/src/kosmickrisp/vulkan/kk_instance.h
+@@ -13,13 +13,22 @@
+ #include "util/xmlconfig.h"
+ #include "vk_instance.h"
+ 
++#include <limits.h>
++
+ struct kk_instance {
+    struct vk_instance vk;
+ 
+    uint8_t driver_build_sha[VK_UUID_SIZE];
+    uint32_t force_vk_vendor;
++
++   char cache_key[128];
++   char cache_display_name[256];
++   char cache_dir[PATH_MAX];
+ };
+ 
++PUBLIC void kk_set_thread_cache_context(const char *cache_key,
++                                        const char *display_name);
++
+ VK_DEFINE_HANDLE_CASTS(kk_instance, vk.base, VkInstance,
+                        VK_OBJECT_TYPE_INSTANCE)
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 2ccb9ea..68be5c3 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -974,6 +974,11 @@ kk_physical_device_init_pipeline_cache(struct kk_physical_device *pdev)
+ 
+    _mesa_blake3_update(&blake3_ctx, instance->driver_build_sha,
+                        sizeof(instance->driver_build_sha));
++   _mesa_blake3_update(&blake3_ctx, &pdev->info.msl_version,
++                       sizeof(pdev->info.msl_version));
++   _mesa_blake3_update(&blake3_ctx, pdev->vk.properties.deviceName,
++                       strnlen(pdev->vk.properties.deviceName,
++                               sizeof(pdev->vk.properties.deviceName)));
+ 
+    unsigned char blake3[BLAKE3_KEY_LEN];
+    _mesa_blake3_final(&blake3_ctx, blake3);
+@@ -981,6 +986,23 @@ kk_physical_device_init_pipeline_cache(struct kk_physical_device *pdev)
+    STATIC_ASSERT(BLAKE3_KEY_LEN >= VK_UUID_SIZE);
+    memcpy(pdev->vk.properties.pipelineCacheUUID, blake3, VK_UUID_SIZE);
+    memcpy(pdev->vk.properties.shaderBinaryUUID, blake3, VK_UUID_SIZE);
++
++#ifdef ENABLE_SHADER_CACHE
++   if (instance->cache_dir[0] != '\0') {
++      char mesa_dir[PATH_MAX];
++      if (snprintf(mesa_dir, sizeof(mesa_dir), "%s/mesa",
++                   instance->cache_dir) < (int)sizeof(mesa_dir)) {
++         char driver_id[VK_UUID_SIZE * 2 + 1];
++         for (size_t i = 0; i < VK_UUID_SIZE; i++)
++            snprintf(driver_id + i * 2, 3, "%02x",
++                     (unsigned)pdev->vk.properties.pipelineCacheUUID[i]);
++         driver_id[VK_UUID_SIZE * 2] = '\0';
++
++         pdev->vk.disk_cache = disk_cache_create_custom(
++            "kosmickrisp", driver_id, 0, mesa_dir, 512u * 1024u * 1024u);
++      }
++   }
++#endif
+ }
+ 
+ static void
+@@ -1225,6 +1247,7 @@ kk_enumerate_physical_devices(struct vk_instance *_instance)
+    return VK_SUCCESS;
+ 
+ fail_disk_cache:
++   kk_physical_device_free_disk_cache(pdev);
+    vk_physical_device_finish(&pdev->vk);
+ fail_mtl_dev:
+    mtl_release(pdev->mtl_dev_handle);
+diff --git a/src/util/disk_cache_os.c b/src/util/disk_cache_os.c
+index 15b6a81..b90f4c3 100644
+--- a/src/util/disk_cache_os.c
++++ b/src/util/disk_cache_os.c
+@@ -977,6 +977,12 @@ disk_cache_generate_cache_dir(void *mem_ctx, const char *gpu_name,
+ 
+    char *cache_dir_name;
+ 
++   if (cache_dir_name_custom && cache_dir_name_custom[0] == '/') {
++      if (find_or_create_dir(cache_dir_name_custom, mkdir) == 0)
++         return ralloc_strdup(mem_ctx, cache_dir_name_custom);
++      return NULL;
++   }
++
+    if (cache_dir_name_custom) {
+       cache_dir_name = (char *)cache_dir_name_custom;
+    } else {

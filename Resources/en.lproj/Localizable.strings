@@ -153,3 +153,17 @@
 
 "Closing local port forwarding..." = "Closing local port forwarding...";
 "SSH is masked. You can stop it, but cannot start it here." = "SSH is masked. You can stop it, but cannot start it here.";
+
+/* Shader Cache */
+"Shader Cache" = "Shader Cache";
+"Total Size" = "Total Size";
+"Cached Games (%lld)" = "Cached Games (%lld)";
+"Legacy & Temporary Caches" = "Legacy & Temporary Caches";
+"Old shader caches and Metal archiver temporary folders." = "Old shader caches and Metal archiver temporary folders.";
+"Clean Up" = "Clean Up";
+"Refresh" = "Refresh";
+"Clear All Shader Caches" = "Clear All Shader Caches";
+"Clear All" = "Clear All";
+"Shader caches are archived per game for D3DMetal, Mullion, and KosmicKrisp to reduce shader compilation stutter on subsequent launches." = "Shader caches are archived per game for D3DMetal, Mullion, and KosmicKrisp to reduce shader compilation stutter on subsequent launches.";
+"Stop the virtual machine to clear shader caches." = "Stop the virtual machine to clear shader caches.";
+"All cached shaders for D3DMetal, Mullion, and KosmicKrisp will be deleted and recompiled on the next game launch." = "All cached shaders for D3DMetal, Mullion, and KosmicKrisp will be deleted and recompiled on the next game launch.";

@@ -924,6 +924,7 @@ private struct SettingsView: View {
                     }
                 }.disabled(vm.busy || model.diskResizing)
             }
+            ShaderCacheSettingsSection(vmBusy: vm.busy)
             Section("Game Performance") {
                 Picker("Overlay Level", selection: Binding(
                     get: { model.configuration.gameHUDLevel },
