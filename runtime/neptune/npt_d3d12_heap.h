@@ -52,6 +52,7 @@ struct npt_d3d12_shmem_heap {
  * is free to take it. */
 void *npt_d3d12_heap_map_acquire(struct npt_d3d12_shmem_heap *h);
 void npt_d3d12_heap_map_release(struct npt_d3d12_shmem_heap *h);
+uint64_t npt_d3d12_heap_trim(struct npt_renderer *renderer, uint64_t want);
 
 /* Aux attached to every ID3D12Heap{,1} wrapper.  shmem_heap is NULL
  * for ordinary (host-allocated) heaps. */

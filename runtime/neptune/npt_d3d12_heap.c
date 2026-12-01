@@ -43,6 +43,7 @@
 static _Atomic int g_heap_trim_state; /* see NPT_CALL_ONCE */
 static mtx_t g_heap_trim_mtx;
 static struct list_head g_heap_trim_list;
+static _Atomic uint64_t g_resident_window_bytes;
 
 static void
 heap_trim_init(void)
@@ -56,9 +57,42 @@ heap_trim_init(void)
  * chunks) and for other processes' transport.  Staging has the host-heap
  * fallback, so the cost of the ceiling is a slower create, never a
  * failure. */
-#define NPT_SHMEM_BULK_RESERVE (512ull << 20)
+#define NPT_SHMEM_BULK_RESERVE         (512ull << 20)
+#define NPT_SHMEM_WINDOW_SOFT_CAP_MAX  (1024ull << 20)
+#define NPT_SHMEM_WINDOW_SOFT_CAP_MIN  (256ull << 20)
 
 static uint64_t
+npt_d3d12_heap_window_soft_cap(uint64_t st_total)
+{
+   static _Atomic int64_t cached_env = -1;
+   int64_t env_bytes = atomic_load_explicit(&cached_env, memory_order_acquire);
+   if (env_bytes < 0) {
+      int64_t parsed = -2; /* unset */
+      const char *raw = getenv("NPT_D3D12_HEAP_WINDOW_CAP_MIB");
+      if (raw && *raw) {
+         char *end = NULL;
+         unsigned long long mib = strtoull(raw, &end, 10);
+         if (end != raw && *end == '\0' && mib <= (1ull << 20))
+            parsed = (int64_t)(mib << 20);
+      }
+      atomic_store_explicit(&cached_env, parsed, memory_order_release);
+      env_bytes = parsed;
+   }
+   if (env_bytes >= 0)
+      return (uint64_t)env_bytes;
+
+   if (st_total <= NPT_SHMEM_BULK_RESERVE)
+      return 0;
+   uint64_t cap = st_total / 4ull;
+   if (cap > NPT_SHMEM_WINDOW_SOFT_CAP_MAX)
+      cap = NPT_SHMEM_WINDOW_SOFT_CAP_MAX;
+   if (cap < NPT_SHMEM_WINDOW_SOFT_CAP_MIN &&
+       st_total > NPT_SHMEM_BULK_RESERVE + NPT_SHMEM_WINDOW_SOFT_CAP_MIN)
+      cap = NPT_SHMEM_WINDOW_SOFT_CAP_MIN;
+   return cap;
+}
+
+uint64_t
 npt_d3d12_heap_trim(struct npt_renderer *renderer, uint64_t want)
 {
    uint64_t freed = 0;
@@ -72,8 +106,11 @@ npt_d3d12_heap_trim(struct npt_renderer *renderer, uint64_t want)
          continue;
       if (h->active_maps == 0 && h->shmem != NULL &&
           h->shmem->mmap_ptr != NULL &&
-          npt_renderer_shmem_window_release(renderer, h->shmem))
+          npt_renderer_shmem_window_release(renderer, h->shmem)) {
          freed += h->size;
+         atomic_fetch_sub_explicit(&g_resident_window_bytes, h->size,
+                                   memory_order_relaxed);
+      }
       mtx_unlock(&h->map_mtx);
       if (freed >= want)
          break;
@@ -97,6 +134,9 @@ heap_trim_register(struct npt_d3d12_shmem_heap *h,
    h->active_maps = 0;
    mtx_lock(&g_heap_trim_mtx);
    list_addtail(&h->trim_link, &g_heap_trim_list);
+   if (h->shmem->mmap_ptr != NULL)
+      atomic_fetch_add_explicit(&g_resident_window_bytes, h->size,
+                                memory_order_relaxed);
    /* Publish the trimmer so transport allocations can retry through it
     * (idempotent: always the same function). */
    renderer->shmem_trim = npt_d3d12_heap_trim;
@@ -111,6 +151,9 @@ heap_trim_unregister(struct npt_d3d12_shmem_heap *h)
       return;
    mtx_lock(&g_heap_trim_mtx);
    list_del(&h->trim_link);
+   if (h->shmem != NULL && h->shmem->mmap_ptr != NULL)
+      atomic_fetch_sub_explicit(&g_resident_window_bytes, h->size,
+                                memory_order_relaxed);
    mtx_unlock(&g_heap_trim_mtx);
    mtx_destroy(&h->map_mtx);
    h->registered = false;
@@ -125,7 +168,8 @@ npt_d3d12_heap_map_acquire(struct npt_d3d12_shmem_heap *h)
    if (!h->registered)
       return h->shmem->mmap_ptr; /* permanent window */
    mtx_lock(&h->map_mtx);
-   if (h->shmem->mmap_ptr == NULL &&
+   const bool was_unmapped = (h->shmem->mmap_ptr == NULL);
+   if (was_unmapped &&
        !npt_renderer_shmem_window_restore(h->renderer, h->shmem) &&
        h->renderer->shmem_trim != NULL) {
       /* The store is full of resident windows: free just enough and
@@ -140,6 +184,9 @@ npt_d3d12_heap_map_acquire(struct npt_d3d12_shmem_heap *h)
          npt_renderer_shmem_window_restore(h->renderer, h->shmem);
    }
    if (h->shmem->mmap_ptr != NULL) {
+      if (was_unmapped)
+         atomic_fetch_add_explicit(&g_resident_window_bytes, h->size,
+                                   memory_order_relaxed);
       h->active_maps++;
       ptr = h->shmem->mmap_ptr;
    }
@@ -232,18 +279,26 @@ npt_d3d12_heap_create_shmem_backed(void *device_wrapper, const GUID *riid,
     * and, when everything left is pinned, degrades to the callers'
     * host-heap fallback instead of starving the ring and pool. */
    uint64_t st_total = 0, st_used = 0;
-   if (npt_renderer_shmem_info(dev->renderer, &st_total, &st_used) &&
-       st_total > NPT_SHMEM_BULK_RESERVE &&
-       st_used + size > st_total - NPT_SHMEM_BULK_RESERVE) {
-      npt_d3d12_heap_trim(dev->renderer,
-                          st_used + size - (st_total - NPT_SHMEM_BULK_RESERVE));
-      if (npt_renderer_shmem_info(dev->renderer, &st_total, &st_used) &&
+   if (npt_renderer_shmem_info(dev->renderer, &st_total, &st_used)) {
+      const uint64_t soft_cap = npt_d3d12_heap_window_soft_cap(st_total);
+      const uint64_t resident =
+         atomic_load_explicit(&g_resident_window_bytes, memory_order_relaxed);
+      if (soft_cap > 0 && resident + size > soft_cap) {
+         npt_d3d12_heap_trim(dev->renderer, resident + size - soft_cap);
+         npt_renderer_shmem_info(dev->renderer, &st_total, &st_used);
+      }
+      if (st_total > NPT_SHMEM_BULK_RESERVE &&
           st_used + size > st_total - NPT_SHMEM_BULK_RESERVE) {
-         npt_log("d3d12_heap: store near capacity (%" PRIu64 "/%" PRIu64
-                 "); %" PRIu64 "-byte staging heap degrades to the "
-                 "host-heap path", st_used, st_total, size);
-         free(h);
-         return NULL;
+         npt_d3d12_heap_trim(dev->renderer,
+                             st_used + size - (st_total - NPT_SHMEM_BULK_RESERVE));
+         if (npt_renderer_shmem_info(dev->renderer, &st_total, &st_used) &&
+             st_used + size > st_total - NPT_SHMEM_BULK_RESERVE) {
+            npt_log("d3d12_heap: store near capacity (%" PRIu64 "/%" PRIu64
+                    "); %" PRIu64 "-byte staging heap degrades to the "
+                    "host-heap path", st_used, st_total, size);
+            free(h);
+            return NULL;
+         }
       }
    }
 

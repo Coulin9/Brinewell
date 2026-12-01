@@ -78,11 +78,15 @@ void npt_ring_free_command_reply(struct npt_ring *ring,
 void npt_shmem_pool_init(struct npt_shmem_pool *pool, size_t min) STUB()
 void npt_shmem_pool_fini(struct npt_renderer *renderer,
                          struct npt_shmem_pool *pool) STUB()
+size_t npt_shmem_pool_trim(struct npt_renderer *renderer,
+                           struct npt_shmem_pool *pool) STUB(return 0;)
 struct npt_renderer_shmem *
 npt_shmem_pool_alloc(struct npt_renderer *renderer,
                      struct npt_shmem_pool *pool,
                      size_t size, size_t *out_offset)
    STUB(return NULL;)
+uint64_t npt_d3d12_heap_trim(struct npt_renderer *renderer, uint64_t want)
+   STUB(return 0;)
 void npt_tls_once_init(void) STUB()
 void npt_tls_destroy_ring(struct npt_tls_ring *tr) STUB()
 uint32_t NPT_STDMETHODCALLTYPE npt_com_default_release(void *self)

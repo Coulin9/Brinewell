@@ -16,6 +16,7 @@
 struct npt_shmem_pool {
    mtx_t mutex;
    size_t min_alloc_size;
+   size_t max_chunk_size;
    struct npt_renderer_shmem *shmem;
    size_t size;
    size_t used;
@@ -26,6 +27,15 @@ npt_shmem_pool_init(struct npt_shmem_pool *pool, size_t min_alloc_size);
 
 void
 npt_shmem_pool_fini(struct npt_renderer *renderer,
+                    struct npt_shmem_pool *pool);
+
+/*
+ * Drop the pool's retained idle shmem reference (in-flight callers keep
+ * their own refs alive until released).  Returns the dropped chunk size
+ * in bytes, or 0 if the pool held no shmem.
+ */
+size_t
+npt_shmem_pool_trim(struct npt_renderer *renderer,
                     struct npt_shmem_pool *pool);
 
 /*

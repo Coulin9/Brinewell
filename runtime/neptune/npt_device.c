@@ -629,6 +629,30 @@ npt_device_alloc_data(struct npt_device *dev, size_t size, size_t *out_offset)
                                size, out_offset);
 }
 
+void
+npt_device_trim_memory(struct npt_device *dev)
+{
+   if (!dev || !dev->renderer ||
+       atomic_load_explicit(&dev->shutting_down, memory_order_acquire))
+      return;
+
+   size_t pool_bytes = 0;
+   pool_bytes += npt_shmem_pool_trim(dev->renderer, &dev->data_pool);
+   pool_bytes += npt_shmem_pool_trim(dev->renderer, &dev->map_pool);
+   if (dev->ring)
+      pool_bytes += npt_shmem_pool_trim(dev->renderer, &dev->ring->reply_pool);
+
+   uint64_t heap_bytes = 0;
+   if (dev->renderer->shmem_trim)
+      heap_bytes = dev->renderer->shmem_trim(dev->renderer, UINT64_MAX);
+
+   if (pool_bytes || heap_bytes) {
+      npt_log("device_trim_memory: trimmed %zu bytes of shmem pools and "
+              "%" PRIu64 " bytes of unmapped D3D12 heap windows",
+              pool_bytes, heap_bytes);
+   }
+}
+
 /* Bounds the shmem refs the free list can pin; past it a released slot is
  * dropped instead of kept. */
 #define NPT_FEEDBACK_FREE_MAX 4096u

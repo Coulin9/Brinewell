@@ -260,6 +260,11 @@ npt_device_release(void);
 bool
 npt_device_is_shutting_down(const struct npt_device *dev);
 
+/* Reclaim idle shmem pool chunks and unmapped D3D12 staging heap windows
+ * in response to host memory-pressure / budget-change notifications. */
+void
+npt_device_trim_memory(struct npt_device *dev);
+
 static inline bool
 npt_device_lost(struct npt_device *dev)
 {

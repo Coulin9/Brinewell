@@ -445,6 +445,7 @@ static void *event_dispatch_thread(void *arg)
             for (struct event_budget_reg *r = st->budget_regs; r; r = r->next)
                do_set_event(r->handle);
             mtx_unlock(&st->queue_mutex);
+            npt_device_trim_memory(dev);
             head++;
             continue;
          }
