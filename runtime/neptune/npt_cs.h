@@ -216,8 +216,10 @@ struct npt_ring_submit_command {
    /* NULL for async commands. */
    struct npt_renderer_shmem *reply_shmem;
    uint32_t reply_offset;
+   /* DXR replies can outlive decode. The trailing word is outside reply_size. */
+   _Atomic uint32_t *reply_ready;
 
-   /* Reply is ready once ring head reaches this. */
+   /* The host has consumed the command once ring head reaches this. */
    uint32_t seqno;
 
    /* Captured at submit; sync thunks free cmd_data before reply, so

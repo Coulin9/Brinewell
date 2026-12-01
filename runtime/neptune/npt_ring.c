@@ -1079,9 +1079,13 @@ npt_ring_seqno_status(const struct npt_ring *ring, uint32_t seqno)
    /* Relaxed read of a non-atomic field: volatile suppresses MSVC's
     * load-hoisting without requiring full atomic semantics. */
    const uint32_t cur = *(const volatile uint32_t *)&ring->cur;
-   if ((uint32_t)(cur - seqno) >= ring->buffer_size)
+   const uint32_t head = npt_ring_load_head(ring);
+   if ((int32_t)(head - seqno) >= 0)
       return true;
-   return (int32_t)(npt_ring_load_head(ring) - seqno) >= 0;
+   /* Even on wraparound, acquire the host's head publication before
+    * reading its reply or the marker it armed when taking a DXR job. */
+   return (uint32_t)(cur - seqno) >= ring->buffer_size &&
+          (uint32_t)(cur - head) <= ring->buffer_size;
 }
 
 bool
@@ -1479,11 +1483,34 @@ npt_ring_submit_command_init(struct npt_ring *ring,
    memset(&submit->dec, 0, sizeof(submit->dec));
    submit->reply_shmem = NULL;
    submit->reply_offset = 0;
+   submit->reply_ready = NULL;
    submit->seqno = 0;
    submit->prof_cmd_type = 0;
    submit->staged = false;
    submit->submitted = false;
    return &submit->enc;
+}
+
+/* Commands are encoded into byte buffers. Copy the header so the thunk's
+ * stack buffer need not meet the C alignment of npt_command_header. */
+static bool
+npt_ring_mark_dxr_reply(struct npt_ring_submit_command *submit)
+{
+   struct npt_command_header hdr;
+   if (submit->cmd_size < sizeof(hdr))
+      return false;
+   memcpy(&hdr, submit->cmd_data, sizeof(hdr));
+   switch (hdr.cmd_type) {
+   case NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12Device5,
+                     NPT_METHOD_ID3D12Device5_CreateStateObject):
+   case NPT_CMD_TYPE(255, NPT_IFACE_ID_ID3D12Device7,
+                     NPT_METHOD_ID3D12Device7_AddToStateObject):
+      hdr.cmd_flags |= NPT_CMD_FLAG_DEFERRED_REPLY;
+      memcpy(submit->cmd_data, &hdr, sizeof(hdr));
+      return true;
+   default:
+      return false;
+   }
 }
 
 void
@@ -1511,16 +1538,27 @@ npt_ring_submit_command(struct npt_ring *ring,
 
    /* Reply window must be carved BEFORE ring->lock: the pool's growth
     * path takes its own lock and may call shmem_create. */
+   size_t window_size = submit->reply_size;
    if (submit->reply_size) {
+      const bool deferred = npt_ring_mark_dxr_reply(submit);
+      if (deferred)
+         window_size += sizeof(uint32_t);
       size_t off = 0;
       submit->reply_shmem = npt_shmem_pool_alloc(
-         ring->renderer, &ring->reply_pool, submit->reply_size, &off);
+         ring->renderer, &ring->reply_pool, window_size, &off);
       if (!submit->reply_shmem) {
          npt_log("submit_command: reply pool alloc failed (%zu bytes)",
                  submit->reply_size);
          return;
       }
       submit->reply_offset = (uint32_t)off;
+      if (deferred) {
+         uint8_t *base = submit->reply_shmem->mmap_ptr;
+         submit->reply_ready = (_Atomic uint32_t *)(void *)(base + off + submit->reply_size);
+         /* Inline and legacy decoders leave this ready. A decoder that
+          * defers the reply clears it before publishing the ring head. */
+         atomic_store_explicit(submit->reply_ready, 1, memory_order_relaxed);
+      }
       /* The host must know the window's res_id before the ring thread
        * decodes SET_REPLY_STREAM, or the ring goes fatal. */
       if (!npt_ring_ensure_shmem_visible(ring, submit->reply_shmem)) {
@@ -1541,7 +1579,7 @@ npt_ring_submit_command(struct npt_ring *ring,
       set_cmd.header.cmd_size = sizeof(set_cmd);
       set_cmd.res_id = submit->reply_shmem->res_id;
       set_cmd.offset = submit->reply_offset;
-      set_cmd.size = (uint32_t)submit->reply_size;
+      set_cmd.size = (uint32_t)window_size;
       if (!npt_ring_submit_locked(ring, &set_cmd, sizeof(set_cmd))) {
          npt_ring_unlock_and_notify(ring);
          npt_renderer_shmem_unref(ring->renderer, submit->reply_shmem);
@@ -1550,9 +1588,8 @@ npt_ring_submit_command(struct npt_ring *ring,
       }
    }
 
-   /* SET_REPLY + (EXECUTE_)CMD stay back-to-back under ring->lock,
-    * so the host writes its reply into our window before any peer
-    * SET_REPLY can re-target the stream. */
+   /* The host writes to or retains this window before a peer SET_REPLY
+    * can re-target the stream. */
    if (!npt_ring_submit_dispatch_locked(ring, submit->cmd_data,
                                         (uint32_t)submit->cmd_size)) {
       npt_ring_unlock_and_notify(ring);
@@ -1585,11 +1622,20 @@ npt_ring_get_command_reply(struct npt_ring *ring,
    const uint64_t prof_t0 = prof_enabled ? npt_profile_now_ns() : 0;
    const bool prof_was_ready =
       prof_enabled && npt_ring_seqno_status(ring, submit->seqno);
-   const uint32_t wait_iters = npt_ring_wait_seqno(ring, submit->seqno);
+   uint32_t wait_iters = npt_ring_wait_seqno(ring, submit->seqno);
+   if (submit->reply_ready) {
+      struct npt_ring_watchdog wd = { 0 };
+      while (!atomic_load_explicit(submit->reply_ready, memory_order_acquire)) {
+         if ((npt_ring_load_status(ring) & NPT_RING_STATUS_FATAL_BIT) ||
+             npt_renderer_is_lost(ring->renderer))
+            break;
+         npt_ring_relax(ring, &wait_iters, &wd);
+      }
+   }
    if (prof_enabled) {
       const uint64_t prof_wait_ns = npt_profile_now_ns() - prof_t0;
       ring->profile.total_reply_ns += prof_wait_ns;
-      if (!prof_was_ready)
+      if (!prof_was_ready || wait_iters)
          npt_profile_record_reply_wait(&ring->profile, wait_iters);
       /* prof_cmd_type was captured at submit; sync thunks free
        * cmd_data before this runs (would be UAF). */

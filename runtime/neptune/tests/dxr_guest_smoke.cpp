@@ -1167,37 +1167,49 @@ int main(int argc, char **argv) {
     CHECK(dev5->CreateStateObject(&sd, __uuidof(ID3D12StateObject), (void **)&afterInvalidAdd));
     afterInvalidAdd->Release();
     puts("PASS invalid AddToStateObject preserves context"); std::fflush(stdout);
-    D3D12_STATE_OBJECT_CONFIG growConfig{D3D12_STATE_OBJECT_FLAG_ALLOW_STATE_OBJECT_ADDITIONS};
-    D3D12_STATE_SUBOBJECT growSubs[9]; memcpy(growSubs, sub, sizeof sub);
-    D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION growAssoc{&growSubs[2], 3, names};
-    D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION growLocalAssoc{&growSubs[7], 3, names};
-    growSubs[3].pDesc = &growAssoc; growSubs[4].pDesc = &growLocalAssoc;
-    growSubs[8] = {D3D12_STATE_SUBOBJECT_TYPE_STATE_OBJECT_CONFIG, &growConfig};
-    D3D12_STATE_OBJECT_DESC growDesc{D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE, 9, growSubs};
-    ID3D12StateObject *grow = nullptr;
-    HRESULT growHr = dev5->CreateStateObject(&growDesc, __uuidof(ID3D12StateObject), (void **)&grow);
-    if (growHr == S_OK && grow) {
+    if (tier11) {
+        D3D12_STATE_OBJECT_CONFIG growConfig{D3D12_STATE_OBJECT_FLAG_ALLOW_STATE_OBJECT_ADDITIONS};
+        D3D12_STATE_SUBOBJECT growSubs[9];
+        memcpy(growSubs, sub, sizeof sub);
+        D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION growAssoc{&growSubs[2], 3, names};
+        D3D12_SUBOBJECT_TO_EXPORTS_ASSOCIATION growLocalAssoc{&growSubs[7], 3, names};
+        growSubs[3].pDesc = &growAssoc;
+        growSubs[4].pDesc = &growLocalAssoc;
+        growSubs[8] = {D3D12_STATE_SUBOBJECT_TYPE_STATE_OBJECT_CONFIG, &growConfig};
+        D3D12_STATE_OBJECT_DESC growDesc{D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE, 9, growSubs};
+        ID3D12StateObject *grow = nullptr;
+        CHECK(dev5->CreateStateObject(&growDesc, __uuidof(ID3D12StateObject), (void **)&grow));
+        REQUIRE(grow, E_FAIL);
+
         D3D12_EXPORT_DESC addedExport{L"AddedRayGen", L"RayGen", D3D12_EXPORT_FLAG_NONE};
         D3D12_DXIL_LIBRARY_DESC addedLib{{raygen_dxil, sizeof raygen_dxil}, 1, &addedExport};
-        D3D12_STATE_SUBOBJECT addedSub{D3D12_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY, &addedLib};
-        D3D12_STATE_OBJECT_DESC addition{D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE, 1, &addedSub};
+        D3D12_STATE_SUBOBJECT addedSubs[] = {
+            {D3D12_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY, &addedLib},
+            {D3D12_STATE_SUBOBJECT_TYPE_RAYTRACING_SHADER_CONFIG, &config},
+            {D3D12_STATE_SUBOBJECT_TYPE_RAYTRACING_PIPELINE_CONFIG, &pipeline},
+            {D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE, &gr},
+            {D3D12_STATE_SUBOBJECT_TYPE_LOCAL_ROOT_SIGNATURE, &lr},
+            {D3D12_STATE_SUBOBJECT_TYPE_STATE_OBJECT_CONFIG, &growConfig},
+        };
+        D3D12_STATE_OBJECT_DESC addition{D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE, 6, addedSubs};
         ID3D12StateObject *grown = nullptr;
-        HRESULT addHr = dev7->AddToStateObject(&addition, grow, __uuidof(ID3D12StateObject), (void **)&grown);
-        if (addHr == S_OK) {
-            REQUIRE(!(!grown), E_FAIL);
-            ID3D12StateObjectProperties *addedProps = nullptr;
-            CHECK(grown->QueryInterface(__uuidof(ID3D12StateObjectProperties), (void **)&addedProps));
-            REQUIRE(!(!addedProps->GetShaderIdentifier(L"AddedRayGen")), E_FAIL);
-            addedProps->Release(); grown->Release();
-            puts("PASS AddToStateObject"); std::fflush(stdout);
-        } else {
-            REQUIRE(!((addHr != E_INVALIDARG && addHr != E_NOTIMPL) || grown), addHr);
-            printf("AddToStateObject unsupported: HRESULT %08x; checking context\n", (unsigned)addHr);
-        }
+        CHECK(dev7->AddToStateObject(&addition, grow, __uuidof(ID3D12StateObject), (void **)&grown));
+        REQUIRE(grown, E_FAIL);
         grow->Release();
-    } else {
-        REQUIRE(!((growHr != E_INVALIDARG && growHr != E_NOTIMPL) || grow), growHr);
-        printf("Growable state object unsupported: HRESULT %08x; checking context\n", (unsigned)growHr);
+
+        ID3D12StateObjectProperties *addedProps = nullptr;
+        CHECK(grown->QueryInterface(__uuidof(ID3D12StateObjectProperties), (void **)&addedProps));
+        unsigned char grownTable[192]{};
+        const wchar_t *grownNames[] = {L"AddedRayGen", L"Miss", L"HitGroup"};
+        for (int i = 0; i < 3; ++i) {
+            const void *id = addedProps->GetShaderIdentifier(grownNames[i]);
+            REQUIRE(nonzero_identifier(id), E_FAIL);
+            memcpy(grownTable + 64 * i, id, 32);
+        }
+        REQUIRE(gpu(dev, dev5, root, pso, grown, grownTable, tier11) == 0, E_FAIL);
+        addedProps->Release();
+        grown->Release();
+        puts("PASS AddToStateObject: added raygen and inherited shaders dispatched");
     }
     ID3D12StateObject *afterGrow = nullptr;
     CHECK(dev5->CreateStateObject(&sd, __uuidof(ID3D12StateObject), (void **)&afterGrow));

@@ -37,6 +37,11 @@ struct npt_reply_header {
 
 #define NPT_CMD_FLAG_REPLY  0x1u
 
+/* CreateStateObject and AddToStateObject may complete on a host worker.
+ * With both flags set the reply window ends in an aligned uint32_t.
+ * See the command header section of neptune_command_serialization.txt. */
+#define NPT_CMD_FLAG_DEFERRED_REPLY  0x2u
+
 /*
  * One returned COM object in the reply of a method whose registry entry
  * carries canonical=true or "memo": the id the host registered the
