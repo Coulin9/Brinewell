@@ -23,6 +23,26 @@ void npt_log_impl(const char *format, ...)
    SetLastError(0x12345678);
 }
 
+static unsigned g_reg_calls;
+static unsigned g_unreg_calls;
+static uint32_t g_last_unreg_cookie;
+
+void npt_event_budget_register(struct npt_device *dev, void *hEvent,
+                               uint32_t *out_cookie)
+{
+   (void)dev; (void)hEvent;
+   g_reg_calls++;
+   if (out_cookie)
+      *out_cookie = 100u + g_reg_calls;
+}
+
+void npt_event_budget_unregister(struct npt_device *dev, uint32_t cookie)
+{
+   (void)dev;
+   g_unreg_calls++;
+   g_last_unreg_cookie = cookie;
+}
+
 int main(void)
 {
    HANDLE first = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -59,6 +79,22 @@ int main(void)
    CHECK(a == UINT32_MAX);
    CHECK(adp3_RegisterVideoMemoryBudgetChangeNotificationEvent_override(NULL, second, &b) == NPT_S_OK);
    CHECK(b == 1);
+
+   /* Non-NULL adapter routes standing registration through dev->event. */
+   struct npt_com_base fake_adp;
+   memset(&fake_adp, 0, sizeof(fake_adp));
+   DWORD c = 0;
+   ResetEvent(first);
+   SetLastError(0x87654321);
+   CHECK(adp3_RegisterVideoMemoryBudgetChangeNotificationEvent_override(&fake_adp, first, &c) == NPT_S_OK);
+   CHECK(GetLastError() == 0x87654321);
+   CHECK(WaitForSingleObject(first, 0) == WAIT_OBJECT_0);
+   CHECK(g_reg_calls == 1 && c == 101u);
+   SetLastError(0x87654321);
+   adp3_UnregisterVideoMemoryBudgetChangeNotification_override(&fake_adp, c);
+   CHECK(GetLastError() == 0x87654321);
+   CHECK(g_unreg_calls == 1 && g_last_unreg_cookie == 101u);
+
    CHECK(CloseHandle(first));
    CHECK(CloseHandle(second));
    puts("PASS budget event notification");

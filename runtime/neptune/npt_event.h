@@ -61,6 +61,12 @@ void npt_event_release_token(struct npt_device *dev, uint64_t token);
 uint64_t npt_event_gate_arm(struct npt_device *dev, uint64_t fence_obj_id,
                             uint64_t value);
 
+/* Standing video-memory budget change notification registrations, owned by
+ * the shared npt_device so dxgi.dll and d3d11/d3d12.dll see one table. */
+void npt_event_budget_register(struct npt_device *dev, void *hEvent,
+                               uint32_t *out_cookie);
+void npt_event_budget_unregister(struct npt_device *dev, uint32_t cookie);
+
 #if defined(_WIN32) || defined(__WINE__)
 /* Per-thread cached auto-reset Win32 event (HANDLE) for guest-local
  * blocking waits (the SetEventOnCompletion(v, NULL) form).  Never

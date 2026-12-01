@@ -17,10 +17,10 @@
  *  - The NULL-event multi-fence wait blocks guest-side, like
  *    npt_event_block_until_value.
  *  - The video-memory budget notification is a standing registration
- *    that a single-use token cannot serve.  The budget the guest reports
- *    never changes, so it is accepted locally.  Like Windows DXGI, DXVK and
- *    Mullion, signal it immediately so callers waiting for an initial budget
- *    notification do not deadlock.
+ *    that a single-use token cannot serve.  It is stored on the shared
+ *    npt_device event state and signaled immediately on registration
+ *    (matching Windows DXGI) as well as whenever the host publishes
+ *    NPT_EVENT_TOKEN_BUDGET_CHANGE on memory-pressure transitions.
  */
 
 #include <inttypes.h>
@@ -237,10 +237,18 @@ adp3_RegisterVideoMemoryBudgetChangeNotificationEvent_override(
       SetLastError(last_error);
       return NPT_E_INVALIDARG;
    }
-   DWORD cookie;
-   do {
-      cookie = atomic_fetch_add(&budget_cookie_next, 1);
-   } while (cookie == 0);
+   DWORD cookie = 0;
+   if (self) {
+      struct npt_device *dev = npt_com_self_device(self);
+      uint32_t reg_cookie = 0;
+      npt_event_budget_register(dev, (void *)hEvent, &reg_cookie);
+      cookie = reg_cookie;
+   }
+   if (cookie == 0) {
+      do {
+         cookie = atomic_fetch_add(&budget_cookie_next, 1);
+      } while (cookie == 0);
+   }
    *pdwCookie = cookie;
    NPT_API_TRACE("api=IDXGIAdapter3::RegisterVideoMemoryBudgetChangeNotificationEvent phase=leave hEvent=%p cookie=%lu set_event_ok=%d hr=0x%08x",
                  hEvent, (unsigned long)cookie, (int)set_event_ok,
@@ -256,6 +264,8 @@ adp3_UnregisterVideoMemoryBudgetChangeNotification_override(void *self,
    DWORD last_error = GetLastError();
    NPT_API_TRACE("api=IDXGIAdapter3::UnregisterVideoMemoryBudgetChangeNotification phase=enter self=%p cookie=%lu",
                  self, (unsigned long)dwCookie);
+   if (self)
+      npt_event_budget_unregister(npt_com_self_device(self), (uint32_t)dwCookie);
    SetLastError(last_error);
    NPT_API_TRACE("api=IDXGIAdapter3::UnregisterVideoMemoryBudgetChangeNotification phase=leave cookie=%lu",
                  (unsigned long)dwCookie);

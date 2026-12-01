@@ -691,6 +691,11 @@ struct npt_d3d11_fence_feedback_slot {
  * guest-written, and irq_pending is worker-set / VMM-exchanged. */
 #define NPT_COMPLETION_QUEUE_SIZE 4096u /* power of two */
 
+/* Reserved completion-queue tokens (never minted by npt_com_allocate_next_id):
+ *   0          : queue-kick wake (npt_event_queue_kick)
+ *   UINT64_MAX : host video-memory budget change notification */
+#define NPT_EVENT_TOKEN_BUDGET_CHANGE 0xffffffffffffffffULL
+
 struct npt_context_status_page {
    /* line 0 @0: existing header, VMM-written */
    uint32_t magic;

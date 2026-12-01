@@ -567,10 +567,71 @@ NvAPI_D3D12_NotifyOutOfBandCommandQueue(void *queue, NvU32 type)
    return type <= 4 ? NVAPI_OK : NVAPI_INVALID_ARGUMENT;
 }
 
+static int
+nvapi_query_local_vidmem(uint64_t *out_budget, uint64_t *out_usage)
+{
+#if defined(_WIN32)
+   int ok = 0;
+   HMODULE dxgi = LoadLibraryA("dxgi.dll");
+   if (dxgi) {
+      typedef HRESULT (WINAPI *create_factory_fn)(REFIID, void **);
+      typedef HRESULT (WINAPI *qi_fn)(void *, REFIID, void **);
+      typedef ULONG (WINAPI *release_fn)(void *);
+      typedef struct {
+         uint64_t budget;
+         uint64_t current_usage;
+         uint64_t available_for_reservation;
+         uint64_t current_reservation;
+      } nvapi_dxgi_mem_info;
+      typedef HRESULT (WINAPI *query_mem_fn)(void *, UINT, UINT, nvapi_dxgi_mem_info *);
+      static const GUID iid_factory1 =
+         {0x770aae78, 0xf26f, 0x4dba, {0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}};
+      static const GUID iid_adapter3 =
+         {0x645967a4, 0x1392, 0x4310, {0xa7, 0x98, 0x80, 0x53, 0xce, 0x3e, 0x93, 0xfd}};
+      create_factory_fn create_factory = (create_factory_fn)(void *)
+         GetProcAddress(dxgi, "CreateDXGIFactory1");
+      IDXGIFactory1 *factory = NULL;
+      if (create_factory && SUCCEEDED(create_factory(&iid_factory1, (void **)&factory))) {
+         IDXGIAdapter1 *adapter = NULL;
+         if (SUCCEEDED(IDXGIFactory1_EnumAdapters1(factory, 0, &adapter))) {
+            void **avt = *(void ***)adapter;
+            void *adapter3 = NULL;
+            if (SUCCEEDED(((qi_fn)avt[0])(adapter, &iid_adapter3, &adapter3)) && adapter3) {
+               void **a3vt = *(void ***)adapter3;
+               nvapi_dxgi_mem_info info;
+               memset(&info, 0, sizeof(info));
+               /* IDXGIAdapter3::QueryVideoMemoryInfo is vtable slot 14; segment 0 is LOCAL. */
+               if (SUCCEEDED(((query_mem_fn)a3vt[14])(adapter3, 0, 0, &info)) && info.budget > 0) {
+                  *out_budget = info.budget;
+                  *out_usage = info.current_usage;
+                  ok = 1;
+               }
+               ((release_fn)a3vt[2])(adapter3);
+            }
+            IDXGIAdapter1_Release(adapter);
+         }
+         IDXGIFactory1_Release(factory);
+      }
+      FreeLibrary(dxgi);
+   }
+   return ok;
+#else
+   extern int npt_nvapi_test_query_vidmem(uint64_t *budget, uint64_t *usage);
+   return npt_nvapi_test_query_vidmem(out_budget, out_usage);
+#endif
+}
+
 static NvAPI_Status
 NvAPI_D3D12_QueryCpuVisibleVidmem(void *dev, uint64_t *total, uint64_t *free_bytes)
 {
    if (!dev || !total) return NVAPI_INVALID_ARGUMENT;
+   uint64_t budget = 0, usage = 0;
+   if (nvapi_query_local_vidmem(&budget, &usage) && budget > 0) {
+      *total = budget;
+      if (free_bytes)
+         *free_bytes = budget > usage ? (budget - usage) : 0;
+      return NVAPI_OK;
+   }
    *total = 8ull * 1024 * 1024 * 1024;
    if (free_bytes) *free_bytes = 6ull * 1024 * 1024 * 1024;
    return NVAPI_OK;

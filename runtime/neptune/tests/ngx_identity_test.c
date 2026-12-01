@@ -215,6 +215,20 @@ npt_nvapi_test_get_luid(uint32_t out[2])
    return 1;
 }
 
+static int test_vidmem_ok;
+static uint64_t test_vidmem_budget;
+static uint64_t test_vidmem_usage;
+
+int
+npt_nvapi_test_query_vidmem(uint64_t *budget, uint64_t *usage)
+{
+   if (!test_vidmem_ok)
+      return 0;
+   *budget = test_vidmem_budget;
+   *usage = test_vidmem_usage;
+   return 1;
+}
+
 struct vis_registry_ops {
    int (*read)(void *, unsigned, const char *, uint32_t *, uint8_t **, uint32_t *);
    int (*write)(void *, unsigned, const char *, uint32_t, const void *, uint32_t);
@@ -868,7 +882,14 @@ test_reflex(void)
    memcpy(&observed, report + 8 + 63 * 240, 8); CHECK(observed == 105);
    CHECK(hint(&dev) == 0 && hint(NULL) == -5);
    CHECK(notify(&dev, 4) == 0 && notify(&dev, 5) == -5);
+   test_vidmem_ok = 0;
    CHECK(memory(&dev, &total, &free_bytes) == 0 && total == (8ull << 30) && free_bytes == (6ull << 30));
+   test_vidmem_ok = 1;
+   test_vidmem_budget = 4608ull << 20;
+   test_vidmem_usage = 1500ull << 20;
+   CHECK(memory(&dev, &total, &free_bytes) == 0 && total == (4608ull << 20) && free_bytes == (3108ull << 20));
+   test_vidmem_usage = 5000ull << 20;
+   CHECK(memory(&dev, &total, &free_bytes) == 0 && total == (4608ull << 20) && free_bytes == 0);
    CHECK(memory(&dev, &total, NULL) == 0 && memory(NULL, &total, NULL) == -5);
    CHECK(unload() == 0);
    CHECK(init() == 0);

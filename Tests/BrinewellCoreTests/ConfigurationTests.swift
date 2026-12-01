@@ -479,4 +479,123 @@ final class ConfigurationTests: XCTestCase {
             XCTAssertEqual(try store.load(for: host()).diskImagePath, disk.path)
         }
     }
+
+    func testGPUMemoryBudgetAcrossUnifiedMemoryTiers() {
+        let gib: UInt64 = 1_073_741_824
+
+        // 16 GiB Mac, default 8 GiB VM -> 4.50 GiB (4608 MiB)
+        XCTAssertEqual(
+            resolveGPUMemoryBudget(
+                hostPhysicalBytes: 16 * gib,
+                vmMemoryMiB: 8192,
+                metalRecommendedWorkingSetBytes: 10922 << 20
+            ),
+            GPUMemoryBudget(budgetMiB: 4608, source: .automatic)
+        )
+
+        // 16 GiB Mac, 6 GiB VM -> 6.50 GiB (6656 MiB)
+        XCTAssertEqual(
+            resolveGPUMemoryBudget(
+                hostPhysicalBytes: 16 * gib,
+                vmMemoryMiB: 6144,
+                metalRecommendedWorkingSetBytes: 10922 << 20
+            ),
+            GPUMemoryBudget(budgetMiB: 6656, source: .automatic)
+        )
+
+        // 16 GiB Mac, max 12 GiB VM -> clamped to 2.00 GiB floor
+        XCTAssertEqual(
+            resolveGPUMemoryBudget(
+                hostPhysicalBytes: 16 * gib,
+                vmMemoryMiB: 12288,
+                metalRecommendedWorkingSetBytes: 10922 << 20
+            ),
+            GPUMemoryBudget(budgetMiB: 2048, source: .automatic)
+        )
+
+        // 24 / 32 / 48 GiB Macs
+        XCTAssertEqual(
+            resolveGPUMemoryBudget(
+                hostPhysicalBytes: 24 * gib,
+                vmMemoryMiB: 12288,
+                metalRecommendedWorkingSetBytes: 16384 << 20
+            ),
+            GPUMemoryBudget(budgetMiB: 8192, source: .automatic)
+        )
+        XCTAssertEqual(
+            resolveGPUMemoryBudget(
+                hostPhysicalBytes: 32 * gib,
+                vmMemoryMiB: 16384,
+                metalRecommendedWorkingSetBytes: 21845 << 20
+            ),
+            GPUMemoryBudget(budgetMiB: 12288, source: .automatic)
+        )
+        XCTAssertEqual(
+            resolveGPUMemoryBudget(
+                hostPhysicalBytes: 48 * gib,
+                vmMemoryMiB: 16384,
+                metalRecommendedWorkingSetBytes: 38338 << 20
+            ),
+            GPUMemoryBudget(budgetMiB: 28672, source: .automatic)
+        )
+        // Small VM on 48 GiB Mac never exceeds Metal's recommendedMaxWorkingSetSize
+        XCTAssertEqual(
+            resolveGPUMemoryBudget(
+                hostPhysicalBytes: 48 * gib,
+                vmMemoryMiB: 4096,
+                metalRecommendedWorkingSetBytes: 38338 << 20
+            ),
+            GPUMemoryBudget(budgetMiB: 38338, source: .automatic)
+        )
+    }
+
+    func testGPUMemoryBudgetOverrides() {
+        let gib: UInt64 = 1_073_741_824
+
+        // Explicit 16 GiB simulation override on a 48 GiB host
+        XCTAssertEqual(
+            resolveGPUMemoryBudget(
+                hostPhysicalBytes: 48 * gib,
+                vmMemoryMiB: 16384,
+                metalRecommendedWorkingSetBytes: 38338 << 20,
+                launchEnvironment: ["NPT_GPU_BUDGET_MIB": "4608"]
+            ),
+            GPUMemoryBudget(budgetMiB: 4608, source: .override)
+        )
+
+        // Override is capped at Metal recommendedMaxWorkingSetSize
+        XCTAssertEqual(
+            resolveGPUMemoryBudget(
+                hostPhysicalBytes: 16 * gib,
+                vmMemoryMiB: 8192,
+                metalRecommendedWorkingSetBytes: 10922 << 20,
+                launchEnvironment: ["NPT_GPU_BUDGET_MIB": "32768"]
+            ),
+            GPUMemoryBudget(budgetMiB: 10922, source: .override)
+        )
+
+        // Explicit disable (0) for A/B testing
+        XCTAssertEqual(
+            resolveGPUMemoryBudget(
+                hostPhysicalBytes: 16 * gib,
+                vmMemoryMiB: 8192,
+                metalRecommendedWorkingSetBytes: 10922 << 20,
+                launchEnvironment: ["NPT_GPU_BUDGET_MIB": "0"]
+            ),
+            GPUMemoryBudget(budgetMiB: 0, source: .disabled)
+        )
+
+        // Invalid or below-minimum overrides fall back to automatic
+        for bad in ["", "abc", "-1", "256"] {
+            XCTAssertEqual(
+                resolveGPUMemoryBudget(
+                    hostPhysicalBytes: 16 * gib,
+                    vmMemoryMiB: 8192,
+                    metalRecommendedWorkingSetBytes: 10922 << 20,
+                    launchEnvironment: ["NPT_GPU_BUDGET_MIB": bad]
+                ),
+                GPUMemoryBudget(budgetMiB: 4608, source: .automatic)
+            )
+        }
+    }
 }

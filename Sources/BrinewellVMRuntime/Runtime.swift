@@ -151,15 +151,22 @@ public final class Runtime {
                 _ = ShaderCacheManager().pruneStaleGPUArchiverFolders(minimumAge: 300)
             }
             let launchEnvironment = Self.launchEnvironment
-            let hardwareRaytracing = HostCapabilities.detect().supportsHardwareRaytracing
+            let detectedHost = HostCapabilities.detect()
+            let hardwareRaytracing = detectedHost.supportsHardwareRaytracing
             // Evaluate the original capset mask before sanitizing NPT_*; a cleared DXR bit disables all three gates below.
             let raytracing = raytracingEnabled(hardwareSupported: hardwareRaytracing, launchEnvironment: launchEnvironment)
+            let gpuBudget = resolveGPUMemoryBudget(
+                hostPhysicalBytes: detectedHost.physicalMemoryBytes,
+                vmMemoryMiB: UInt64(options.memoryMiB),
+                metalRecommendedWorkingSetBytes: detectedHost.metalRecommendedWorkingSetBytes,
+                launchEnvironment: launchEnvironment
+            )
             let sanitizedPrefixes = ["NPT_", "DMN_", "STEAMAC_", "BRINEWELL_WMTR", "WMTR_"]
             for key in ProcessInfo.processInfo.environment.keys
                 where sanitizedPrefixes.contains(where: { key.hasPrefix($0) }) {
                 unsetenv(key)
             }
-            for key in ["D3DMETAL_FRAMEWORK_PATH", "RENDER_SERVER_EXEC_PATH"] { unsetenv(key) }
+            for key in ["D3DMETAL_FRAMEWORK_PATH", "RENDER_SERVER_EXEC_PATH", "VKR_GPU_BUDGET_MIB"] { unsetenv(key) }
             if raytracing {
                 if let original = launchEnvironment["D3DM_SUPPORT_DXR"] {
                     setenv("D3DM_SUPPORT_DXR", original, 1)
@@ -174,7 +181,14 @@ public final class Runtime {
             report("BRINEWELL raytracing hardware=\(hardwareRaytracing ? "supported" : "unsupported") gate=\(raytracing ? "enabled" : "disabled")")
             setenv("RENDER_SERVER_EXEC_PATH", options.renderer.path, 1)
             setenv("VKR_VULKAN_DRIVER", options.vulkanDriver.path, 1)
-            setenv("VKR_GPU_BUDGET_MIB", "4096", 1)
+            if gpuBudget.budgetMiB > 0 {
+                let budgetValue = String(gpuBudget.budgetMiB)
+                setenv("NPT_GPU_BUDGET_MIB", budgetValue, 1)
+                setenv("VKR_GPU_BUDGET_MIB", budgetValue, 1)
+            }
+            let hostMiB = detectedHost.physicalMemoryBytes >> 20
+            let metalMiB = (detectedHost.metalRecommendedWorkingSetBytes ?? 0) >> 20
+            report("BRINEWELL gpu memory budget_mib=\(gpuBudget.budgetMiB) host_mib=\(hostMiB) vm_mib=\(options.memoryMiB) metal_mib=\(metalMiB) source=\(gpuBudget.source.rawValue)")
             // Host-only trusted allowlists, set only for validated supports so
             // a guest tag can never steer a worker to an unvalidated adapter.
             if let support = options.neptuneD3DMetal {

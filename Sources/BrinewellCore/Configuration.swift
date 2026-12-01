@@ -10,19 +10,23 @@ public struct HostCapabilities: Codable, Sendable {
     public let metalDeviceName: String?
     public let fastestCoreCount: Int?
     public var supportsHardwareRaytracing: Bool
+    public let metalRecommendedWorkingSetBytes: UInt64?
 
     public init(logicalCPUCount: Int, physicalMemoryBytes: UInt64, architecture: String, metalDeviceName: String?,
-                fastestCoreCount: Int? = nil, supportsHardwareRaytracing: Bool = false) {
+                fastestCoreCount: Int? = nil, supportsHardwareRaytracing: Bool = false,
+                metalRecommendedWorkingSetBytes: UInt64? = nil) {
         self.logicalCPUCount = logicalCPUCount
         self.physicalMemoryBytes = physicalMemoryBytes
         self.architecture = architecture
         self.metalDeviceName = metalDeviceName
         self.fastestCoreCount = fastestCoreCount
         self.supportsHardwareRaytracing = supportsHardwareRaytracing
+        self.metalRecommendedWorkingSetBytes = metalRecommendedWorkingSetBytes
     }
 
     private enum CodingKeys: String, CodingKey {
-        case logicalCPUCount, physicalMemoryBytes, architecture, metalDeviceName, fastestCoreCount, supportsHardwareRaytracing
+        case logicalCPUCount, physicalMemoryBytes, architecture, metalDeviceName, fastestCoreCount
+        case supportsHardwareRaytracing, metalRecommendedWorkingSetBytes
     }
 
     public init(from decoder: Decoder) throws {
@@ -33,6 +37,7 @@ public struct HostCapabilities: Codable, Sendable {
         metalDeviceName = try container.decodeIfPresent(String.self, forKey: .metalDeviceName)
         fastestCoreCount = try container.decodeIfPresent(Int.self, forKey: .fastestCoreCount)
         supportsHardwareRaytracing = try container.decodeIfPresent(Bool.self, forKey: .supportsHardwareRaytracing) ?? false
+        metalRecommendedWorkingSetBytes = try container.decodeIfPresent(UInt64.self, forKey: .metalRecommendedWorkingSetBytes)
     }
 
     public static func detect() -> HostCapabilities {
@@ -50,7 +55,8 @@ public struct HostCapabilities: Codable, Sendable {
             architecture: architecture,
             metalDeviceName: device?.name,
             fastestCoreCount: detectFastestCoreCount(),
-            supportsHardwareRaytracing: device.map { $0.supportsFamily(.apple9) && $0.supportsRaytracing } ?? false
+            supportsHardwareRaytracing: device.map { $0.supportsFamily(.apple9) && $0.supportsRaytracing } ?? false,
+            metalRecommendedWorkingSetBytes: device.map { UInt64($0.recommendedMaxWorkingSetSize) }
         )
     }
 
@@ -111,6 +117,59 @@ public func raytracingEnabled(hardwareSupported: Bool, launchEnvironment: [Strin
         guard let value = launchEnvironment[key] else { return false }
         return disabledValues.contains(value.lowercased())
     }
+}
+
+public struct GPUMemoryBudget: Equatable, Sendable {
+    public enum Source: String, Equatable, Sendable {
+        case automatic = "auto"
+        case override = "override"
+        case disabled = "disabled"
+    }
+
+    public let budgetMiB: UInt64
+    public let source: Source
+
+    public init(budgetMiB: UInt64, source: Source) {
+        self.budgetMiB = budgetMiB
+        self.source = source
+    }
+}
+
+/// Computes the unified-memory GPU working-set budget shared by Neptune and Venus.
+/// Returns `budgetMiB == 0` only when explicitly disabled via `NPT_GPU_BUDGET_MIB=0`.
+public func resolveGPUMemoryBudget(
+    hostPhysicalBytes: UInt64,
+    vmMemoryMiB: UInt64,
+    metalRecommendedWorkingSetBytes: UInt64?,
+    launchEnvironment: [String: String] = [:]
+) -> GPUMemoryBudget {
+    let hostMiB = hostPhysicalBytes >> 20
+    let metalMiB: UInt64 = {
+        if let bytes = metalRecommendedWorkingSetBytes, bytes >= (256 << 20) {
+            return bytes >> 20
+        }
+        return max(256, (hostMiB * 2) / 3)
+    }()
+
+    if let raw = launchEnvironment["NPT_GPU_BUDGET_MIB"]?
+        .trimmingCharacters(in: CharacterSet(charactersIn: " \t\n\r")),
+       !raw.isEmpty,
+       raw.utf8.allSatisfy({ (0x30...0x39).contains($0) }),
+       let parsed = UInt64(raw) {
+        if parsed == 0 {
+            return GPUMemoryBudget(budgetMiB: 0, source: .disabled)
+        }
+        if parsed >= 512 {
+            return GPUMemoryBudget(budgetMiB: min(parsed, metalMiB), source: .override)
+        }
+    }
+
+    let osReserveMiB = min(UInt64(4096), max(min(UInt64(3584), hostMiB / 4), hostMiB / 5))
+    let (reservedMiB, overflow) = osReserveMiB.addingReportingOverflow(vmMemoryMiB)
+    let rawBudgetMiB = (!overflow && hostMiB > reservedMiB) ? (hostMiB - reservedMiB) : 0
+    let floorMiB = min(metalMiB, UInt64(2048))
+    let clampedMiB = min(metalMiB, max(floorMiB, rawBudgetMiB))
+    return GPUMemoryBudget(budgetMiB: clampedMiB, source: .automatic)
 }
 
 public enum GraphicsBackend: String, Codable, Sendable, CaseIterable {

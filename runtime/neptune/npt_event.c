@@ -269,6 +269,8 @@ struct npt_event_state {
    bool                           queue_mode;
    mtx_t                          queue_mutex;
    struct event_queue_arm        *queue_arm_buckets[NPT_QUEUE_ARM_BUCKETS];
+   _Atomic uint32_t               budget_cookie_next;
+   struct event_budget_reg       *budget_regs;
    _Atomic bool                   dispatch_join;
    bool                           dispatch_started;
 #if defined(_WIN32)
@@ -276,6 +278,12 @@ struct npt_event_state {
 #else
    pthread_t                      dispatch_thread;
 #endif
+};
+
+struct event_budget_reg {
+   uint32_t cookie;
+   void    *handle;
+   struct event_budget_reg *next;
 };
 
 struct event_queue_arm {
@@ -432,6 +440,14 @@ static void *event_dispatch_thread(void *arg)
          const uint64_t tok = atomic_load_explicit(
             &page->evt_tokens[head % NPT_COMPLETION_QUEUE_SIZE],
             memory_order_relaxed);
+         if (tok == NPT_EVENT_TOKEN_BUDGET_CHANGE) {
+            mtx_lock(&st->queue_mutex);
+            for (struct event_budget_reg *r = st->budget_regs; r; r = r->next)
+               do_set_event(r->handle);
+            mtx_unlock(&st->queue_mutex);
+            head++;
+            continue;
+         }
          void *handle = NULL;
          uint32_t ring_idx = 0;
          bool found = false;
@@ -699,6 +715,8 @@ npt_event_init(struct npt_device *dev)
    mtx_init(&st->pending_mutex, mtx_plain);
    cnd_init(&st->pending_cond);
    mtx_init(&st->queue_mutex, mtx_plain);
+   atomic_init(&st->budget_cookie_next, 1);
+   st->budget_regs = NULL;
    atomic_init(&st->dispatch_join, false);
 #if defined(__WINE__)
    if (dev->renderer->status &&
@@ -780,6 +798,16 @@ npt_event_fini(struct npt_device *dev)
    }
 #endif
 
+   while (st->budget_regs) {
+      struct event_budget_reg *r = st->budget_regs;
+      st->budget_regs = r->next;
+#if defined(_WIN32)
+      if (r->handle)
+         CloseHandle((HANDLE)r->handle);
+#endif
+      free(r);
+   }
+
    while (st->pending_head) {
       struct event_pending *p = st->pending_head;
       st->pending_head = p->next;
@@ -812,6 +840,113 @@ event_arm_abort(struct npt_device *dev, struct npt_event_state *st,
    atomic_fetch_sub(&st->app_arms[ring_idx - st->ring_base], 1);
    npt_dispatch_event_release_ring(npt_device_method_ring(dev), token);
    return 0;
+}
+
+#if defined(__WINE__)
+/* Caller holds st->arm_mutex. */
+static void
+event_ensure_dispatch_started_locked(struct npt_device *dev,
+                                     struct npt_event_state *st)
+{
+   if (st->dispatch_started)
+      return;
+#if defined(_WIN32)
+   HANDLE t = CreateThread(NULL, 0,
+                           (LPTHREAD_START_ROUTINE)event_dispatch_thread,
+                           dev, 0, NULL);
+   if (t) {
+      st->dispatch_thread = t;
+      st->dispatch_started = true;
+   }
+#else
+   if (pthread_create(&st->dispatch_thread, NULL,
+                      event_dispatch_thread, dev) == 0)
+      st->dispatch_started = true;
+#endif
+}
+#endif
+
+void
+npt_event_budget_register(struct npt_device *dev, void *hEvent,
+                          uint32_t *out_cookie)
+{
+   if (!out_cookie)
+      return;
+   *out_cookie = 0;
+   if (!dev || !dev->event || !hEvent)
+      return;
+
+   struct npt_event_state *st = dev->event;
+   uint32_t cookie;
+   do {
+      cookie = atomic_fetch_add(&st->budget_cookie_next, 1);
+   } while (cookie == 0);
+   *out_cookie = cookie;
+
+   void *stored = NULL;
+#if defined(_WIN32)
+   HANDLE dup = NULL;
+   if (DuplicateHandle(GetCurrentProcess(), (HANDLE)hEvent,
+                       GetCurrentProcess(), &dup,
+                       EVENT_MODIFY_STATE, FALSE, 0))
+      stored = (void *)dup;
+#else
+   stored = hEvent;
+#endif
+   if (!stored)
+      return;
+
+   struct event_budget_reg *reg = malloc(sizeof(*reg));
+   if (!reg) {
+#if defined(_WIN32)
+      CloseHandle((HANDLE)stored);
+#endif
+      return;
+   }
+   reg->cookie = cookie;
+   reg->handle = stored;
+
+   mtx_lock(&st->queue_mutex);
+   reg->next = st->budget_regs;
+   st->budget_regs = reg;
+   mtx_unlock(&st->queue_mutex);
+
+#if defined(__WINE__)
+   if (st->queue_mode) {
+      mtx_lock(&st->arm_mutex);
+      event_ensure_dispatch_started_locked(dev, st);
+      mtx_unlock(&st->arm_mutex);
+   }
+#endif
+}
+
+void
+npt_event_budget_unregister(struct npt_device *dev, uint32_t cookie)
+{
+   if (!dev || !dev->event || !cookie)
+      return;
+   struct npt_event_state *st = dev->event;
+   struct event_budget_reg *removed = NULL;
+
+   mtx_lock(&st->queue_mutex);
+   struct event_budget_reg **pp = &st->budget_regs;
+   while (*pp) {
+      if ((*pp)->cookie == cookie) {
+         removed = *pp;
+         *pp = removed->next;
+         break;
+      }
+      pp = &(*pp)->next;
+   }
+   mtx_unlock(&st->queue_mutex);
+
+   if (removed) {
+#if defined(_WIN32)
+      if (removed->handle)
+         CloseHandle((HANDLE)removed->handle);
+#endif
+      free(removed);
+   }
 }
 
 uint64_t
@@ -866,21 +1001,8 @@ npt_event_arm(struct npt_device *dev, void *hEvent)
       mtx_unlock(&st->queue_mutex);
       bool arm_ok = npt_dispatch_event_arm_queue(npt_device_method_ring(dev),
                                                  token, ring_idx);
-      if (arm_ok && !st->dispatch_started) {
-#if defined(_WIN32)
-         HANDLE t = CreateThread(NULL, 0,
-                                 (LPTHREAD_START_ROUTINE)event_dispatch_thread,
-                                 dev, 0, NULL);
-         if (t) {
-            st->dispatch_thread = t;
-            st->dispatch_started = true;
-         }
-#else
-         if (pthread_create(&st->dispatch_thread, NULL,
-                            event_dispatch_thread, dev) == 0)
-            st->dispatch_started = true;
-#endif
-      }
+      if (arm_ok)
+         event_ensure_dispatch_started_locked(dev, st);
       arm_ok = arm_ok && st->dispatch_started;
       mtx_unlock(&st->arm_mutex);
       if (!arm_ok) {
