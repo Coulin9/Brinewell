@@ -1,0 +1,19 @@
+[Unit]
+Description=Brinewell game-time Steam CEF and embedded WebHelper memory guard
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/brinewell/brinewell-memory-guard
+Restart=on-failure
+RestartSec=5
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/sys/fs/cgroup
+CapabilityBoundingSet=CAP_SYS_NICE CAP_SYS_PTRACE CAP_DAC_OVERRIDE
+
+[Install]
+WantedBy=multi-user.target

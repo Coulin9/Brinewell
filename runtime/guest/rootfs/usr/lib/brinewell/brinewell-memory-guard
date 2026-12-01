@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""Suppress idle Steam CEF (steamwebhelper) and idle game-launched CEF web
+helpers while a Steam game scope is active, restoring normal limits on exit.
+"""
+
+import ctypes
+import errno
+import os
+from pathlib import Path
+import signal
+import sys
+import time
+
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+PROC_ROOT = Path("/proc")
+SYS_PIDFD_OPEN = 434
+SYS_PROCESS_MADVISE = 440
+MADV_PAGEOUT = 21
+IOV_MAX = 1024
+
+DEFAULT_HIGH_MIB_LOW_MEM = 384
+DEFAULT_HIGH_MIB_STD = 512
+LOW_MEM_THRESHOLD_BYTES = 10 * 1024 * 1024 * 1024
+MIN_HIGH_MIB = 128
+MAX_RECLAIM_STEP_BYTES = 1024 * 1024 * 1024
+RECLAIM_HYSTERESIS_BYTES = 64 * 1024 * 1024
+RE_RECLAIM_MARGIN_BYTES = 256 * 1024 * 1024
+
+POLL_INTERVAL_SEC = 2.0
+ENTER_SETTLE_SEC = 3.0
+CEF_MIN_AGE_SEC = 30.0
+CEF_IDLE_SEC = 15.0
+CEF_COOLDOWN_SEC = 60.0
+CEF_MIN_RSS_BYTES = 48 * 1024 * 1024
+CEF_MIN_VMA_BYTES = 64 * 1024
+
+# Linux /proc/<pid>/comm is truncated to 15 bytes.
+EMBEDDED_CEF_COMMS = frozenset({
+    "epicwebhelper.e",
+    "unrealcefsubpro",
+    "zfgamebrowser.e",
+    "cefprocess.exe",
+    "webhelper.exe",
+})
+
+
+class _Iovec(ctypes.Structure):
+    _fields_ = [("iov_base", ctypes.c_void_p), ("iov_len", ctypes.c_size_t)]
+
+
+def _log(msg):
+    print(f"brinewell-memory-guard: {msg}", file=sys.stderr, flush=True)
+
+
+def mem_total_bytes(proc_root=PROC_ROOT):
+    try:
+        for line in (proc_root / "meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    return int(parts[1]) * 1024
+    except OSError:
+        pass
+    return 0
+
+
+def target_steam_high_bytes(env=None, proc_root=PROC_ROOT):
+    """Return steam.service memory.high target in bytes during gameplay, or 0 if disabled."""
+    if env is None:
+        env = os.environ
+    raw = env.get("BRINEWELL_STEAM_GAME_MEMORY_HIGH_MIB", "").strip()
+    if raw:
+        try:
+            mib = int(raw)
+        except ValueError:
+            mib = -1
+        if mib == 0:
+            return 0
+        if mib >= MIN_HIGH_MIB:
+            return mib * 1024 * 1024
+    total = mem_total_bytes(proc_root)
+    mib = DEFAULT_HIGH_MIB_LOW_MEM if (0 < total <= LOW_MEM_THRESHOLD_BYTES) else DEFAULT_HIGH_MIB_STD
+    return mib * 1024 * 1024
+
+
+def discover_user_services(cgroup_root=CGROUP_ROOT):
+    """Yield (user_service_dir, steam_service_dir, app_slice_dir) for user slices with steam.service."""
+    user_slice = cgroup_root / "user.slice"
+    if not user_slice.is_dir():
+        return []
+    found = []
+    try:
+        entries = sorted(user_slice.iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        name = entry.name
+        if not (name.startswith("user-") and name.endswith(".slice")):
+            continue
+        uid = name[len("user-"):-len(".slice")]
+        if not uid.isdigit():
+            continue
+        user_svc = entry / f"user@{uid}.service"
+        steam_svc = user_svc / "session.slice" / "steam.service"
+        app_slice = user_svc / "app.slice"
+        if steam_svc.is_dir() and app_slice.is_dir():
+            found.append((user_svc, steam_svc, app_slice))
+    return found
+
+
+def active_game_scopes(app_slice):
+    """Return list of (scope_path, [pids]) for live Steam game scopes."""
+    scopes = []
+    try:
+        candidates = sorted(app_slice.iterdir())
+    except OSError:
+        return scopes
+    for scope in candidates:
+        if not (scope.name.startswith("app-steam-app") and scope.name.endswith(".scope")):
+            continue
+        if not scope.is_dir():
+            continue
+        pids = read_cgroup_pids(scope)
+        if pids:
+            scopes.append((scope, pids))
+    return scopes
+
+
+def read_cgroup_pids(cgroup_dir):
+    pids = []
+    try:
+        for line in (cgroup_dir / "cgroup.procs").read_text().splitlines():
+            line = line.strip()
+            if line.isdigit():
+                pids.append(int(line))
+    except OSError:
+        pass
+    return pids
+
+
+def read_cgroup_int(path):
+    try:
+        return int(path.read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def write_cgroup_value(path, value):
+    try:
+        path.write_text(f"{value}\n")
+        return True
+    except OSError as exc:
+        # EAGAIN on memory.reclaim means partial reclaim occurred, which is normal.
+        if path.name == "memory.reclaim" and exc.errno == errno.EAGAIN:
+            return True
+        return False
+
+
+def read_proc_sample(pid, proc_root=PROC_ROOT):
+    """Return (comm_lower, start_ticks, cpu_ticks, rss_bytes) or None."""
+    pdir = proc_root / str(pid)
+    try:
+        comm = (pdir / "comm").read_text().strip().lower()
+        stat_text = (pdir / "stat").read_text()
+        fields = stat_text.rsplit(")", 1)[1].split()
+        cpu_ticks = int(fields[11]) + int(fields[12])
+        start_ticks = int(fields[19])
+        rss_bytes = 0
+        for line in (pdir / "status").read_text().splitlines():
+            if line.startswith("VmRSS:"):
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    rss_bytes = int(parts[1]) * 1024
+                break
+        return comm, start_ticks, cpu_ticks, rss_bytes
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def anon_writable_ranges(pid, proc_root=PROC_ROOT, min_bytes=CEF_MIN_VMA_BYTES):
+    """Return list of (start_addr, length) for private writable anonymous VMAs."""
+    ranges = []
+    try:
+        lines = (proc_root / str(pid) / "maps").read_text().splitlines()
+    except OSError:
+        return ranges
+    for line in lines:
+        parts = line.split(None, 5)
+        if len(parts) < 5:
+            continue
+        perms = parts[1]
+        if perms != "rw-p":
+            continue
+        pathname = parts[5].strip() if len(parts) >= 6 else ""
+        if pathname and pathname != "[heap]" and not pathname.startswith("[anon:"):
+            continue
+        try:
+            lo_s, hi_s = parts[0].split("-", 1)
+            lo = int(lo_s, 16)
+            hi = int(hi_s, 16)
+        except ValueError:
+            continue
+        length = hi - lo
+        if length >= min_bytes:
+            ranges.append((lo, length))
+    return ranges
+
+
+def pageout_process_anon(pid, proc_root=PROC_ROOT, libc=None):
+    """Advise the kernel to page out private writable anonymous ranges of pid."""
+    ranges = anon_writable_ranges(pid, proc_root=proc_root)
+    if not ranges:
+        return 0
+    if libc is None:
+        libc = ctypes.CDLL("libc.so.6", use_errno=True)
+    pidfd = libc.syscall(SYS_PIDFD_OPEN, pid, 0)
+    if pidfd < 0:
+        return 0
+    advised = 0
+    try:
+        for idx in range(0, len(ranges), IOV_MAX):
+            batch = ranges[idx:idx + IOV_MAX]
+            arr = (_Iovec * len(batch))()
+            for j, (addr, length) in enumerate(batch):
+                arr[j].iov_base = addr
+                arr[j].iov_len = length
+            ret = libc.syscall(SYS_PROCESS_MADVISE, pidfd, arr, len(batch), MADV_PAGEOUT, 0)
+            if ret > 0:
+                advised += int(ret)
+            elif ret < 0:
+                err = ctypes.get_errno()
+                if err in (errno.EPERM, errno.ESRCH, errno.ENOSYS):
+                    break
+    finally:
+        os.close(pidfd)
+    return advised
+
+
+class SteamMemoryGuard:
+    def __init__(self, cgroup_root=CGROUP_ROOT, proc_root=PROC_ROOT,
+                 target_bytes=None, pageout_fn=pageout_process_anon):
+        self.cgroup_root = Path(cgroup_root)
+        self.proc_root = Path(proc_root)
+        self.target_bytes = target_bytes if target_bytes is not None else target_steam_high_bytes(proc_root=self.proc_root)
+        self.pageout_fn = pageout_fn
+        # Per steam.service path: state dict
+        self._steam_state = {}
+        # (pid, start_ticks) -> dict(first_seen, last_cpu, last_active, last_pageout)
+        self._cef_state = {}
+
+    def step(self, now=None):
+        if now is None:
+            now = time.monotonic()
+        if self.target_bytes <= 0:
+            return
+
+        seen_steam = set()
+        seen_cef_keys = set()
+
+        for _user_svc, steam_svc, app_slice in discover_user_services(self.cgroup_root):
+            seen_steam.add(steam_svc)
+            scopes = active_game_scopes(app_slice)
+            st = self._steam_state.setdefault(steam_svc, {
+                "active_since": None,
+                "throttled": False,
+                "orig_high": "max",
+                "last_reclaim": 0.0,
+            })
+
+            if scopes:
+                if st["active_since"] is None:
+                    st["active_since"] = now
+                if now - st["active_since"] >= ENTER_SETTLE_SEC:
+                    self._apply_steam_throttle(steam_svc, st, now)
+                for _scope, pids in scopes:
+                    for pid in pids:
+                        key = self._inspect_cef_pid(pid, now)
+                        if key is not None:
+                            seen_cef_keys.add(key)
+            else:
+                st["active_since"] = None
+                if st["throttled"]:
+                    self._restore_steam(steam_svc, st)
+
+        # Clean up state for departed steam services or CEF helper PIDs.
+        for old in list(self._steam_state):
+            if old not in seen_steam:
+                self._steam_state.pop(old, None)
+        for old_key in list(self._cef_state):
+            if old_key not in seen_cef_keys:
+                self._cef_state.pop(old_key, None)
+
+    def _apply_steam_throttle(self, steam_svc, st, now):
+        high_path = steam_svc / "memory.high"
+        cur_path = steam_svc / "memory.current"
+        reclaim_path = steam_svc / "memory.reclaim"
+
+        if not st["throttled"]:
+            try:
+                orig = high_path.read_text().strip()
+                st["orig_high"] = orig if orig else "max"
+            except OSError:
+                st["orig_high"] = "max"
+            if write_cgroup_value(high_path, self.target_bytes):
+                st["throttled"] = True
+                current = read_cgroup_int(cur_path) or 0
+                if current > self.target_bytes + RECLAIM_HYSTERESIS_BYTES:
+                    reclaim = min(current - self.target_bytes, MAX_RECLAIM_STEP_BYTES)
+                    write_cgroup_value(reclaim_path, reclaim)
+                    st["last_reclaim"] = now
+                    after = read_cgroup_int(cur_path)
+                    _log(f"throttled {steam_svc.name}: high={self.target_bytes >> 20} MiB "
+                         f"current {current >> 20} -> {(after or 0) >> 20} MiB")
+            return
+
+        # Periodic gentle reclaim if steamwebhelper drifts significantly above high.
+        if now - st["last_reclaim"] >= 30.0:
+            current = read_cgroup_int(cur_path) or 0
+            if current > self.target_bytes + RE_RECLAIM_MARGIN_BYTES:
+                reclaim = min(current - self.target_bytes, MAX_RECLAIM_STEP_BYTES)
+                write_cgroup_value(reclaim_path, reclaim)
+                st["last_reclaim"] = now
+
+    def _restore_steam(self, steam_svc, st):
+        high_path = steam_svc / "memory.high"
+        write_cgroup_value(high_path, st["orig_high"] or "max")
+        st["throttled"] = False
+        _log(f"restored {steam_svc.name}: memory.high={st['orig_high'] or 'max'}")
+
+    def _inspect_cef_pid(self, pid, now):
+        sample = read_proc_sample(pid, proc_root=self.proc_root)
+        if sample is None:
+            return None
+        comm, start_ticks, cpu_ticks, rss_bytes = sample
+        if comm not in EMBEDDED_CEF_COMMS:
+            return None
+
+        key = (pid, start_ticks)
+        rec = self._cef_state.get(key)
+        if rec is None:
+            self._cef_state[key] = {
+                "first_seen": now,
+                "last_cpu": cpu_ticks,
+                "last_active": now,
+                "last_pageout": 0.0,
+            }
+            return key
+
+        if cpu_ticks != rec["last_cpu"]:
+            rec["last_cpu"] = cpu_ticks
+            rec["last_active"] = now
+            return key
+
+        if (rss_bytes >= CEF_MIN_RSS_BYTES
+                and now - rec["first_seen"] >= CEF_MIN_AGE_SEC
+                and now - rec["last_active"] >= CEF_IDLE_SEC
+                and now - rec["last_pageout"] >= CEF_COOLDOWN_SEC):
+            advised = self.pageout_fn(pid, proc_root=self.proc_root)
+            rec["last_pageout"] = now
+            if advised > 0:
+                _log(f"paged out idle helper {comm}[{pid}]: {advised >> 20} MiB advised (rss={rss_bytes >> 20} MiB)")
+        return key
+
+    def restore_all(self):
+        for steam_svc, st in list(self._steam_state.items()):
+            if st["throttled"]:
+                self._restore_steam(steam_svc, st)
+
+
+def main():
+    guard = SteamMemoryGuard()
+    if guard.target_bytes <= 0:
+        _log("disabled via BRINEWELL_STEAM_GAME_MEMORY_HIGH_MIB=0")
+        return 0
+
+    stopping = False
+
+    def handle_signal(_signum, _frame):
+        nonlocal stopping
+        stopping = True
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, handle_signal)
+
+    _log(f"started (steam game memory.high={guard.target_bytes >> 20} MiB)")
+    try:
+        while not stopping:
+            guard.step()
+            if stopping:
+                break
+            time.sleep(POLL_INTERVAL_SEC)
+    finally:
+        guard.restore_all()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
