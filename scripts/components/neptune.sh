@@ -139,12 +139,8 @@ CROSS
     local -a ninja_targets=(
         d3d11.dll d3d12.dll
         dxgi.dll d3d10core.dll
-        nptunix/nptunix.dll)
-    # The opt-in NGX shims are x86-64 PE only; arm64ec targets do not exist.
-    if [[ $pe_target == x86_64 ]]; then
-        ninja_targets+=(nvngx.dll
-            nvapi64.dll)
-    fi
+        nptunix/nptunix.dll
+        nvngx.dll nvapi64.dll)
     ninja -C "$build" -j3 "${ninja_targets[@]}"
     mkdir -p "$payload/$arch-windows" "$payload/$arch-unix"
     cp "$build/"{d3d11,d3d12,dxgi,d3d10core}.dll \
@@ -186,39 +182,37 @@ CROSS
         echo "Neptune $pe_target d3d12.dll has incorrect device or debug export ordinals" >&2
         return 1
     fi
-    if [[ $pe_target == x86_64 ]]; then
-        cp "$build/"{nvngx,nvapi64}.dll \
-            "$payload/$arch-windows/"
-        llvm-readobj --coff-exports "$payload/$arch-windows/nvngx.dll" \
-            | awk '$1 == "Name:" { print $2 }' | LC_ALL=C sort > /tmp/nvngx-exports.txt
-        if ! cmp -s /tmp/nvngx-exports.txt <(ngx_expected_exports | LC_ALL=C sort); then
-            echo "Neptune $pe_target nvngx.dll has an incorrect NGX export set" >&2
-            return 1
-        fi
-        if ! llvm-readobj --coff-exports "$payload/$arch-windows/nvapi64.dll" \
-                | grep -q 'Name: nvapi_QueryInterface'; then
-            echo "Neptune $pe_target nvapi64.dll does not export nvapi_QueryInterface" >&2
-            return 1
-        fi
-        # The shims go into game prefixes: only kernel32 and the Wine-provided
-        # CRT forwarders may be imported, no MinGW C/C++ runtime DLLs.
-        local dll
-        for dll in "$payload/$arch-windows/"{nvngx,nvapi64}.dll; do
-            if llvm-readobj --coff-imports "$dll" | awk '
-                $1 == "Name:" && $2 ~ /\.dll$/ {
-                    ok = ($2 == "KERNEL32.dll" || $2 == "ntdll.dll" ||
-                          $2 == "msvcrt.dll" || $2 ~ /^api-ms-win-crt-/)
-                    if (!ok) { bad = $2; exit }
-                }
-                END { if (bad) { print bad > "/dev/stderr"; exit 1 } }
-            '; then
-                :
-            else
-                echo "Neptune $pe_target ${dll##*/} imports a non-system runtime DLL" >&2
-                return 1
-            fi
-        done
+    cp "$build/"{nvngx,nvapi64}.dll \
+        "$payload/$arch-windows/"
+    llvm-readobj --coff-exports "$payload/$arch-windows/nvngx.dll" \
+        | awk '$1 == "Name:" { print $2 }' | LC_ALL=C sort > /tmp/nvngx-exports.txt
+    if ! cmp -s /tmp/nvngx-exports.txt <(ngx_expected_exports | LC_ALL=C sort); then
+        echo "Neptune $pe_target nvngx.dll has an incorrect NGX export set" >&2
+        return 1
     fi
+    if ! llvm-readobj --coff-exports "$payload/$arch-windows/nvapi64.dll" \
+            | grep -q 'Name: nvapi_QueryInterface'; then
+        echo "Neptune $pe_target nvapi64.dll does not export nvapi_QueryInterface" >&2
+        return 1
+    fi
+    # The shims go into game prefixes: only kernel32 and the Wine-provided
+    # CRT forwarders may be imported, no MinGW C/C++ runtime DLLs.
+    local dll
+    for dll in "$payload/$arch-windows/"{nvngx,nvapi64}.dll; do
+        if llvm-readobj --coff-imports "$dll" | awk '
+            $1 == "Name:" && $2 ~ /\.dll$/ {
+                ok = ($2 == "KERNEL32.dll" || $2 == "ntdll.dll" ||
+                      $2 == "msvcrt.dll" || $2 ~ /^api-ms-win-crt-/)
+                if (!ok) { bad = $2; exit }
+            }
+            END { if (bad) { print bad > "/dev/stderr"; exit 1 } }
+        '; then
+            :
+        else
+            echo "Neptune $pe_target ${dll##*/} imports a non-system runtime DLL" >&2
+            return 1
+        fi
+    done
     if [[ $pe_target == arm64ec ]]; then
         local dll
         for dll in "$payload/$arch-windows/"*.dll; do
@@ -257,38 +251,44 @@ for arch in x86_64 aarch64; do
 done
 BUILD
 
-NGX_DLL="$OUTDIR/root/usr/lib/brinewell/neptune/x86_64-windows/nvngx.dll"
 if [[ "$NGX_SIGN_MODE" == signed ]]; then
-    NGX_TMP="$(mktemp -d "$OUTDIR/.ngx-sign.XXXXXX")"
-    trap 'rm -rf "$NGX_TMP"' EXIT
-    log "sign nvngx.dll"
-    osslsigncode sign -certs "$NGX_CERT" -key "$NGX_SIGNING_DIR/private.pem" \
-        -n "Brinewell NGX" -h sha256 -in "$NGX_DLL" -out "$NGX_TMP/nvngx.dll" \
-        || die "osslsigncode sign failed"
-    osslsigncode verify -CAfile "$NGX_CERT" -in "$NGX_TMP/nvngx.dll" >/dev/null \
-        || die "signed nvngx.dll failed osslsigncode verify"
-    osslsigncode extract-signature -in "$NGX_TMP/nvngx.dll" -out "$NGX_TMP/sig.der" \
-        || die "cannot extract embedded signature from signed nvngx.dll"
-    openssl pkcs7 -inform DER -in "$NGX_TMP/sig.der" -print_certs -out "$NGX_TMP/signers.pem" \
-        || die "cannot decode embedded signer certificates"
-    leaf_sha="$(awk '/-----BEGIN CERTIFICATE-----/{n++} n==1' "$NGX_TMP/signers.pem" \
-        | openssl x509 -outform DER | shasum -a 256 | awk '{print $1}')"
-    [[ "$leaf_sha" == "$NGX_CERT_SHA256" ]] \
-        || die "embedded signer certificate does not match $NGX_CERT"
-    xcrun llvm-objdump -p "$NGX_TMP/nvngx.dll" > "$NGX_TMP/nvngx.txt" \
-        || die "cannot inspect signed nvngx.dll"
-    grep -q 'file format coff-x86-64' "$NGX_TMP/nvngx.txt" \
-        || die "signed nvngx.dll is not a coff-x86-64 PE"
-    awk '/^Export Table:/{in_exports=1; next} in_exports && $1 ~ /^[0-9]+$/ && $2 ~ /^0x/ {print $3}' \
-        "$NGX_TMP/nvngx.txt" | LC_ALL=C sort > "$NGX_TMP/exports.txt"
-    cmp -s "$NGX_TMP/exports.txt" <(ngx_expected_exports | LC_ALL=C sort) \
-        || die "signed nvngx.dll has an incorrect NGX export set"
-    read -r _ _ sec_rva sec_size _ < <(grep 'Security Directory' "$NGX_TMP/nvngx.txt" || true)
-    [[ -n "${sec_rva:-}" && "$sec_rva" != 0000000000000000 && "${sec_size:-}" != 00000000 ]] \
-        || die "signed nvngx.dll has an empty security directory"
-    mv "$NGX_TMP/nvngx.dll" "$NGX_DLL"
-    rm -rf "$NGX_TMP"
-    trap - EXIT
+    for arch in x86_64 aarch64; do
+        NGX_DLL="$OUTDIR/root/usr/lib/brinewell/neptune/$arch-windows/nvngx.dll"
+        expected_fmt="coff-x86-64"
+        if [[ "$arch" == aarch64 ]]; then
+            expected_fmt="coff-arm64ec"
+        fi
+        NGX_TMP="$(mktemp -d "$OUTDIR/.ngx-sign.XXXXXX")"
+        trap 'rm -rf "$NGX_TMP"' EXIT
+        log "sign $arch nvngx.dll"
+        osslsigncode sign -certs "$NGX_CERT" -key "$NGX_SIGNING_DIR/private.pem" \
+            -n "Brinewell NGX" -h sha256 -in "$NGX_DLL" -out "$NGX_TMP/nvngx.dll" \
+            || die "osslsigncode sign failed for $arch"
+        osslsigncode verify -CAfile "$NGX_CERT" -in "$NGX_TMP/nvngx.dll" >/dev/null \
+            || die "signed $arch nvngx.dll failed osslsigncode verify"
+        osslsigncode extract-signature -in "$NGX_TMP/nvngx.dll" -out "$NGX_TMP/sig.der" \
+            || die "cannot extract embedded signature from signed $arch nvngx.dll"
+        openssl pkcs7 -inform DER -in "$NGX_TMP/sig.der" -print_certs -out "$NGX_TMP/signers.pem" \
+            || die "cannot decode embedded signer certificates for $arch"
+        leaf_sha="$(awk '/-----BEGIN CERTIFICATE-----/{n++} n==1' "$NGX_TMP/signers.pem" \
+            | openssl x509 -outform DER | shasum -a 256 | awk '{print $1}')"
+        [[ "$leaf_sha" == "$NGX_CERT_SHA256" ]] \
+            || die "embedded signer certificate does not match $NGX_CERT for $arch"
+        xcrun llvm-objdump -p "$NGX_TMP/nvngx.dll" > "$NGX_TMP/nvngx.txt" \
+            || die "cannot inspect signed $arch nvngx.dll"
+        grep -q "file format $expected_fmt" "$NGX_TMP/nvngx.txt" \
+            || die "signed $arch nvngx.dll is not a $expected_fmt PE"
+        awk '/^Export Table:/{in_exports=1; next} in_exports && $1 ~ /^[0-9]+$/ && $2 ~ /^0x/ {print $3}' \
+            "$NGX_TMP/nvngx.txt" | LC_ALL=C sort > "$NGX_TMP/exports.txt"
+        cmp -s "$NGX_TMP/exports.txt" <(ngx_expected_exports | LC_ALL=C sort) \
+            || die "signed $arch nvngx.dll has an incorrect NGX export set"
+        read -r _ _ sec_rva sec_size _ < <(grep 'Security Directory' "$NGX_TMP/nvngx.txt" || true)
+        [[ -n "${sec_rva:-}" && "$sec_rva" != 0000000000000000 && "${sec_size:-}" != 00000000 ]] \
+            || die "signed $arch nvngx.dll has an empty security directory"
+        mv "$NGX_TMP/nvngx.dll" "$NGX_DLL"
+        rm -rf "$NGX_TMP"
+        trap - EXIT
+    done
 fi
 
 python3 - "$OUTDIR/root/usr/lib/brinewell/neptune" "$MESA_COMMIT" "$SOURCE_INPUT" "$TOOLCHAIN_SHA" "$INPUT" "$NGX_SIGN_MODE" "$NGX_CERT_SHA256" <<'PY'
@@ -297,9 +297,7 @@ from pathlib import Path
 root = Path(sys.argv[1])
 files = {}
 for arch, elf_machine in [('x86_64', 62), ('aarch64', 183)]:
-    names = ['d3d11', 'd3d12', 'dxgi', 'd3d10core', 'nptunix']
-    if arch == 'x86_64':
-        names += ['nvngx', 'nvapi64']
+    names = ['d3d11', 'd3d12', 'dxgi', 'd3d10core', 'nptunix', 'nvngx', 'nvapi64']
     for name in names:
         relative = f'{arch}-windows/{name}.dll'
         data = (root / relative).read_bytes()

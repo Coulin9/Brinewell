@@ -94,9 +94,7 @@ def skip_pipelines(steam, args, mode):
         return False
     game = install_dir(libraries, app_id)
     effective = graphics.effective_mode(mode, app_id, install_dir=game)
-    if effective == "neptune":
-        return arch == "x86_64"
-    return effective == "mullion"
+    return effective in ("neptune", "mullion")
 
 
 def main(argv):

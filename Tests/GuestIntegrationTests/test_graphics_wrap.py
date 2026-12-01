@@ -269,6 +269,19 @@ class GraphicsWrapTests(unittest.TestCase):
         self.assertIsNone(wrap._delegate(
             broken / "pressure-vessel-arm64/bin/pressure-vessel-wrap"))
 
+    def test_slr_srt_bwrap_supports_arm64_pressure_vessel_and_rejects_foreign_elf(self):
+        arm_slr = self.root / "SteamLinuxRuntime_4-arm64"
+        arm_bwrap = arm_slr / "pressure-vessel/libexec/steam-runtime-tools-0/srt-bwrap"
+        arm_bwrap.parent.mkdir(parents=True)
+        arm_bwrap.write_bytes(_elf(183))
+        x64_slr = self.root / "SteamLinuxRuntime_4-x64-only"
+        x64_bwrap = x64_slr / "pressure-vessel/libexec/steam-runtime-tools-0/srt-bwrap"
+        x64_bwrap.parent.mkdir(parents=True)
+        x64_bwrap.write_bytes(_elf(62))
+        with patch.object(wrap, "HOST_ELF_MACHINE", 183):
+            self.assertEqual(wrap._slr_srt_bwrap(arm_slr), str(arm_bwrap))
+            self.assertIsNone(wrap._slr_srt_bwrap(x64_slr))
+
     # --- passthrough ---
 
     def test_hdr_directory_bind_for_validated_games_only(self):
@@ -455,6 +468,7 @@ class GraphicsWrapTests(unittest.TestCase):
     def test_four_provider_binds_are_atomic_for_each_backend_and_arch(self):
         self._make_tool(self.tool, "aarch64")
         for mode, arch, env in (("neptune", "x86_64", {}),
+                                ("neptune", "aarch64", {"PROTON_USE_ARM64": "1"}),
                                 ("mullion", "x86_64", {}),
                                 ("mullion", "aarch64", {"PROTON_USE_ARM64": "1"})):
             with self.subTest(mode=mode, arch=arch):
@@ -514,12 +528,17 @@ class GraphicsWrapTests(unittest.TestCase):
         argv = self.game(mode="neptune", fex=False)
         self.assertNotIn("--ro-bind", argv)
 
-    def test_arm64_tool_d3dmetal_passes_through(self):
+    def test_arm64_tool_d3dmetal_injects_aarch64_payload(self):
         arm = self.root / "common/Proton ARM64"
         self._make_tool(arm, "aarch64")
         argv = self.run_wrap(["waitforexitandrun", "/game/x.exe"], mode="neptune",
                              tool=arm, fex=False)
-        self.assertNotIn("--ro-bind", argv)
+        self.assertEqual(argv[argv.index("BRINEWELL_NEPTUNE_BACKEND") + 1], "d3dmetal")
+        self.assertEqual(argv[argv.index("WINEDLLPATH") + 1].split(":")[0],
+                         "/run/host/" + str(self.payload.relative_to(self.root)) + "/bridge/aarch64")
+        self.assertIn((str(self.payload / "aarch64-windows/d3d12.dll"),
+                       str(arm / "files/lib/wine/vkd3d-proton/aarch64-windows/d3d12.dll")),
+                      self._binds(argv))
 
     def test_unsafe_bind_target_passthrough(self):
         target = self.tool / "files/lib/wine/dxvk/x86_64-windows/d3d11.dll"
@@ -761,11 +780,12 @@ class GraphicsWrapTests(unittest.TestCase):
 
     # --- per-game NGX payload (BRINEWELL_NGX_SR) ---
 
-    def _ngx_payload(self, root=None, tag=b"x"):
+    def _ngx_payload(self, root=None, tag=b"x", arches=("x86_64", "aarch64")):
         root = root or self.payload
-        for name in ("nvngx", "nvapi64"):
-            (root / f"x86_64-windows/{name}.dll").write_bytes(
-                _pe(0x8664) + tag + name.encode())
+        for arch in arches:
+            for name in ("nvngx", "nvapi64"):
+                (root / f"{arch}-windows/{name}.dll").write_bytes(
+                    _pe(0x8664) + tag + arch.encode() + b"-" + name.encode())
 
     def _ngx_env(self, compat, extra=None):
         return {**self._nptunix_env(compat), **(extra or {})}
@@ -779,8 +799,8 @@ class GraphicsWrapTests(unittest.TestCase):
     def _nvapi64(self, compat):
         return self._sys32(compat) / "nvapi64.dll"
 
-    def _tool_nvapi64(self, tool=None):
-        return (tool or self.tool) / "files/lib/wine/nvapi/x86_64-windows/nvapi64.dll"
+    def _tool_nvapi64(self, tool=None, arch="x86_64"):
+        return (tool or self.tool) / f"files/lib/wine/nvapi/{arch}-windows/nvapi64.dll"
 
     def _ngx_marker(self, compat):
         return compat / ".brinewell-ngx-sr.json"
@@ -803,21 +823,23 @@ class GraphicsWrapTests(unittest.TestCase):
     def assertNotCandidate(self, argv):
         # The internal flags are set only on a candidate launch; refused or
         # disabled launches may still pass --unsetenv for inherited values.
-        for var in ("BRINEWELL_NGX_SR_CANDIDATE", "BRINEWELL_NGX_CORE_SHA256",
-                    "BRINEWELL_NGX_NVAPI_SHA256", "BRINEWELL_NGX_SR_ACTIVE"):
+        for var in ("PROTON_FORCE_NVAPI", "BRINEWELL_NGX_SR_CANDIDATE",
+                    "BRINEWELL_NGX_CORE_SHA256", "BRINEWELL_NGX_NVAPI_SHA256",
+                    "BRINEWELL_NGX_SR_ACTIVE"):
             self.assertNotIn(var, self._setenvs(argv))
 
-    def assertCandidate(self, argv, root=None):
+    def assertCandidate(self, argv, root=None, tool=None, arch="x86_64"):
         root = root or self.payload
         setenvs = self._setenvs(argv)
+        self.assertEqual(setenvs["PROTON_FORCE_NVAPI"], "1")
         self.assertEqual(setenvs["BRINEWELL_NGX_SR_CANDIDATE"], "1")
         self.assertEqual(setenvs["BRINEWELL_NGX_CORE_SHA256"],
-                         wrap._sha256(root / "x86_64-windows/nvngx.dll"))
+                         wrap._sha256(root / f"{arch}-windows/nvngx.dll"))
         self.assertEqual(setenvs["BRINEWELL_NGX_NVAPI_SHA256"],
-                         wrap._sha256(root / "x86_64-windows/nvapi64.dll"))
+                         wrap._sha256(root / f"{arch}-windows/nvapi64.dll"))
         self.assertIn("BRINEWELL_NGX_SR_ACTIVE", self._unsetenvs(argv))
-        self.assertIn((str(root / "x86_64-windows/nvapi64.dll"),
-                       str(self._tool_nvapi64())), self._binds(argv))
+        self.assertIn((str(root / f"{arch}-windows/nvapi64.dll"),
+                       str(self._tool_nvapi64(tool=tool, arch=arch))), self._binds(argv))
         overrides = setenvs["WINEDLLOVERRIDES"]
         self.assertIn("nvngx=n", overrides)
         self.assertIn("nvapi64=n", overrides)
@@ -1270,16 +1292,33 @@ class GraphicsWrapTests(unittest.TestCase):
         self.assertNotCandidate(argv)
         self.assertFalse(self._nvngx(compat).exists())
 
-    def test_ngx_never_for_arm64(self):
+    def test_ngx_arm64_d3dmetal_deploys_aarch64_shims_and_switches_cleanly(self):
         arm = self.root / "common/Proton ARM64"
         self._make_tool(arm, "aarch64")
         self._ngx_payload()
         compat = self._make_prefix()
-        argv = self.run_wrap(["waitforexitandrun", "/game/x.exe"], mode="neptune",
-                             tool=arm, fex=False, env=self._ngx_env(compat))
-        self.assertNotIn("--ro-bind", argv)
-        self.assertNotCandidate(argv)
+        # First launch on x86_64 installs x86_64 managed nvngx.dll; switching
+        # the same prefix to ARM64EC replaces it atomically with aarch64-windows.
+        argv_x64 = self.game(mode="neptune", env=self._ngx_env(compat))
+        self.assertCandidate(argv_x64, arch="x86_64")
+        self.assertEqual(self._nvngx(compat).read_bytes(),
+                         (self.payload / "x86_64-windows/nvngx.dll").read_bytes())
+
+        argv_arm = self.run_wrap(["waitforexitandrun", "/game/x.exe"], mode="neptune",
+                                 tool=arm, fex=False, env=self._ngx_env(compat))
+        self.assertCandidate(argv_arm, tool=arm, arch="aarch64")
+        self.assertEqual(self._nvngx(compat).read_bytes(),
+                         (self.payload / "aarch64-windows/nvngx.dll").read_bytes())
+        self.assertEqual((self._sys32(compat) / "_nvngx.dll").read_bytes(),
+                         (self.payload / "aarch64-windows/nvngx.dll").read_bytes())
+
+        # Opt-out on ARM64 cleans up managed nvngx files and does not force NVAPI.
+        argv_off = self.run_wrap(["waitforexitandrun", "/game/x.exe"], mode="neptune",
+                                 tool=arm, fex=False,
+                                 env=self._ngx_env(compat, {"PROTON_DISABLE_NVAPI": "1"}))
+        self.assertNotCandidate(argv_off)
         self.assertFalse(self._nvngx(compat).exists())
+        self.assertFalse(self._ngx_marker(compat).exists())
 
     def test_ngx_mullion_cleans_managed_prefix(self):
         compat = self._make_prefix()

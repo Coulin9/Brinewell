@@ -403,14 +403,26 @@ int32_t npt_ngx_test_kmt_query(void *p) { return vis_kmt_query(p); }
 static HMODULE vis_gdi, vis_win32u;
 static SRWLOCK g_hags_lock = SRWLOCK_INIT;
 
+static FARPROC
+vis_kmt_hook_for_name(const char *name)
+{
+   if (!strcmp(name, "D3DKMTEnumAdapters2") || !strcmp(name, "NtGdiDdDDIEnumAdapters2"))
+      return (FARPROC)(void *)vis_kmt_enum2;
+   if (!strcmp(name, "D3DKMTOpenAdapterFromLuid") || !strcmp(name, "NtGdiDdDDIOpenAdapterFromLuid"))
+      return (FARPROC)(void *)vis_kmt_open;
+   if (!strcmp(name, "D3DKMTCloseAdapter") || !strcmp(name, "NtGdiDdDDICloseAdapter"))
+      return (FARPROC)(void *)vis_kmt_close;
+   if (!strcmp(name, "D3DKMTQueryAdapterInfo") || !strcmp(name, "NtGdiDdDDIQueryAdapterInfo"))
+      return (FARPROC)(void *)vis_kmt_query;
+   return NULL;
+}
+
 static FARPROC WINAPI
 vis_hook_get_proc_address(HMODULE module, LPCSTR name)
 {
    if ((module == vis_gdi || module == vis_win32u) && (uintptr_t)name > 0xffffu) {
-      if (!strcmp(name, "D3DKMTEnumAdapters2")) return (FARPROC)(void *)vis_kmt_enum2;
-      if (!strcmp(name, "D3DKMTOpenAdapterFromLuid")) return (FARPROC)(void *)vis_kmt_open;
-      if (!strcmp(name, "D3DKMTCloseAdapter")) return (FARPROC)(void *)vis_kmt_close;
-      if (!strcmp(name, "D3DKMTQueryAdapterInfo")) return (FARPROC)(void *)vis_kmt_query;
+      FARPROC hook = vis_kmt_hook_for_name(name);
+      if (hook) return hook;
    }
    return GetProcAddress(module, name);
 }
@@ -497,10 +509,7 @@ vis_patch_module(HMODULE module, const void *address, size_t module_size)
          if (!vis_readable(base, base + value, 3) || !vis_string_ok(base, name, size - value - 2)) continue;
          FARPROC hook = NULL;
          if (kernel && !strcmp(name, "GetProcAddress")) hook = (FARPROC)(void *)vis_hook_get_proc_address;
-         if (kmt && !strcmp(name, "D3DKMTEnumAdapters2")) hook = (FARPROC)(void *)vis_kmt_enum2;
-         if (kmt && !strcmp(name, "D3DKMTOpenAdapterFromLuid")) hook = (FARPROC)(void *)vis_kmt_open;
-         if (kmt && !strcmp(name, "D3DKMTCloseAdapter")) hook = (FARPROC)(void *)vis_kmt_close;
-         if (kmt && !strcmp(name, "D3DKMTQueryAdapterInfo")) hook = (FARPROC)(void *)vis_kmt_query;
+         if (kmt) hook = vis_kmt_hook_for_name(name);
          if (hook && entry->u1.Function != (ULONGLONG)(uintptr_t)hook) {
             DWORD old;
             if (VirtualProtect(&entry->u1.Function, sizeof(entry->u1.Function), PAGE_READWRITE, &old)) {
@@ -512,15 +521,35 @@ vis_patch_module(HMODULE module, const void *address, size_t module_size)
    }
 }
 
-/* Only the verified position-independent Wine x64 syscall prologue is relocatable. */
+/* Only the verified position-independent Wine x64 syscall prologue or
+ * ARM64EC 14-byte Fast-Forward Sequence (FFS) is relocatable. */
 static void *
 vis_detour(void *address, void *wrapper, void *volatile *slot)
 {
    uint8_t *fn = address;
    static const uint8_t prefix[] = {0x4c, 0x8b, 0xd1, 0xb8};
    static const uint8_t suffix[] = {0xf6, 0x04, 0x25, 0x08, 0x03, 0xfe, 0x7f, 0x01};
-   if (!fn || ((uintptr_t)fn & 7) || memcmp(fn, prefix, sizeof(prefix)) ||
-       memcmp(fn + 8, suffix, sizeof(suffix)))
+   if (!fn || ((uintptr_t)fn & 7))
+      return address;
+   bool is_x64_syscall = !memcmp(fn, prefix, sizeof(prefix)) &&
+                         !memcmp(fn + 8, suffix, sizeof(suffix));
+   void *ffs_target = NULL;
+#if defined(__arm64ec__) || defined(_M_ARM64EC)
+   static const uint8_t ffs[] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x20, 0x55, 0x5d, 0xe9};
+   if (!is_x64_syscall && !memcmp(fn, ffs, sizeof(ffs))) {
+      int32_t ffs_rel = 0;
+      memcpy(&ffs_rel, fn + 10, sizeof(ffs_rel));
+      uintptr_t candidate = (uintptr_t)(fn + 14) + (intptr_t)ffs_rel;
+      MEMORY_BASIC_INFORMATION fn_mbi, tgt_mbi;
+      if (VirtualQuery(fn, &fn_mbi, sizeof(fn_mbi)) &&
+          VirtualQuery((const void *)candidate, &tgt_mbi, sizeof(tgt_mbi)) &&
+          tgt_mbi.AllocationBase == fn_mbi.AllocationBase &&
+          tgt_mbi.State == MEM_COMMIT &&
+          candidate != (uintptr_t)fn)
+         ffs_target = (void *)candidate;
+   }
+#endif
+   if (!is_x64_syscall && !ffs_target)
       return address;
    uintptr_t base = (uintptr_t)fn & ~(uintptr_t)0xffff;
    uint8_t *trampoline = NULL;
@@ -535,13 +564,18 @@ vis_detour(void *address, void *wrapper, void *volatile *slot)
       }
    }
    if (!trampoline) return address;
-   memcpy(trampoline, fn, 16);
    const uint8_t jump[] = {0xff, 0x25, 0, 0, 0, 0};
-   memcpy(trampoline + 16, jump, sizeof(jump));
-   uint64_t target = (uint64_t)(uintptr_t)(fn + 16);
-   memcpy(trampoline + 22, &target, 8);
+   void *orig_entry = trampoline;
+   if (is_x64_syscall) {
+      memcpy(trampoline, fn, 16);
+      memcpy(trampoline + 16, jump, sizeof(jump));
+      uint64_t target = (uint64_t)(uintptr_t)(fn + 16);
+      memcpy(trampoline + 22, &target, 8);
+   } else {
+      orig_entry = ffs_target;
+   }
    memcpy(trampoline + 32, jump, sizeof(jump));
-   target = (uint64_t)(uintptr_t)wrapper;
+   uint64_t target = (uint64_t)(uintptr_t)wrapper;
    memcpy(trampoline + 38, &target, 8);
    FlushInstructionCache(GetCurrentProcess(), trampoline, 46);
    DWORD old, ignored;
@@ -552,9 +586,9 @@ vis_detour(void *address, void *wrapper, void *volatile *slot)
    uint8_t bytes[8] = {0xe9, 0, 0, 0, 0, 0x90, 0x90, 0x90};
    int32_t rel = (int32_t)((intptr_t)(trampoline + 32) - ((intptr_t)fn + 5));
    memcpy(bytes + 1, &rel, sizeof(rel));
-   memcpy(&original, trampoline, sizeof(original));
+   memcpy(&original, fn, sizeof(original));
    memcpy(&patch, bytes, sizeof(patch));
-   InterlockedExchangePointer(slot, trampoline);
+   InterlockedExchangePointer(slot, orig_entry);
    LONG64 previous = InterlockedCompareExchange64((volatile LONG64 *)fn, patch, original);
    FlushInstructionCache(GetCurrentProcess(), fn, 8);
    VirtualProtect(fn, 8, old, &ignored);
@@ -563,7 +597,7 @@ vis_detour(void *address, void *wrapper, void *volatile *slot)
       /* An IAT hook may already have observed the published trampoline. */
       return address;
    }
-   return trampoline;
+   return orig_entry;
 }
 
 void

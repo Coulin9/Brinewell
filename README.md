@@ -154,7 +154,7 @@ Performance: **Neptune / D3DMetal > Neptune / Mullion > Venus only**.
 
 | Backend | Host side | Guest architectures | Time Spy graphics |
 |---|---|---|---:|
-| Neptune / D3DMetal (default) | User-supplied x86-64 `D3DMetal.framework` | x86-64 only | ≈10480 |
+| Neptune / D3DMetal (default) | User-supplied x86-64 `D3DMetal.framework` | x86-64 and ARM64 | ≈10480 |
 | Neptune / Mullion | Bundled arm64 Mullion library | x86-64 and ARM64 | ≈5670 |
 | Venus only | Proton's standard Vulkan translation over virtio-gpu Venus | — | not measured |
 
@@ -182,23 +182,23 @@ the VM. The framework path, aperture and multi-ring options remain boot-only.
 - Venus launches and unsupported tools pass through byte-for-byte.
 - Brinewell-owned compatibility tools from older releases are migrated back to
   their original base tools automatically before Steam starts.
-- ARM64 tools require Mullion. When switching to D3DMetal, select the x86-64 tool for
-  affected games.
+- Both x86-64 and ARM64EC Proton tools work with Neptune / D3DMetal and
+  Neptune / Mullion.
 - The multi-ring option maps to `NPT_PERF=multi_ring` and is off by default.
 
 ### NGX super resolution
 
 Neptune / D3DMetal enables NGX super resolution by default for eligible x86-64
-Proton games using D3D11 or D3D12, with no Steam launch options needed. To
+and ARM64EC Proton games using D3D11 or D3D12, with no Steam launch options needed. To
 disable it per game, set `BRINEWELL_NGX_SR=0 %command%` in Steam launch options
 (`false`, `no`, and `off` also disable it). Nothing is installed system-wide,
 so Steam itself never loads nvapi64.
 
-- Only recognized x86-64 Proton launches on the Neptune / D3DMetal backend are
-  eligible; other backends and ARM64 tools ignore the option.
+- Only recognized 64-bit Proton launches (x86-64 or ARM64EC) on the Neptune / D3DMetal
+  backend are eligible; other backends and 32-bit games ignore the option.
 - On a qualifying launch the two DLLs are deployed differently. `nvapi64.dll`
   is read-only bound over the selected tool's own NVAPI copy source
-  (`files/lib/wine/nvapi/x86_64-windows/nvapi64.dll`), so Proton's normal
+  (`files/lib/wine/nvapi/<arch>-windows/nvapi64.dll`), so Proton's normal
   prefix setup installs the payload copy itself; the wrapper never writes,
   deletes or backs up `nvapi64.dll` in the prefix. `nvngx.dll` stays a
   managed single file inside the game prefix's
@@ -563,7 +563,6 @@ The guest pad is created on demand when a physical controller is selected or FIF
 
 - No disk snapshots or rollback. Do not let other programs write to the image while the
   VM uses it.
-- The D3DMetal backend supports only x86-64 Neptune tools. ARM64 tools require Mullion.
 - The performance overlay does not cover native Wayland games.
 - No rumble, gyro, lights or multi-player gamepad support. No host IME text input.
 - HTTP(S) proxies cannot carry game UDP traffic.

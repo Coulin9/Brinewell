@@ -395,7 +395,7 @@ def prepare(profile, command, environment, cmdline):
         identity = {"appid": appid, "prefix": str(prefix),
                     "executable": str(target), "affinity": False}
         return command, environment, identity
-    supported = mode in ("neptune", "mullion") and (mode != "neptune" or arch == "x86_64")
+    supported = mode in ("neptune", "mullion")
     deferred_seed = None
     if appid == "1174180":
         prefix = Path(prefix_value).resolve() / "pfx"

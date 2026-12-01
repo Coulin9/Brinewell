@@ -406,9 +406,9 @@ if npt_is_windows
 
   # Standalone NGX shims for the Brinewell SR payload: no npt_common_src,
   # they reach the wrappers only through the private bridge interface.
-  # x86_64 PE only; -static keeps MinGW C/C++ runtime deps out of the
+  # x86_64 and arm64ec PE; -static keeps MinGW C/C++ runtime deps out of the
   # game prefixes.
-  if host_machine.cpu_family() == 'x86_64'
+  if host_machine.cpu_family() == 'x86_64' or host_machine.cpu() == 'arm64ec'
     libnvngx_npt = shared_library(
       'nvngx',
       files('ngx/nvngx.cpp'),

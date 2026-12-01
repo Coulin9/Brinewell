@@ -133,7 +133,7 @@ Brinewell 四轮显卡分数为 10548、10481、10463、10478，极差 0.8%；�
 
 | 后端 | 宿主侧 | 客体架构 | Time Spy 显卡分数 |
 |---|---|---|---:|
-| Neptune / D3DMetal（默认） | 用户提供的 x86-64 `D3DMetal.framework` | 仅 x86-64 | ≈10480 |
+| Neptune / D3DMetal（默认） | 用户提供的 x86-64 `D3DMetal.framework` | x86-64 和 ARM64 | ≈10480 |
 | Neptune / Mullion | 随包提供的 arm64 Mullion 库 | x86-64 和 ARM64 | ≈5670 |
 | 仅 Venus | Proton 标准 Vulkan 转译，经 virtio-gpu Venus | — | 未测 |
 
@@ -156,14 +156,14 @@ Steam 启动前自动迁回其原始基底工具。
 
 ### NGX 超分辨率
 
-Neptune / D3DMetal 默认对符合条件的 x86-64 Proton 游戏启用 NGX 超分辨率，支持 D3D11
+Neptune / D3DMetal 默认对符合条件的 x86-64 及 ARM64EC Proton 游戏启用 NGX 超分辨率，支持 D3D11
 和 D3D12，无需配置 Steam 启动选项。要按游戏关闭，可在 Steam 启动选项中设置
 `BRINEWELL_NGX_SR=0 %command%`（也可用 `false`、`no`、`off`）。不会做系统级安装，
 Steam 自身不会加载 nvapi64。
 
-- 仅 Neptune / D3DMetal 后端下的 x86-64 Proton 启动生效；其他后端和 ARM64 工具会忽略该选项。
+- 仅 Neptune / D3DMetal 后端下的 64 位 Proton 启动（x86-64 或 ARM64EC）生效；其他后端和 32 位游戏会忽略该选项。
 - 符合条件的启动对两个 DLL 采用不同部署方式：`nvapi64.dll` 以只读方式绑定覆盖所选工具
-  自己的 NVAPI 复制源（`files/lib/wine/nvapi/x86_64-windows/nvapi64.dll`），由 Proton
+  自己的 NVAPI 复制源（`files/lib/wine/nvapi/<arch>-windows/nvapi64.dll`），由 Proton
   正常的前缀 setup 把 payload 副本复制进前缀；wrapper 不在前缀中写、删或备份
   `nvapi64.dll`。`nvngx.dll` 则仍是 wrapper 按游戏管理的单文件，位于该游戏前缀的
   `pfx/drive_c/windows/system32`。前缀中已有第三方 `nvngx.dll`/`_nvngx.dll` 时绝不
@@ -463,7 +463,6 @@ printf 'shutdown\n'                     > "$RUN_DIR/control.fifo"
 ## 已知限制
 
 - 没有磁盘快照或回滚。虚拟机使用镜像期间，请勿让其他程序写入。
-- D3DMetal 后端仅支持 x86-64 兼容工具，ARM64 工具需要 Mullion 后端。
 - 性能叠层暂不支持原生 Wayland 游戏。
 - 手柄不支持震动、陀螺仪、灯光或多玩家；不支持宿主输入法文本输入。
 - HTTP(S) 代理无法转发游戏 UDP 流量。

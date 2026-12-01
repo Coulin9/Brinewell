@@ -64,9 +64,25 @@ def _backend(mode):
     return "mullion" if mode == "mullion" else "d3dmetal"
 
 
+HOST_ELF_MACHINE = graphics.ELF_MACHINE.get(
+    {"arm64": "aarch64"}.get(os.uname().machine, os.uname().machine))
+
+
 def _slr_srt_bwrap(root):
-    candidate = Path(root) / "pressure-vessel-arm64" / SRT_BWRAP_REL
-    return str(candidate) if candidate.is_file() else None
+    for subdir in ("pressure-vessel-arm64", "pressure-vessel"):
+        candidate = Path(root) / subdir / SRT_BWRAP_REL
+        if not candidate.is_file():
+            continue
+        if subdir == "pressure-vessel":
+            # Native ARM64 Steam Linux Runtimes (e.g. SteamLinuxRuntime_4-arm64)
+            # ship their aarch64 srt-bwrap under pressure-vessel/ instead of
+            # pressure-vessel-arm64/. Reject foreign-arch binaries such as an
+            # x86-64 SLR's pressure-vessel/ tree.
+            machine = graphics._elf_machine(candidate)
+            if HOST_ELF_MACHINE is not None and machine != HOST_ELF_MACHINE:
+                continue
+        return str(candidate)
+    return None
 
 
 def _cmdline_words(pid):
@@ -626,7 +642,7 @@ def _ngx_publish(compat, cfd, sfd, source, digest):
     return True
 
 
-def _ngx_install(compat, env, root, tool):
+def _ngx_install(compat, env, root, tool, arch="x86_64"):
     """Validate NGX eligibility and publish the managed nvngx.dll.
 
     nvapi64.dll is never written to the prefix: it is bound over the
@@ -648,18 +664,18 @@ def _ngx_install(compat, env, root, tool):
     sources = {}
     digests = {}
     for name in ("nvngx.dll", "nvapi64.dll"):
-        source = Path(root) / "x86_64-windows" / name
+        source = Path(root) / f"{arch}-windows" / name
         if not source.is_file() or graphics._pe_machine(source) != 0x8664:
-            _log(f"NGX SR payload {name} is missing or not x86-64: "
+            _log(f"NGX SR payload {arch}-windows/{name} is missing or invalid: "
                  "keeping base Neptune injection only")
             _ngx_cleanup(compat)
             return None
         sources[name] = source
         digests[name] = _sha256(source)
-    dll_dir = Path(tool) / "files/lib/wine/nvapi/x86_64-windows"
+    dll_dir = Path(tool) / "files/lib/wine/nvapi" / f"{arch}-windows"
     target = dll_dir / "nvapi64.dll"
     if not (dll_dir.is_dir() and target.is_file()):
-        _log(f"NGX SR refused: {tool} has no nvapi x86-64 copy source")
+        _log(f"NGX SR refused: {tool} has no nvapi {arch} copy source")
         return None
     if Path(os.path.realpath(dll_dir)) != Path(os.path.abspath(dll_dir)):
         _log(f"unsafe NGX bind target under {tool}: passing through")
@@ -688,8 +704,11 @@ def _ngx_install(compat, env, root, tool):
     finally:
         os.close(fd)
     # Candidate only: the Windows side verifies the process-visible files
-    # against these digests before activating NGX SR.
+    # against these digests before activating NGX SR. PROTON_FORCE_NVAPI
+    # keeps newer Proton builds from dropping nvapi64.dll when no Linux
+    # NVIDIA kernel module is loaded inside the VM.
     return ["--ro-bind", str(sources["nvapi64.dll"]), str(target),
+            "--setenv", "PROTON_FORCE_NVAPI", "1",
             "--setenv", "BRINEWELL_NGX_SR_CANDIDATE", "1",
             "--setenv", "BRINEWELL_NGX_CORE_SHA256", digests["nvngx.dll"],
             "--setenv", "BRINEWELL_NGX_NVAPI_SHA256", digests["nvapi64.dll"],
@@ -797,10 +816,12 @@ def _injection(mode, cmd, env, bwrap_env=(), bwrap_complete=True):
         return hdr_bind
     inject += hdr_bind
     candidate = None
+    fex = Path(cmd[0]).name == "FEXCompatTool"
+    arch = graphics.select_arch(tool, env, fex)
     executable = cmd[verb_index + 1] if verb_index + 1 < len(cmd) else ""
     is_32bit = graphics._pe_machine(executable) == 0x14c
-    if _ngx_requested(env) and _backend(mode) == "d3dmetal" and not is_32bit:
-        candidate = _ngx_install(compat, env, _payload()[0], tool)
+    if _ngx_requested(env) and _backend(mode) == "d3dmetal" and arch is not None and not is_32bit:
+        candidate = _ngx_install(compat, env, _payload()[0], tool, arch)
     else:
         _ngx_cleanup(compat)
     if candidate:
@@ -828,7 +849,7 @@ def _neptune_injection(mode, cmd, env, tool):
     if mode not in ("neptune", "mullion"):
         return inject
     backend = _backend(mode)
-    if arch is None or (backend == "d3dmetal" and arch != "x86_64"):
+    if arch is None:
         return inject
     root, container_root, extra_binds = _payload()
     if root != PAYLOAD:

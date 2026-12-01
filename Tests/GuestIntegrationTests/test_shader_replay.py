@@ -91,7 +91,7 @@ class ShaderReplayTests(unittest.TestCase):
             self.assertFalse(replay.skip_pipelines(self.steam, self.args, "mullion"))
         self.log.write_text(mapped)
         with patch.object(replay.graphics, "select_arch", return_value="aarch64"):
-            self.assertFalse(replay.skip_pipelines(self.steam, self.args, "neptune"))
+            self.assertTrue(replay.skip_pipelines(self.steam, self.args, "neptune"))
             self.assertTrue(replay.skip_pipelines(self.steam, self.args, "mullion"))
 
     def test_local_proton_uses_registered_install_path(self):
