@@ -62,6 +62,9 @@ public final class Runtime {
     private let input: VMInput
     private let network: RuntimeNetwork
     private let workContext = WorkContextService()
+    private let memoryReliefQueue = DispatchQueue(label: "brinewell.memory.relief", qos: .utility)
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
+    private var memoryReliefTimer: DispatchSourceTimer?
     private let adminQueue = DispatchQueue(label: "brinewell.admin.forwarder")
     private var adminInstance: String?
     private var adminSequence = 0
@@ -252,6 +255,17 @@ public final class Runtime {
                 try krunCheck("krun_add_virtiofs5", krun_add_virtiofs5(
                     ctx, "brinewell-share", folder.path, 0, folder.readOnly, 1000, 1000, 5
                 ))
+                let virtiofsCacheRaw = launchEnvironment["BRINEWELL_VIRTIOFS_CACHE"]?
+                    .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "never"
+                let (virtiofsCachePolicy, virtiofsCacheName): (UInt32, String) = switch virtiofsCacheRaw {
+                case "auto": (UInt32(KRUN_VIRTIOFS_CACHE_AUTO), "auto")
+                case "always": (UInt32(KRUN_VIRTIOFS_CACHE_ALWAYS), "always")
+                default: (UInt32(KRUN_VIRTIOFS_CACHE_NEVER), "never")
+                }
+                try krunCheck("krun_set_virtiofs_cache_policy", krun_set_virtiofs_cache_policy(
+                    ctx, "brinewell-share", virtiofsCachePolicy
+                ))
+                report("BRINEWELL virtiofs cache_policy=\(virtiofsCacheName)")
                 cmdline += sharedFolderKernelArguments(folder)
             }
             if let shrinkHomeKiB = options.shrinkHomeKiB {
@@ -259,8 +273,15 @@ public final class Runtime {
             }
             try krunCheck("krun_set_kernel", krun_set_kernel(ctx, kernel, 0, initrd, cmdline))
             guard diskFDMatchesPath(diskFD, path: options.disk) else { throw RuntimeError("disk was replaced before attachment") }
-            try krunCheck("krun_add_disk_raw_fd(vda)", krun_add_disk_raw_fd(ctx, "vda", diskFD, false))
-            try krunCheck("krun_add_disk2(vdb)", krun_add_disk2(ctx, "vdb", options.resources.appendingPathComponent("brinewell-layer.img").path, 0, true))
+            let blockDirectIORaw = launchEnvironment["BRINEWELL_BLOCK_DIRECT_IO"]?
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "1"
+            let blockDirectIO = !["0", "false", "no", "off"].contains(blockDirectIORaw)
+            try krunCheck("krun_add_disk_raw_fd2(vda)", krun_add_disk_raw_fd2(ctx, "vda", diskFD, false, blockDirectIO))
+            try krunCheck("krun_add_disk3(vdb)", krun_add_disk3(
+                ctx, "vdb", options.resources.appendingPathComponent("brinewell-layer.img").path,
+                0, true, blockDirectIO, UInt32(KRUN_SYNC_RELAXED)
+            ))
+            report("BRINEWELL block direct_io=\(blockDirectIO ? 1 : 0)")
             if krun_has_feature(UInt64(KRUN_FEATURE_SND)) == 1 {
                 try krunCheck("krun_set_snd_device", krun_set_snd_device(ctx, true))
             }
@@ -315,6 +336,7 @@ public final class Runtime {
                 self?.workContext.setActive(active)
             }, onClose: { [weak self] in self?.requestShutdown() })
             report("BRINEWELL state booting")
+            startHostMemoryRelief()
             started = true
             let thread = Thread { [self] in
                 var result = krun_run_result()
@@ -328,6 +350,7 @@ public final class Runtime {
                 else { outcome = .failed(code: -1) }
                 Task { @MainActor in
                     self.stopping = true
+                    self.stopHostMemoryRelief()
                     self.hdrWork?.cancel(); self.hdrWork = nil
                     self.started = false
                     self.workContext.stop()
@@ -361,6 +384,7 @@ public final class Runtime {
             thread.start()
         } catch {
             stopping = true
+            stopHostMemoryRelief()
             hdrWork?.cancel(); hdrWork = nil
             shutdownEvent.close()
             workContext.stop()
@@ -698,6 +722,41 @@ public final class Runtime {
         shutdownEvent.signal()
     }
 
+
+    private nonisolated static func makeHostMemoryReliefSources(
+        queue: DispatchQueue
+    ) -> (DispatchSourceMemoryPressure, DispatchSourceTimer) {
+        let pressure = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical],
+            queue: queue
+        )
+        pressure.setEventHandler {
+            _ = malloc_zone_pressure_relief(nil, 0)
+        }
+        pressure.resume()
+
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .seconds(30), repeating: .seconds(60), leeway: .seconds(5))
+        timer.setEventHandler {
+            _ = malloc_zone_pressure_relief(nil, 0)
+        }
+        timer.resume()
+        return (pressure, timer)
+    }
+
+    private func startHostMemoryRelief() {
+        stopHostMemoryRelief()
+        let (pressure, timer) = Self.makeHostMemoryReliefSources(queue: memoryReliefQueue)
+        memoryPressureSource = pressure
+        memoryReliefTimer = timer
+    }
+
+    private func stopHostMemoryRelief() {
+        memoryPressureSource?.cancel()
+        memoryPressureSource = nil
+        memoryReliefTimer?.cancel()
+        memoryReliefTimer = nil
+    }
 
     private func raiseFileLimit() {
         var limit = rlimit()

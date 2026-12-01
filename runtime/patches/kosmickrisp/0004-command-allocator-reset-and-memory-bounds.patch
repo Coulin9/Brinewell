@@ -1,0 +1,171 @@
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index d690344..40fe5f5 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -58,7 +58,8 @@ kk_cmd_release_resources(struct kk_device *dev, struct kk_cmd_buffer *cmd)
+    util_dynarray_clear(&cmd->ts_stage_map);
+ }
+ 
+-/* Ends Metal command buffer recording and returns allocator to pool for reuse */
++/* Ends Metal command buffer recording; allocator stays owned by cmd until
++ * reset/destroy so it is only reset once GPU execution completes. */
+ static void
+ end_recording(struct kk_cmd_buffer *cmd)
+ {
+@@ -67,8 +68,6 @@ end_recording(struct kk_cmd_buffer *cmd)
+ 
+    cs_end(cmd);
+    mtl_end_command_buffer(cmd->metal.cmd_buf);
+-   kk_cmd_pool_return_allocator(kk_cmd_buffer_pool(cmd), cmd->metal.allocator);
+-   cmd->metal.allocator = NULL;
+ }
+ 
+ static void
+@@ -83,6 +82,11 @@ kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
+ 
+    /* Ensure closed command buffer for safe returns to pool */
+    end_recording(cmd);
++   if (cmd->metal.allocator) {
++      mtl_command_allocator_reset(cmd->metal.allocator);
++      kk_cmd_pool_return_allocator(pool, cmd->metal.allocator);
++      cmd->metal.allocator = NULL;
++   }
+    if (cmd->metal.cmd_buf)
+       kk_cmd_pool_return_cmd_buf(pool, cmd->metal.cmd_buf);
+    cmd->metal.cmd_buf = NULL;
+@@ -174,12 +178,23 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
+ 
+ static void
+ kk_reset_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer,
+-                    UNUSED VkCommandBufferResetFlags flags)
++                    VkCommandBufferResetFlags flags)
+ {
+    struct kk_cmd_buffer *cmd =
+       container_of(vk_cmd_buffer, struct kk_cmd_buffer, vk);
++   struct kk_cmd_pool *pool = kk_cmd_buffer_pool(cmd);
+ 
+    kk_reset_cmd_buffer_internal(cmd);
++   if (cmd->metal.allocator) {
++      mtl_command_allocator_reset(cmd->metal.allocator);
++      kk_cmd_pool_return_allocator(pool, cmd->metal.allocator);
++      cmd->metal.allocator = NULL;
++   }
++   if ((flags & VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT) &&
++       cmd->metal.cmd_buf) {
++      kk_cmd_pool_return_cmd_buf(pool, cmd->metal.cmd_buf);
++      cmd->metal.cmd_buf = NULL;
++   }
+    vk_command_buffer_reset(&cmd->vk);
+    cmd->submitted = false;
+    cmd->one_time_submit = false;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 01818ff..a793272 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1037,7 +1037,18 @@ kk_init_heap(const void *data)
+    struct kk_cmd_buffer *cmd = (struct kk_cmd_buffer *)data;
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+ 
+-   size_t size = 128 * 1024 * 1024;
++   /* Metal heaps are eagerly wired (unlike Linux sparse alloc-on-fault VA
++    * heaps). Default to 16 MiB so compositor/UI devices do not pin 128 MiB
++    * each, while heavy workloads can override via KK_GEOMETRY_HEAP_MB. */
++   size_t size_mb = 16;
++   const char *env = getenv("KK_GEOMETRY_HEAP_MB");
++   if (env && *env) {
++      char *end = NULL;
++      unsigned long parsed = strtoul(env, &end, 10);
++      if (end != env && *end == '\0' && parsed >= 4 && parsed <= 256)
++         size_mb = (size_t)parsed;
++   }
++   size_t size = size_mb * 1024 * 1024;
+    kk_alloc_bo(dev, &dev->vk.base, size, 0, &dev->heap);
+ 
+    struct poly_heap *map = (struct poly_heap *)dev->heap->cpu;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_pool.c b/src/kosmickrisp/vulkan/kk_cmd_pool.c
+index e2c2fc8..6633c69 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.c
+@@ -51,6 +51,7 @@ kk_cmd_pool_destroy_bos(struct kk_cmd_pool *pool)
+       kk_cmd_bo_destroy(pool, bo);
+ 
+    list_inithead(&pool->free_bos);
++   pool->num_free_bos = 0;
+ }
+ 
+ VkResult
+@@ -101,6 +102,12 @@ void
+ kk_cmd_pool_return_allocator(struct kk_cmd_pool *pool,
+                              mtl_command_allocator *allocator)
+ {
++   if (util_dynarray_num_elements(&pool->metal.free_allocators,
++                                  mtl_command_allocator *) >=
++       KK_CMD_POOL_MTL_MAX) {
++      mtl_release(allocator);
++      return;
++   }
+    util_dynarray_append(&pool->metal.free_allocators, allocator);
+ }
+ 
+@@ -120,6 +127,12 @@ void
+ kk_cmd_pool_return_cmd_buf(struct kk_cmd_pool *pool,
+                            mtl_command_buffer *cmd_buf)
+ {
++   if (util_dynarray_num_elements(&pool->metal.free_cmd_bufs,
++                                  mtl_command_buffer *) >=
++       KK_CMD_POOL_MTL_MAX) {
++      mtl_release(cmd_buf);
++      return;
++   }
+    util_dynarray_append(&pool->metal.free_cmd_bufs, cmd_buf);
+ }
+ 
+@@ -132,8 +145,8 @@ kk_CreateCommandPool(VkDevice _device,
+    VK_FROM_HANDLE(kk_device, device, _device);
+    struct kk_cmd_pool *pool;
+ 
+-   pool = vk_alloc2(&device->vk.alloc, pAllocator, sizeof(*pool), 8,
+-                    VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++   pool = vk_zalloc2(&device->vk.alloc, pAllocator, sizeof(*pool), 8,
++                     VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+    if (pool == NULL)
+       return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+ 
+@@ -199,7 +212,13 @@ kk_ResetCommandPool(VkDevice _device, VkCommandPool commandPool,
+       return result;
+ 
+    if (flags & VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT) {
++      kk_cmd_pool_destroy_bos(pool);
+       kk_cmd_pool_release_mtl_objects(pool);
++   } else {
++      util_dynarray_foreach(&pool->metal.free_allocators,
++                            mtl_command_allocator *, allocator) {
++         mtl_command_allocator_reset(*allocator);
++      }
+    }
+ 
+    return VK_SUCCESS;
+@@ -213,6 +232,7 @@ kk_TrimCommandPool(VkDevice device, VkCommandPool commandPool,
+ 
+    vk_command_pool_trim(&pool->vk, flags);
+    kk_cmd_pool_destroy_bos(pool);
++   kk_cmd_pool_release_mtl_objects(pool);
+ }
+ 
+ void
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_pool.h b/src/kosmickrisp/vulkan/kk_cmd_pool.h
+index 479e70e..fe6ebd5 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.h
+@@ -14,8 +14,9 @@
+ 
+ #include "util/u_dynarray.h"
+ 
+-#define KK_CMD_BO_SIZE     (1024 * 128)
+-#define KK_CMD_POOL_BO_MAX 32
++#define KK_CMD_BO_SIZE      (1024 * 128)
++#define KK_CMD_POOL_BO_MAX  8
++#define KK_CMD_POOL_MTL_MAX 2
+ 
+ /* Recyclable command buffer BO, used for both push buffers and upload */
+ struct kk_cmd_bo {
