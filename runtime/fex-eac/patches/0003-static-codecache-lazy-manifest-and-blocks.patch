@@ -1,0 +1,801 @@
+diff --git a/FEXCore/Source/Interface/Context/Context.h b/FEXCore/Source/Interface/Context/Context.h
+index 4daf228f6..c7a564486 100644
+--- a/FEXCore/Source/Interface/Context/Context.h
++++ b/FEXCore/Source/Interface/Context/Context.h
+@@ -90,6 +90,8 @@ public:
+   bool EnableLoadedSection(Core::InternalThreadState*, MappedCodeCacheFile&, const ExecutableFileSectionInfo&,
+                            size_t* InstalledBlocksOut = nullptr) override;
+ 
++  uintptr_t LookupAndInstallBlock(Core::InternalThreadState*, const StaticCodeCacheSection&, uint64_t GuestRIP) override;
++
+   void FinalizeCodePages(MappedCodeCacheFile&, std::span<std::byte> CodeRange) override;
+ 
+   /**
+diff --git a/FEXCore/Source/Interface/Core/CodeCache.cpp b/FEXCore/Source/Interface/Core/CodeCache.cpp
+index c775eaa78..a9d045a19 100644
+--- a/FEXCore/Source/Interface/Core/CodeCache.cpp
++++ b/FEXCore/Source/Interface/Core/CodeCache.cpp
+@@ -703,7 +703,10 @@ CodeCache::LoadCache(std::span<std::byte> CacheFile, const ExecutableFileInfo& F
+     return true;
+   };
+   uint64_t PreviousGuest = 0;
++  fextl::vector<MappedCodeCacheFile::SparseBlockIndexEntry> SparseBlockIndex;
++  SparseBlockIndex.reserve((header.NumBlocks + MappedCodeCacheFile::SPARSE_BLOCK_STRIDE - 1) / MappedCodeCacheFile::SPARSE_BLOCK_STRIDE);
+   for (uint32_t i = 0; i < header.NumBlocks; ++i) {
++    const uint64_t RecordOffset = Offset - sizeof(header);
+     if (!Consume(3 * sizeof(uint64_t))) return Corrupt();
+     uint64_t Guest, Host, NumGuestCodePages;
+     ::memcpy(&Guest, CacheFile.data() + Offset - 3 * sizeof(uint64_t), sizeof(Guest));
+@@ -711,6 +714,9 @@ CodeCache::LoadCache(std::span<std::byte> CacheFile, const ExecutableFileInfo& F
+     ::memcpy(&NumGuestCodePages, CacheFile.data() + Offset - sizeof(uint64_t), sizeof(NumGuestCodePages));
+     if ((i && Guest <= PreviousGuest) || Host >= header.CodeBufferSize ||
+         NumGuestCodePages > (CacheFile.size_bytes() - Offset) / sizeof(uint64_t)) return Corrupt();
++    if ((i % MappedCodeCacheFile::SPARSE_BLOCK_STRIDE) == 0) {
++      SparseBlockIndex.push_back({Guest, RecordOffset});
++    }
+     PreviousGuest = Guest;
+     if (!Consume(NumGuestCodePages * sizeof(uint64_t))) return Corrupt();
+   }
+@@ -799,7 +805,99 @@ CodeCache::LoadCache(std::span<std::byte> CacheFile, const ExecutableFileInfo& F
+   auto Storage = FEXCore::Allocator::aligned_alloc(alignof(MappedCodeCacheFile), sizeof(MappedCodeCacheFile));
+   return fextl::unique_ptr<MappedCodeCacheFile>(
+     new (Storage) MappedCodeCacheFile {this, CacheFile, CodeDataInFile, CodeBuffer, BlockListStart, header.NumBlocks, header.NumCodePages,
+-                                       std::move(PageRelocationRanges), fextl::vector<bool>(NumPages), FileStartVA});
++                                       std::move(PageRelocationRanges), fextl::vector<bool>(NumPages), std::move(SparseBlockIndex), FileStartVA});
++}
++
++uintptr_t CodeCache::LookupAndInstallBlock(Core::InternalThreadState* Thread, const StaticCodeCacheSection& Section, uint64_t GuestRIP) {
++  if (!Thread || !Section.Cache || GuestRIP < Section.FileStartVA || Section.Cache->NumBlocks == 0 ||
++      Section.Cache->SparseBlockIndex.empty()) {
++    return 0;
++  }
++
++  if (Section.IsPageDirty(GuestRIP) || CTX.SyscallHandler->IsSMCHotPage(GuestRIP)) {
++    return 0;
++  }
++
++  auto& Code = *Section.Cache;
++  const uint64_t FileStartVA = Section.FileStartVA;
++
++  const uint64_t TargetRVA = GuestRIP - FileStartVA;
++  if (TargetRVA < Code.SparseBlockIndex.front().GuestRVA) {
++    return 0;
++  }
++
++  auto SparseIt = std::upper_bound(Code.SparseBlockIndex.begin(), Code.SparseBlockIndex.end(), TargetRVA,
++                                   [](uint64_t Val, const MappedCodeCacheFile::SparseBlockIndexEntry& E) { return Val < E.GuestRVA; });
++  if (SparseIt == Code.SparseBlockIndex.begin()) {
++    return 0;
++  }
++  --SparseIt;
++
++  const size_t SparseIdx = static_cast<size_t>(SparseIt - Code.SparseBlockIndex.begin());
++  const uint32_t StartBlock = static_cast<uint32_t>(SparseIdx) * MappedCodeCacheFile::SPARSE_BLOCK_STRIDE;
++  const uint32_t EndBlock = std::min<uint32_t>(StartBlock + MappedCodeCacheFile::SPARSE_BLOCK_STRIDE, Code.NumBlocks);
++
++  const std::byte* Cursor = Code.BlockListInFile + SparseIt->FileOffset;
++  for (uint32_t i = StartBlock; i < EndBlock; ++i) {
++    uint64_t GuestRVA = 0;
++    uint64_t HostOffset = 0;
++    uint64_t NumGuestPages = 0;
++    ::memcpy(&GuestRVA, Cursor, sizeof(GuestRVA));
++    Cursor += sizeof(GuestRVA);
++    ::memcpy(&HostOffset, Cursor, sizeof(HostOffset));
++    Cursor += sizeof(HostOffset);
++    ::memcpy(&NumGuestPages, Cursor, sizeof(NumGuestPages));
++    Cursor += sizeof(NumGuestPages);
++
++    if (GuestRVA == TargetRVA) {
++      if (HostOffset >= Code.CodeBuffer.size_bytes()) {
++        return 0;
++      }
++      uint64_t StackPages[16];
++      fextl::vector<uint64_t> HeapPages;
++      uint64_t* PagesPtr = StackPages;
++      if (NumGuestPages > std::size(StackPages)) {
++        HeapPages.resize(NumGuestPages);
++        PagesPtr = HeapPages.data();
++      }
++      if (NumGuestPages) {
++        ::memcpy(PagesPtr, Cursor, NumGuestPages * sizeof(uint64_t));
++        for (uint64_t p = 0; p < NumGuestPages; ++p) {
++          PagesPtr[p] += FileStartVA;
++          if (Section.IsPageDirty(PagesPtr[p]) || CTX.SyscallHandler->IsSMCHotPage(PagesPtr[p])) {
++            return 0;
++          }
++        }
++      }
++
++      const uint64_t SingleEntryStorage[1] {GuestRIP};
++      const std::span<const uint64_t> SingleEntry {SingleEntryStorage};
++      for (uint64_t p = 0; p < NumGuestPages; ++p) {
++        const uint64_t CodePage = PagesPtr[p];
++        if (!Thread->LookupCache->HasBlockExecutableRange(CodePage)) {
++          CTX.SyscallHandler->MarkGuestExecutableRange(Thread, CodePage, FEXCore::Utils::FEX_PAGE_SIZE);
++        }
++        Thread->LookupCache->AddBlockExecutableRange(Thread, SingleEntry, CodePage, FEXCore::Utils::FEX_PAGE_SIZE);
++      }
++      for (uint64_t p = 0; p < NumGuestPages; ++p) {
++        if (Section.IsPageDirty(PagesPtr[p]) || CTX.SyscallHandler->IsSMCHotPage(PagesPtr[p])) {
++          return 0;
++        }
++      }
++
++      void* HostCode = &Code.CodeBuffer[HostOffset];
++      Thread->LookupCache->AddBlockMapping(Thread, GuestRIP, std::span<const uint64_t> {PagesPtr, NumGuestPages}, HostCode);
++      return reinterpret_cast<uintptr_t>(HostCode);
++    }
++
++    if (GuestRVA > TargetRVA) {
++      return 0;
++    }
++
++    Cursor += NumGuestPages * sizeof(uint64_t);
++  }
++
++  return 0;
+ }
+ 
+ bool CodeCache::EnableLoadedSection(Core::InternalThreadState* Thread, MappedCodeCacheFile& Code, const ExecutableFileSectionInfo& BinarySection,
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+index 92e88f3b4..5cc932f23 100644
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -360,7 +360,7 @@ void ContextImpl::SetFlagsFromCompactedEFLAGS(FEXCore::Core::InternalThreadState
+ }
+ 
+ bool ContextImpl::InitCore() {
+-  if (CodeCache.IsGeneratingCache || FEXCore::Config::Get_ENABLECODECACHINGWIP() || FEXCore::PEPoCStats::StaticCacheEnabled()) {
++  if (CodeCache.IsGeneratingCache || FEXCore::Config::Get_ENABLECODECACHINGWIP()) {
+     // Start with a larger code buffer to avoid resizes that would discard code
+     StartMaximalCodeBuffer();
+   }
+@@ -896,6 +896,15 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+     return HostCode;
+   }
+ 
++  if (!CodeCache.IsGeneratingCache && MaxInst == 0) {
++    if (auto StaticSec = SyscallHandler->LookupStaticCodeCacheSection(Thread, GuestRIP)) {
++      if (auto HostCode = CodeCache.LookupAndInstallBlock(Thread, *StaticSec, GuestRIP)) {
++        if (StatsEnabled) FEXCore::PEPoCStats::RecordHit(GuestRIP);
++        return HostCode;
++      }
++    }
++  }
++
+   Thread->FrontendDecoder->SetupDecodeInstructionsAtEntry(Thread, GuestRIP, MaxInst);
+ 
+   if (DiskCache.IsLazyInitPending() && !CodeCache.IsGeneratingCache) [[unlikely]] {
+diff --git a/FEXCore/include/FEXCore/Core/CodeCache.h b/FEXCore/include/FEXCore/Core/CodeCache.h
+index c2d7da592..dad4c4e3a 100644
+--- a/FEXCore/include/FEXCore/Core/CodeCache.h
++++ b/FEXCore/include/FEXCore/Core/CodeCache.h
+@@ -210,6 +210,12 @@ struct MappedCodeCacheFile {
+     uint32_t Length; // Number of relocations
+   };
+ 
++  struct SparseBlockIndexEntry {
++    uint64_t GuestRVA;
++    uint64_t FileOffset; // Byte offset from BlockListInFile
++  };
++  static constexpr uint32_t SPARSE_BLOCK_STRIDE = 64;
++
+   // List of relocation ranges in the mapped cache file, grouped by the code page they apply to.
+   // This vector is indexed by the relative page offset from the start of the ARM64 code data.
+   //
+@@ -218,6 +224,7 @@ struct MappedCodeCacheFile {
+   // - these 0x20 bytes of relocation data will patch data at CodeBuffer[0x1000..0x2000]
+   fextl::vector<PageRelocationRange> PageRelocationRanges;
+   fextl::vector<bool> LoadedPages;
++  fextl::vector<SparseBlockIndexEntry> SparseBlockIndex;
+ 
+   uint64_t GuestBase {}; // Guest base address for relocation application
+   std::mutex FinalizationMutex;
+@@ -266,6 +273,32 @@ public:
+   virtual bool EnableLoadedSection(Core::InternalThreadState*, MappedCodeCacheFile&, const ExecutableFileSectionInfo&,
+                                    size_t* InstalledBlocksOut = nullptr) = 0;
+ 
++  struct StaticCodeCacheSection {
++    MappedCodeCacheFile* Cache;
++    uint64_t FileStartVA;
++    uintptr_t DirtyBasePage;
++    size_t DirtyNumPages;
++    const std::atomic<uint64_t>* DirtyPages;
++
++    bool IsPageDirty(uint64_t GuestVA) const {
++      if (!DirtyPages || DirtyNumPages == 0) {
++        return false;
++      }
++      const uint64_t Page = GuestVA >> 12;
++      if (Page < DirtyBasePage || Page - DirtyBasePage >= DirtyNumPages) {
++        return true;
++      }
++      const size_t Idx = static_cast<size_t>(Page - DirtyBasePage);
++      return (DirtyPages[Idx >> 6].load(std::memory_order_acquire) & (1ULL << (Idx & 63))) != 0;
++    }
++  };
++
++  /**
++   * Lazily looks up a single precompiled block in a mapped static code cache and registers it in LookupCache.
++   * Returns host code address on hit, or 0 on miss (including if any page in the block has been invalidated/SMC-hot).
++   */
++  virtual uintptr_t LookupAndInstallBlock(Core::InternalThreadState*, const StaticCodeCacheSection&, uint64_t GuestRIP) = 0;
++
+   /**
+    * Extend the given code range so that it can be safely finalized.
+    *
+diff --git a/FEXCore/include/FEXCore/Core/PEPoCStats.h b/FEXCore/include/FEXCore/Core/PEPoCStats.h
+index f5d8daa60..0e6577780 100644
+--- a/FEXCore/include/FEXCore/Core/PEPoCStats.h
++++ b/FEXCore/include/FEXCore/Core/PEPoCStats.h
+@@ -55,6 +55,7 @@ inline Registry& Get() {
+ static bool PECacheEnabled() { const char* P = std::getenv("FEX_POC_PE_CODECACHE"); return P && std::string_view(P) == "1"; }
+ inline bool StaticCacheEnabled() {
+   const char* P = std::getenv("FEX_STATIC_CODECACHE");
++  if (P && std::string_view(P) == "0") return false;
+   return FEXCore::Config::Get_STATICCODECACHE() || (P && std::string_view(P) == "1") || PECacheEnabled();
+ }
+ inline bool Enabled() { return !Get().Path.empty(); }
+diff --git a/FEXCore/include/FEXCore/HLE/SyscallHandler.h b/FEXCore/include/FEXCore/HLE/SyscallHandler.h
+index bf0cf6d6f..72d9a1c59 100644
+--- a/FEXCore/include/FEXCore/HLE/SyscallHandler.h
++++ b/FEXCore/include/FEXCore/HLE/SyscallHandler.h
+@@ -47,8 +47,14 @@ public:
+   virtual void MarkOvercommitRange(uint64_t Start, uint64_t Length) {}
+   virtual void UnmarkOvercommitRange(uint64_t Start, uint64_t Length) {}
+   virtual ExecutableRangeInfo QueryGuestExecutableRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Address) = 0;
++
+   virtual std::optional<ExecutableFileSectionInfo> LookupExecutableFileSection(Core::InternalThreadState* Thread, uint64_t GuestAddr) = 0;
+ 
++  virtual std::optional<AbstractCodeCache::StaticCodeCacheSection>
++  LookupStaticCodeCacheSection(Core::InternalThreadState* Thread, uint64_t GuestAddr) {
++    return std::nullopt;
++  }
++
+   virtual void PreCompile() {}
+ 
+   virtual SourcecodeResolver* GetSourcecodeResolver() {
+diff --git a/Source/Common/PECodeCacheUtils.cpp b/Source/Common/PECodeCacheUtils.cpp
+index 03b8193e1..6e640d502 100644
+--- a/Source/Common/PECodeCacheUtils.cpp
++++ b/Source/Common/PECodeCacheUtils.cpp
+@@ -106,6 +106,61 @@ bool ReadELFManifest(const std::string& Path, ELFManifest& Out) {
+   return true;
+ }
+ 
++bool ReadELFManifestHeader(const std::string& Path, ELFManifestHeader& Out) {
++  std::ifstream In(Path, std::ios::binary | std::ios::ate);
++  if (!In) return false;
++  const auto FileSizeSigned = In.tellg();
++  if (FileSizeSigned < 0 || FileSizeSigned > 64 * 1024 * 1024) return false;
++  const size_t FileSize = static_cast<size_t>(FileSizeSigned);
++  constexpr uint8_t Magic[] {'F','E','X','E','L','F','1',0};
++  constexpr size_t FixedSize = sizeof(Magic) + 8 + 8 + 8 + 2 + 8 + 4 + 4 + 4;
++  if (FileSize < FixedSize) return false;
++  uint8_t Fixed[FixedSize];
++  In.seekg(0);
++  if (!In.read(reinterpret_cast<char*>(Fixed), FixedSize)) return false;
++  if (std::memcmp(Fixed, Magic, sizeof(Magic))) return false;
++  size_t Pos = sizeof(Magic);
++  auto ReadFixedLE = [&]<typename T>(T& Value) {
++    Value = 0;
++    for (size_t I = 0; I < sizeof(T); ++I) Value |= T(Fixed[Pos++]) << (I * 8);
++  };
++  ELFManifestHeader H;
++  uint32_t NameSize {}, SegmentCount {}, RelocationCount {};
++  ReadFixedLE(H.FileId); ReadFixedLE(H.TotalSpan); ReadFixedLE(H.Fingerprint); ReadFixedLE(H.Type); ReadFixedLE(H.MinVAddr);
++  ReadFixedLE(NameSize); ReadFixedLE(SegmentCount); ReadFixedLE(RelocationCount);
++  if ((H.Type != 2 && H.Type != 3) || !H.TotalSpan || H.TotalSpan > 512U * 1024 * 1024 ||
++      H.MinVAddr > UINT64_MAX - H.TotalSpan || !NameSize || NameSize > 255 || !SegmentCount || SegmentCount > 65535 ||
++      RelocationCount > H.TotalSpan / 4 || !Fits(FixedSize, NameSize, FileSize)) return false;
++  const uint64_t SegBytes = uint64_t(SegmentCount) * 20;
++  const uint64_t RelBytes = uint64_t(RelocationCount) * 8;
++  if (FileSize - FixedSize - NameSize != SegBytes + RelBytes) return false;
++  std::vector<uint8_t> Tail(NameSize + static_cast<size_t>(SegBytes));
++  if (!In.read(reinterpret_cast<char*>(Tail.data()), Tail.size())) return false;
++  H.Name.assign(reinterpret_cast<const char*>(Tail.data()), NameSize);
++  if (H.Name.find_first_of("/\\\\ \t\n\r") != std::string::npos || H.Name.find('\0') != std::string::npos) return false;
++  size_t TPos = NameSize;
++  auto ReadTailLE = [&]<typename T>(T& Value) {
++    Value = 0;
++    for (size_t I = 0; I < sizeof(T); ++I) Value |= T(Tail[TPos++]) << (I * 8);
++  };
++  H.Segments.reserve(SegmentCount);
++  for (uint32_t I = 0; I < SegmentCount; ++I) {
++    ELFSegment S;
++    ReadTailLE(S.RVA); ReadTailLE(S.FileSize); ReadTailLE(S.MemSize); ReadTailLE(S.CanonicalHash);
++    if (!S.MemSize || S.FileSize > S.MemSize || !Fits(S.RVA, S.MemSize, H.TotalSpan)) return false;
++    for (const auto& Previous : H.Segments) {
++      if (S.RVA < uint64_t(Previous.RVA) + Previous.MemSize && Previous.RVA < uint64_t(S.RVA) + S.MemSize) return false;
++    }
++    H.Segments.push_back(S);
++  }
++  ELFManifest IdCheck;
++  IdCheck.Name = H.Name; IdCheck.Type = H.Type; IdCheck.MinVAddr = H.MinVAddr; IdCheck.TotalSpan = H.TotalSpan; IdCheck.Segments = H.Segments;
++  if (ELFFileId(IdCheck) != H.FileId) return false;
++  H.Path = Path;
++  Out = std::move(H);
++  return true;
++}
++
+ std::string GitHashHex() {
+   constexpr char Hex[] = "0123456789abcdef";
+   std::string Result;
+@@ -269,4 +324,37 @@ bool ReadManifest(const std::string& Path, Image& Result, std::string& Error) {
+   std::string Extra; if (In >> Extra || FileId(Img) != Img.FileId) return Fail();
+   Result = std::move(Img); return true;
+ }
++
++bool ReadManifestHeader(const std::string& Path, PEManifestHeader& Out) {
++  std::ifstream In(Path);
++  PEManifestHeader H;
++  std::string Magic;
++  size_t N = 0, M = 0;
++  if (!(In >> Magic) || Magic != "FEXPE3" ||
++      !(In >> H.Fingerprint >> H.FileId >> H.Name >> H.PreferredBase >> H.SizeOfImage >> H.TimeDateStamp >> H.Checksum >> H.SectionAlignment >> H.FileAlignment
++           >> H.Config.Multiblock >> H.Config.TSOEnabled >> H.Config.X87ReducedPrecision >> H.Config.SMCChecks >> H.Config.MaxInst >> N >> M) ||
++      H.Name.empty() || H.Name.find_first_of("/\\") != std::string::npos || !H.SectionAlignment || !H.FileAlignment ||
++      !H.SizeOfImage || H.SizeOfImage > 512U * 1024 * 1024 || N > 96 || M > H.SizeOfImage / 4) {
++    return false;
++  }
++  H.Sections.reserve(N);
++  for (size_t I = 0; I < N; ++I) {
++    Section S;
++    if (!(In >> S.RVA >> S.Size >> S.Characteristics >> S.CanonicalHash) || !S.Executable() || !S.Size || !Fits(S.RVA, S.Size, H.SizeOfImage)) {
++      return false;
++    }
++    for (const auto& Prev : H.Sections) {
++      if (S.RVA < uint64_t(Prev.RVA) + Prev.Size && Prev.RVA < uint64_t(S.RVA) + S.Size) return false;
++    }
++    H.Sections.push_back(S);
++  }
++  Image IdCheck;
++  IdCheck.Name = H.Name; IdCheck.PreferredBase = H.PreferredBase; IdCheck.SizeOfImage = H.SizeOfImage;
++  IdCheck.TimeDateStamp = H.TimeDateStamp; IdCheck.Checksum = H.Checksum; IdCheck.FileAlignment = H.FileAlignment;
++  IdCheck.Sections = H.Sections;
++  if (FileId(IdCheck) != H.FileId) return false;
++  H.Path = Path;
++  Out = std::move(H);
++  return true;
++}
+ }
+diff --git a/Source/Common/PECodeCacheUtils.h b/Source/Common/PECodeCacheUtils.h
+index e40c19b7d..464596424 100644
+--- a/Source/Common/PECodeCacheUtils.h
++++ b/Source/Common/PECodeCacheUtils.h
+@@ -33,6 +33,15 @@ struct Image {
+   std::vector<uint8_t> Bytes; // Materialized at PreferredBase, never executable.
+ };
+ 
++struct PEManifestHeader {
++  uint64_t FileId {}, PreferredBase {}, Fingerprint {};
++  uint32_t SizeOfImage {}, TimeDateStamp {}, Checksum {}, SectionAlignment {}, FileAlignment {};
++  std::string Name;
++  std::string Path;
++  LegacyFingerprint Config;
++  std::vector<Section> Sections;
++};
++
+ struct ELFSegment { uint32_t RVA {}, FileSize {}, MemSize {}; uint64_t CanonicalHash {}; };
+ struct ELFManifest {
+   uint64_t FileId {}, Fingerprint {}, TotalSpan {};
+@@ -42,13 +51,23 @@ struct ELFManifest {
+   std::vector<ELFSegment> Segments;
+   std::vector<Relocation> Relocations;
+ };
++struct ELFManifestHeader {
++  uint64_t FileId {}, Fingerprint {}, TotalSpan {};
++  uint16_t Type {};
++  uint64_t MinVAddr {};
++  std::string Name;
++  std::string Path;
++  std::vector<ELFSegment> Segments;
++};
+ uint64_t ELFHash(std::span<const uint8_t> Bytes);
+ uint64_t ELFFileId(const ELFManifest& Manifest);
+ bool WriteELFManifest(const std::string& Path, const ELFManifest& Manifest);
+ bool ReadELFManifest(const std::string& Path, ELFManifest& Out);
++bool ReadELFManifestHeader(const std::string& Path, ELFManifestHeader& Out);
+ 
+ bool Parse(std::span<const uint8_t> File, const std::string& Filename, Image& Result, std::string& Error);
+ bool VerifyRuntimePESectionBytes(const Image& Manifest, const Section& Sec, std::span<const uint8_t> Bytes, uint64_t RuntimeBase);
+ bool WriteManifest(const std::string& Path, const Image& Manifest);
+ bool ReadManifest(const std::string& Path, Image& Manifest, std::string& Error);
++bool ReadManifestHeader(const std::string& Path, PEManifestHeader& Out);
+ }
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
+index 09a41c3ba..74f4135e2 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
+@@ -259,7 +259,10 @@ public:
+   void TrackMprotect(FEXCore::Core::InternalThreadState* Thread, void* addr, size_t len, int prot);
+   void TrackMadvise(FEXCore::Core::InternalThreadState* Thread, uintptr_t Base, uintptr_t Size, int advice);
+ 
++  static void MarkStaticCodeCachePagesDirty(uint64_t Base, uint64_t Length);
++
+   void InvalidateCodeRangeIfNecessary(FEXCore::Core::InternalThreadState* Thread, uint64_t Base, uint64_t Length, bool CheckPendingVMAResources) {
++    MarkStaticCodeCachePagesDirty(Base, Length);
+     if (SMCChecks != FEXCore::Config::CONFIG_SMC_NONE) {
+       TM.InvalidateGuestCodeRange(Thread, Base, Length);
+     }
+@@ -271,6 +274,13 @@ public:
+ 
+   void InvalidateCodeRangeIfNecessaryOnRemap(FEXCore::Core::InternalThreadState* Thread, uint64_t OldAddress, uint64_t NewAddress,
+                                              size_t OldSize, size_t NewSize) {
++    if (OldAddress != NewAddress) {
++      if (OldSize != 0) {
++        MarkStaticCodeCachePagesDirty(OldAddress, OldSize);
++      }
++    } else if (OldSize > NewSize) {
++      MarkStaticCodeCachePagesDirty(OldAddress + NewSize, OldSize - NewSize);
++    }
+     if (SMCChecks != FEXCore::Config::CONFIG_SMC_NONE) {
+       if (OldAddress != NewAddress) {
+         if (OldSize != 0) {
+@@ -305,6 +315,8 @@ public:
+   void InvalidateGuestCodeRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) override;
+   std::optional<FEXCore::ExecutableFileSectionInfo>
+   LookupExecutableFileSection(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestAddr) final override;
++  std::optional<FEXCore::AbstractCodeCache::StaticCodeCacheSection>
++  LookupStaticCodeCacheSection(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestAddr) final override;
+ 
+   void TriggerGuestLibWrapperCodeCacheLoad(FEXCore::Core::InternalThreadState&, uint64_t AnyAddr);
+   int OpenCodeMapFile() override;
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+index c7d25809b..5bae3a571 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+@@ -93,6 +93,7 @@ void SyscallHandler::InvalidateWrittenCodePage(FEXCore::Core::InternalThreadStat
+       if (VMA->Offset <= Offset && (VMA->Offset + VMA->Length) > Offset) {
+         auto FaultBaseMirrored = Offset - VMA->Offset + VMA->Base;
+ 
++        MarkStaticCodeCachePagesDirty(FaultBaseMirrored, FEXCore::Utils::FEX_PAGE_SIZE);
+         if (VMA->Prot.Writable) {
+           _SyscallHandler->TM.InvalidateGuestCodeRange(Thread, FaultBaseMirrored, FEXCore::Utils::FEX_PAGE_SIZE, UnprotectRegionCallback);
+         } else {
+@@ -105,6 +106,7 @@ void SyscallHandler::InvalidateWrittenCodePage(FEXCore::Core::InternalThreadStat
+       }
+     } while ((VMA = VMA->ResourceNextVMA));
+   } else {
++    MarkStaticCodeCachePagesDirty(FaultBase, FEXCore::Utils::FEX_PAGE_SIZE);
+     _SyscallHandler->TM.InvalidateGuestCodeRange(Thread, FaultBase, FEXCore::Utils::FEX_PAGE_SIZE, UnprotectRegionCallback);
+     _SyscallHandler->SMCHotPages.RecordFault(FaultBase, _SyscallHandler->SMCHotPageFaults());
+   }
+@@ -225,6 +227,7 @@ void SyscallHandler::PrepareGuestBufferForKernelWrite(FEXCore::Core::InternalThr
+       }
+     } else {
+       // One invalidation for the whole range; pages without code (and hot pages, already writable) just stay writable.
++      MarkStaticCodeCachePagesDirty(From, To - From);
+       TM.InvalidateGuestCodeRange(Thread, From, To - From, [](uintptr_t Start, uintptr_t Length) {
+         auto rv = mprotect(reinterpret_cast<void*>(Start), Length, PROT_READ | PROT_WRITE);
+         LogMan::Throw::AFmt(rv == 0, "mprotect({}, {}) failed", Start, Length);
+@@ -322,6 +325,8 @@ static FEXCore::ExecutableFileSectionInfo BuildSectionInfo(const VMATracking::Ma
+ 
+ static std::optional<FEXCore::ExecutableFileSectionInfo> LookupPEExecutableFileSection(uint64_t GuestAddr);
+ static std::optional<FEXCore::ExecutableFileSectionInfo> LookupELFExecutableFileSection(uint64_t GuestAddr);
++static std::optional<FEXCore::AbstractCodeCache::StaticCodeCacheSection> LookupPEStaticCodeCacheSection(uint64_t GuestAddr);
++static std::optional<FEXCore::AbstractCodeCache::StaticCodeCacheSection> LookupELFStaticCodeCacheSection(uint64_t GuestAddr);
+ 
+ std::optional<FEXCore::ExecutableFileSectionInfo>
+ SyscallHandler::LookupExecutableFileSection(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestAddr) {
+@@ -337,6 +342,14 @@ SyscallHandler::LookupExecutableFileSection(FEXCore::Core::InternalThreadState*
+   return BuildSectionInfo(*Entry.Resource, MappingBaseAddr, Entry.Length);
+ }
+ 
++std::optional<FEXCore::AbstractCodeCache::StaticCodeCacheSection>
++SyscallHandler::LookupStaticCodeCacheSection(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestAddr) {
++  if (SMCHotPages.IsHot(GuestAddr)) return std::nullopt;
++  if (auto Section = LookupPEStaticCodeCacheSection(GuestAddr)) return Section;
++  if (auto Section = LookupELFStaticCodeCacheSection(GuestAddr)) return Section;
++  return std::nullopt;
++}
++
+ FEXCore::HLE::ExecutableRangeInfo SyscallHandler::QueryGuestExecutableRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Address) {
+   auto lk = FEXCore::GuardSignalDeferringSection<std::shared_lock>(VMATracking.Mutex, Thread);
+   auto ThreadObject = FEX::HLE::ThreadManager::GetStateObjectFromFEXCoreThread(Thread);
+@@ -426,21 +439,66 @@ LoadCodeCache(FEXCore::Core::InternalThreadState& Thread, VMATracking::VMATracki
+ struct StaticSectionNode {
+   uintptr_t FileStartVA, BeginVA, EndVA;
+   const FEXCore::ExecutableFileInfo* FileInfo;
++  FEXCore::MappedCodeCacheFile* Cache;
+   std::atomic<bool>* EntryActive;
++  uintptr_t DirtyBasePage;
++  size_t DirtyNumPages;
++  std::atomic<uint64_t>* DirtyPages;
+   StaticSectionNode* Next;
+ };
+ static std::atomic<StaticSectionNode*> PESections {};
+ static std::atomic<StaticSectionNode*> ELFSections {};
+ static_assert(std::atomic<StaticSectionNode*>::is_always_lock_free);
+ static_assert(std::atomic<bool>::is_always_lock_free);
++static_assert(std::atomic<uint64_t>::is_always_lock_free);
+ 
+ static void RegisterStaticSection(std::atomic<StaticSectionNode*>& Sections, uintptr_t FileStartVA, uintptr_t BeginVA,
+-                                  uintptr_t EndVA, const FEXCore::ExecutableFileInfo* FileInfo, std::atomic<bool>* Active) {
+-  auto* Node = new StaticSectionNode {FileStartVA, BeginVA, EndVA, FileInfo, Active, nullptr};
++                                  uintptr_t EndVA, const FEXCore::ExecutableFileInfo* FileInfo, FEXCore::MappedCodeCacheFile* Cache,
++                                  std::atomic<bool>* Active) {
++  const uintptr_t BasePage = BeginVA >> 12;
++  const uintptr_t EndPage = (EndVA > BeginVA) ? (((EndVA - 1) >> 12) + 1) : BasePage;
++  const size_t NumPages = static_cast<size_t>(EndPage - BasePage);
++  std::atomic<uint64_t>* DirtyPages = nullptr;
++  if (Cache && NumPages > 0) {
++    const size_t NumWords = (NumPages + 63) / 64;
++    DirtyPages = new std::atomic<uint64_t>[NumWords];
++    for (size_t i = 0; i < NumWords; ++i) {
++      DirtyPages[i].store(0, std::memory_order_relaxed);
++    }
++  }
++  auto* Node = new StaticSectionNode {FileStartVA, BeginVA, EndVA, FileInfo, Cache, Active, BasePage, NumPages, DirtyPages, nullptr};
+   Node->Next = Sections.load(std::memory_order_relaxed);
+   while (!Sections.compare_exchange_weak(Node->Next, Node, std::memory_order_release, std::memory_order_relaxed)) {}
+ }
+ 
++static void MarkStaticPagesDirtyInList(std::atomic<StaticSectionNode*>& Sections, uint64_t Start, uint64_t Length) {
++  if (Length == 0) return;
++  const uint64_t Last = (Length - 1 > UINT64_MAX - Start) ? UINT64_MAX : (Start + Length - 1);
++  const uint64_t FirstPage = Start >> 12;
++  const uint64_t LastPage = Last >> 12;
++  for (auto* Node = Sections.load(std::memory_order_acquire); Node; Node = Node->Next) {
++    if (!Node->DirtyPages || !Node->DirtyNumPages || !Node->EntryActive->load(std::memory_order_acquire)) {
++      continue;
++    }
++    const uint64_t NodeFirst = Node->DirtyBasePage;
++    const uint64_t NodeLast = NodeFirst + Node->DirtyNumPages - 1;
++    if (LastPage < NodeFirst || FirstPage > NodeLast) {
++      continue;
++    }
++    const uint64_t ClampedFirst = std::max(FirstPage, NodeFirst);
++    const uint64_t ClampedLast = std::min(LastPage, NodeLast);
++    for (uint64_t P = ClampedFirst; P <= ClampedLast; ++P) {
++      const size_t Idx = static_cast<size_t>(P - NodeFirst);
++      Node->DirtyPages[Idx >> 6].fetch_or(1ULL << (Idx & 63), std::memory_order_release);
++    }
++  }
++}
++
++void SyscallHandler::MarkStaticCodeCachePagesDirty(uint64_t Base, uint64_t Length) {
++  MarkStaticPagesDirtyInList(PESections, Base, Length);
++  MarkStaticPagesDirtyInList(ELFSections, Base, Length);
++}
++
+ static std::optional<FEXCore::ExecutableFileSectionInfo> LookupStaticSection(std::atomic<StaticSectionNode*>& Sections,
+                                                                               uint64_t GuestAddr) {
+   for (auto* Node = Sections.load(std::memory_order_acquire); Node; Node = Node->Next) {
+@@ -451,6 +509,22 @@ static std::optional<FEXCore::ExecutableFileSectionInfo> LookupStaticSection(std
+   return std::nullopt;
+ }
+ 
++static std::optional<FEXCore::AbstractCodeCache::StaticCodeCacheSection>
++LookupStaticCodeCache(std::atomic<StaticSectionNode*>& Sections, uint64_t GuestAddr) {
++  for (auto* Node = Sections.load(std::memory_order_acquire); Node; Node = Node->Next) {
++    if (GuestAddr >= Node->BeginVA && GuestAddr < Node->EndVA && Node->Cache && Node->EntryActive->load(std::memory_order_acquire)) {
++      FEXCore::AbstractCodeCache::StaticCodeCacheSection Sec {
++        Node->Cache, Node->FileStartVA, Node->DirtyBasePage, Node->DirtyNumPages, Node->DirtyPages,
++      };
++      if (Sec.IsPageDirty(GuestAddr)) {
++        return std::nullopt;
++      }
++      return Sec;
++    }
++  }
++  return std::nullopt;
++}
++
+ struct PERuntimeEntry {
+   uintptr_t Base;
+   uint64_t Size;
+@@ -471,6 +545,15 @@ static std::optional<FEXCore::ExecutableFileSectionInfo> LookupPEExecutableFileS
+   return LookupStaticSection(PESections, GuestAddr);
+ }
+ 
++static std::optional<FEXCore::AbstractCodeCache::StaticCodeCacheSection> LookupPEStaticCodeCacheSection(uint64_t GuestAddr) {
++  return LookupStaticCodeCache(PESections, GuestAddr);
++}
++
++static bool StaticCodeCacheWantsEager() {
++  const char* StaticEager = std::getenv("FEX_STATIC_CODECACHE_EAGER");
++  return (StaticEager && std::string_view(StaticEager) == "1") || FEXCore::Config::Get_ENABLECODECACHEVALIDATION();
++}
++
+ static std::vector<std::string> StaticCacheRoots() {
+   std::vector<std::string> Roots;
+   if (const char* Dirs = std::getenv("FEX_STATIC_CODECACHE_DIRS")) {
+@@ -524,37 +607,39 @@ static void LoadPESections(FEXCore::Core::InternalThreadState* Thread, VMATracki
+   if (!(FEXCore::PEPoCStats::StaticCacheEnabled() || FEXCore::Config::Get_ENABLECODECACHINGWIP())) return;
+   std::unique_lock ManifestLock(_SyscallHandler->StaticCodeCacheMutex);
+   static const auto Manifests = [] {
+-    std::vector<std::pair<std::string, FEX::PECodeCache::Image>> Result;
++    std::vector<std::pair<std::string, FEX::PECodeCache::PEManifestHeader>> Result;
+     for (const auto& Root : StaticCacheRoots()) {
+       std::error_code Error;
+       auto Dir = std::filesystem::path(Root) / "pe-manifest";
+       for (std::filesystem::directory_iterator It(Dir, Error), End; !Error && It != End; It.increment(Error)) {
+         if (It->path().extension() != ".manifest") continue;
+-        FEX::PECodeCache::Image Image;
+-        std::string Reason;
+-        if (FEX::PECodeCache::ReadManifest(It->path().string(), Image, Reason)) Result.emplace_back(Root, std::move(Image));
++        FEX::PECodeCache::PEManifestHeader Header;
++        if (FEX::PECodeCache::ReadManifestHeader(It->path().string(), Header)) Result.emplace_back(Root, std::move(Header));
+       }
+     }
+     return Result;
+   }();
+   ManifestLock.unlock();
+   const uint64_t RuntimeFingerprint = FEX::PECodeCache::ComputeCodegenFingerprint(Thread->CTX->GetHostFeatures());
+-  for (const auto& [Root, Manifest] : Manifests) {
+-    if (Manifest.TimeDateStamp != Timestamp || Manifest.SizeOfImage != Entry->Size || Manifest.Checksum != Checksum ||
+-        Manifest.FileAlignment != FileAlignment || Manifest.Fingerprint != RuntimeFingerprint ||
+-        Manifest.Config.Multiblock != uint64_t(FEXCore::Config::Get_MULTIBLOCK()) ||
+-        Manifest.Config.TSOEnabled != uint64_t(FEXCore::Config::Get_TSOENABLED()) ||
+-        Manifest.Config.X87ReducedPrecision != uint64_t(FEXCore::Config::Get_X87REDUCEDPRECISION()) ||
+-        Manifest.Config.SMCChecks != uint64_t(FEXCore::Config::Get_SMCCHECKS()) ||
+-        Manifest.Config.MaxInst != uint64_t(FEXCore::Config::Get_MAXINST())) continue;
+-    for (const auto& Sec : Manifest.Sections) {
++  const bool WantsEager = StaticCodeCacheWantsEager();
++  const bool NeedRelocs = FEXCore::Config::Get_ENABLECODECACHEVALIDATION();
++  for (const auto& [Root, Header] : Manifests) {
++    if (Header.TimeDateStamp != Timestamp || Header.SizeOfImage != Entry->Size || Header.Checksum != Checksum ||
++        Header.FileAlignment != FileAlignment || Header.Fingerprint != RuntimeFingerprint ||
++        Header.Config.Multiblock != uint64_t(FEXCore::Config::Get_MULTIBLOCK()) ||
++        Header.Config.TSOEnabled != uint64_t(FEXCore::Config::Get_TSOENABLED()) ||
++        Header.Config.X87ReducedPrecision != uint64_t(FEXCore::Config::Get_X87REDUCEDPRECISION()) ||
++        Header.Config.SMCChecks != uint64_t(FEXCore::Config::Get_SMCCHECKS()) ||
++        Header.Config.MaxInst != uint64_t(FEXCore::Config::Get_MAXINST())) continue;
++    std::optional<FEX::PECodeCache::Image> FullManifest;
++    for (const auto& Sec : Header.Sections) {
+       const auto Start = Entry->Base + Sec.RVA;
+       if (!Sec.Executable() || Start >= Addr + Length || Addr >= Start + Sec.Size) continue;
+       uint64_t Generation;
+       {
+         std::lock_guard Lock(_SyscallHandler->StaticCodeCacheMutex);
+         if (!Entry->Active) return;
+-        if (Entry->Cache && Entry->FileInfo->FileId != Manifest.FileId) continue;
++        if (Entry->Cache && Entry->FileInfo->FileId != Header.FileId) continue;
+         if (std::find(Entry->Enabled.begin(), Entry->Enabled.end(), Sec.RVA) != Entry->Enabled.end()) continue;
+         Generation = Entry->Generation;
+       }
+@@ -572,27 +657,31 @@ static void LoadPESections(FEXCore::Core::InternalThreadState* Thread, VMATracki
+         }
+         if (Current != End || !FEXCore::Utils::FaultSafeRead::Copy(Bytes.data(), reinterpret_cast<const void*>(Start), Sec.Size)) continue;
+       }
+-      if (!FEX::PECodeCache::VerifyRuntimePESectionBytes(Manifest, Sec, Bytes, Entry->Base)) continue;
+-      auto Backing = GetStaticBackingFile(Root, Manifest.FileId, Manifest.Name);
++      if (!FullManifest) {
++        FEX::PECodeCache::Image Loaded;
++        std::string Reason;
++        if (!FEX::PECodeCache::ReadManifest(Header.Path, Loaded, Reason)) break;
++        FullManifest = std::move(Loaded);
++      }
++      if (!FEX::PECodeCache::VerifyRuntimePESectionBytes(*FullManifest, Sec, Bytes, Entry->Base)) continue;
++      auto Backing = GetStaticBackingFile(Root, Header.FileId, Header.Name);
+       if (!Backing) continue;
+       std::lock_guard Lock(_SyscallHandler->StaticCodeCacheMutex);
+       if (!Entry->Active || Entry->Generation != Generation) continue;
+-      if (Entry->Cache && Entry->FileInfo->FileId != Manifest.FileId) continue;
++      if (Entry->Cache && Entry->FileInfo->FileId != Header.FileId) continue;
+       if (std::find(Entry->Enabled.begin(), Entry->Enabled.end(), Sec.RVA) != Entry->Enabled.end()) continue;
+       if (!Entry->Cache) {
+         auto Info = std::make_unique<FEXCore::ExecutableFileInfo>();
+-        Info->FileId = Manifest.FileId;
+-        Info->Filename = Manifest.Name.c_str();
+-        Info->MappedSize = Manifest.SizeOfImage;
+-        for (const auto& Rel : Manifest.Relocations) Info->Relocations[Rel.RVA] = Rel.Type;
++        Info->FileId = Header.FileId;
++        Info->Filename = Header.Name.c_str();
++        Info->MappedSize = Header.SizeOfImage;
++        if (NeedRelocs) {
++          for (const auto& Rel : FullManifest->Relocations) Info->Relocations[Rel.RVA] = Rel.Type;
++        }
+         auto Cache = Thread->CTX->GetCodeCache().LoadCache(std::span {Backing->Data, Backing->Size}, *Info, Entry->Base);
+         if (!Cache) continue;
+         Entry->FileInfo = std::move(Info);
+         Entry->Cache = std::move(Cache);
+-        for (const auto& [RVA, Size] : Entry->ExecutableSections) {
+-          RegisterStaticSection(PESections, Entry->Base, Entry->Base + RVA, Entry->Base + RVA + Size,
+-                                Entry->FileInfo.get(), &Entry->Active);
+-        }
+         {
+           auto VMALock = FEXCore::GuardSignalDeferringSection(Tracking.Mutex, Thread);
+           Thread->CTX->GetCodeCache().RegisterMappedCodeBuffer(*Entry->Cache);
+@@ -600,13 +689,18 @@ static void LoadPESections(FEXCore::Core::InternalThreadState* Thread, VMATracki
+         }
+       }
+       size_t InstalledBlocks = 0;
+-      Thread->CTX->GetCodeCache().EnableLoadedSection(Thread, *Entry->Cache,
+-        FEXCore::ExecutableFileSectionInfo {*Entry->FileInfo, Entry->Base, Start, Start + Sec.Size}, &InstalledBlocks);
++      if (WantsEager) {
++        Thread->CTX->GetCodeCache().EnableLoadedSection(Thread, *Entry->Cache,
++          FEXCore::ExecutableFileSectionInfo {*Entry->FileInfo, Entry->Base, Start, Start + Sec.Size}, &InstalledBlocks);
++      }
+       Entry->Enabled.push_back(Sec.RVA);
++      const auto AlignedEnd = Entry->Base + FEXCore::AlignUp(uint64_t(Sec.RVA) + Sec.Size, FEXCore::Utils::FEX_PAGE_SIZE);
++      RegisterStaticSection(PESections, Entry->Base, Start, AlignedEnd, Entry->FileInfo.get(), WantsEager ? nullptr : Entry->Cache.get(),
++                            &Entry->Active);
+       if (Entry->Stats) {
+         std::lock_guard StatsLock(FEXCore::PEPoCStats::Get().Mutex);
+-        Entry->Stats->Name = Manifest.Name;
+-        Entry->Stats->FileId = Manifest.FileId;
++        Entry->Stats->Name = Header.Name;
++        Entry->Stats->FileId = Header.FileId;
+         Entry->Stats->CacheLoaded = true;
+         ++Entry->Stats->SectionsEnabled;
+         Entry->Stats->BlocksCount = Entry->Cache->NumBlocks;
+@@ -734,7 +828,7 @@ struct ELFRuntimeEntry {
+   std::atomic<bool> Active {true};
+   std::vector<uint32_t> Enabled;
+   std::string Root;
+-  FEX::PECodeCache::ELFManifest Manifest;
++  FEX::PECodeCache::ELFManifestHeader Manifest;
+   std::shared_ptr<FEXCore::PEPoCStats::Module> Stats;
+   std::unique_ptr<FEXCore::ExecutableFileInfo> FileInfo;
+   fextl::unique_ptr<FEXCore::MappedCodeCacheFile> Cache;
+@@ -746,6 +840,10 @@ static std::optional<FEXCore::ExecutableFileSectionInfo> LookupELFExecutableFile
+   return LookupStaticSection(ELFSections, GuestAddr);
+ }
+ 
++static std::optional<FEXCore::AbstractCodeCache::StaticCodeCacheSection> LookupELFStaticCodeCacheSection(uint64_t GuestAddr) {
++  return LookupStaticCodeCache(ELFSections, GuestAddr);
++}
++
+ // The caller holds the VMA lock. Check every page, including holes and protection changes.
+ static bool ELFRangeMapped(VMATracking::VMATracking& Tracking, uintptr_t Start, uint64_t Size, bool Executable) {
+   if (Size > UINTPTR_MAX - Start) return false;
+@@ -763,6 +861,8 @@ static bool ELFRangeMapped(VMATracking::VMATracking& Tracking, uintptr_t Start,
+ 
+ static void LoadELFSections(FEXCore::Core::InternalThreadState* Thread, VMATracking::VMATracking& Tracking,
+                             const std::shared_ptr<ELFRuntimeEntry>& Entry) {
++  const bool WantsEager = StaticCodeCacheWantsEager();
++  const bool NeedRelocs = FEXCore::Config::Get_ENABLECODECACHEVALIDATION();
+   for (const auto& Seg : Entry->Manifest.Segments) {
+     const auto Start = Entry->Base + Seg.RVA;
+     const auto End = Entry->Base + FEXCore::AlignUp(uint64_t(Seg.RVA) + Seg.MemSize, FEXCore::Utils::FEX_PAGE_SIZE);
+@@ -791,7 +891,12 @@ static void LoadELFSections(FEXCore::Core::InternalThreadState* Thread, VMATrack
+       Info->FileId = Entry->Manifest.FileId;
+       Info->Filename = Entry->Manifest.Name.c_str();
+       Info->MappedSize = Entry->Size;
+-      for (const auto& Rel : Entry->Manifest.Relocations) Info->Relocations[Rel.RVA] = Rel.Type;
++      if (NeedRelocs) {
++        FEX::PECodeCache::ELFManifest FullManifest;
++        if (FEX::PECodeCache::ReadELFManifest(Entry->Manifest.Path, FullManifest)) {
++          for (const auto& Rel : FullManifest.Relocations) Info->Relocations[Rel.RVA] = Rel.Type;
++        }
++      }
+       auto Cache = Thread->CTX->GetCodeCache().LoadCache(std::span {Backing->Data, Backing->Size}, *Info, Entry->Base);
+       if (!Cache) continue;
+       Entry->FileInfo = std::move(Info);
+@@ -803,10 +908,13 @@ static void LoadELFSections(FEXCore::Core::InternalThreadState* Thread, VMATrack
+       }
+     }
+     size_t InstalledBlocks = 0;
+-    Thread->CTX->GetCodeCache().EnableLoadedSection(Thread, *Entry->Cache,
+-      FEXCore::ExecutableFileSectionInfo {*Entry->FileInfo, Entry->Base, Start, End}, &InstalledBlocks);
++    if (WantsEager) {
++      Thread->CTX->GetCodeCache().EnableLoadedSection(Thread, *Entry->Cache,
++        FEXCore::ExecutableFileSectionInfo {*Entry->FileInfo, Entry->Base, Start, End}, &InstalledBlocks);
++    }
+     Entry->Enabled.push_back(Seg.RVA);
+-    RegisterStaticSection(ELFSections, Entry->Base, Start, End, Entry->FileInfo.get(), &Entry->Active);
++    RegisterStaticSection(ELFSections, Entry->Base, Start, End, Entry->FileInfo.get(), WantsEager ? nullptr : Entry->Cache.get(),
++                          &Entry->Active);
+     if (Entry->Stats) {
+       std::lock_guard StatsLock(FEXCore::PEPoCStats::Get().Mutex);
+       Entry->Stats->CacheLoaded = true;
+@@ -821,14 +929,14 @@ static void LoadELFSections(FEXCore::Core::InternalThreadState* Thread, VMATrack
+ static const auto& ELFStaticManifests() {
+   std::lock_guard Lock(_SyscallHandler->StaticCodeCacheMutex);
+   static const auto Manifests = [] {
+-    std::vector<std::pair<std::string, FEX::PECodeCache::ELFManifest>> Result;
++    std::vector<std::pair<std::string, FEX::PECodeCache::ELFManifestHeader>> Result;
+     for (const auto& Root : StaticCacheRoots()) {
+       std::error_code Error;
+       auto Dir = std::filesystem::path(Root) / "elf-manifest";
+       for (std::filesystem::directory_iterator It(Dir, Error), End; !Error && It != End; It.increment(Error)) {
+         if (It->path().extension() != ".manifest") continue;
+-        FEX::PECodeCache::ELFManifest Manifest;
+-        if (FEX::PECodeCache::ReadELFManifest(It->path().string(), Manifest)) Result.emplace_back(Root, std::move(Manifest));
++        FEX::PECodeCache::ELFManifestHeader Header;
++        if (FEX::PECodeCache::ReadELFManifestHeader(It->path().string(), Header)) Result.emplace_back(Root, std::move(Header));
+       }
+     }
+     return Result;

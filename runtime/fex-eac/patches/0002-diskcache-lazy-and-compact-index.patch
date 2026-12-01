@@ -1,0 +1,1050 @@
+diff --git a/FEXCore/Source/Interface/Context/Context.cpp b/FEXCore/Source/Interface/Context/Context.cpp
+index 7e0aafa87..544519565 100644
+--- a/FEXCore/Source/Interface/Context/Context.cpp
++++ b/FEXCore/Source/Interface/Context/Context.cpp
+@@ -57,8 +57,10 @@ bool FEXCore::Context::ContextImpl::IsAddressInCodeBuffer(FEXCore::Core::Interna
+ }
+ 
+ bool FEXCore::Context::ContextImpl::RequiresRelocatableConstants() const {
+-  // Support relocation when generating a cache or when generating reference code for validation
+-  return CodeCache.IsGeneratingCache || FEXCore::Config::Get_ENABLECODECACHEVALIDATION() || DiskCache.IsWritingDiskCache();
++  // Support relocation when generating a cache, validating, or when DiskCache is writing (or pending lazy init).
++  // Check IsLazyInitPending() before IsWritingDiskCache() so the acquire pair matches MaybeInitLazy()'s release order.
++  return CodeCache.IsGeneratingCache || FEXCore::Config::Get_ENABLECODECACHEVALIDATION() || DiskCache.IsLazyInitPending() ||
++         DiskCache.IsWritingDiskCache();
+ }
+ 
+ } // namespace FEXCore::Context
+diff --git a/FEXCore/Source/Interface/Context/Context.h b/FEXCore/Source/Interface/Context/Context.h
+index eab59c16f..4daf228f6 100644
+--- a/FEXCore/Source/Interface/Context/Context.h
++++ b/FEXCore/Source/Interface/Context/Context.h
+@@ -524,6 +524,7 @@ private:
+ 
+   bool MonoDetected = false;
+   std::atomic<uint64_t> MonoBackpatcherBlock;
++  std::atomic<uint64_t> JITCompileCount {0};
+ 
+   std::mutex CodeBufferListLock;
+   fextl::vector<std::weak_ptr<CPU::CodeBuffer>> CodeBufferList;
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+index 52a1614cd..92e88f3b4 100644
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -460,6 +460,7 @@ void ContextImpl::DestroyThread(FEXCore::Core::InternalThreadState* Thread) {
+ #ifndef _WIN32
+ void ContextImpl::UnlockAfterFork(FEXCore::Core::InternalThreadState* LiveThread, bool Child) {
+   Allocator::UnlockAfterFork(LiveThread, Child);
++  DiskCache.UnlockAfterFork(Child);
+ 
+   Profiler::PostForkAction(Child);
+   if (Child) {
+@@ -481,6 +482,7 @@ void ContextImpl::UnlockAfterFork(FEXCore::Core::InternalThreadState* LiveThread
+ 
+ void ContextImpl::LockBeforeFork(FEXCore::Core::InternalThreadState* Thread) {
+   CodeInvalidationMutex.lock();
++  DiskCache.LockBeforeFork();
+   Allocator::LockBeforeFork(Thread);
+   if (Config.StrictInProcessSplitLocks) {
+     FEXCore::Utils::SpinWaitLock::lock(&StrictSplitLockMutex);
+@@ -896,6 +898,11 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+ 
+   Thread->FrontendDecoder->SetupDecodeInstructionsAtEntry(Thread, GuestRIP, MaxInst);
+ 
++  if (DiskCache.IsLazyInitPending() && !CodeCache.IsGeneratingCache) [[unlikely]] {
++    const auto CurrentBuf = GetLatest();
++    DiskCache.MaybeInitLazy(JITCompileCount.load(std::memory_order_relaxed), CurrentBuf ? CurrentBuf->AllocatedSpaceUsed() : 0);
++  }
++
+   std::optional<ExecutableFileSectionInfo> Region = SyscallHandler->LookupExecutableFileSection(Thread, GuestRIP);
+   std::optional<DiskCache::CodeHitData> Hit;
+   std::optional<uint64_t> DiskCacheGuestCodeKey;
+@@ -939,6 +946,7 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+   }
+ 
+   // Accumulate a JIT count now, as even if another thread raced us, it should count as a compile.
++  JITCompileCount.fetch_add(1, std::memory_order_relaxed);
+   FEXCORE_PROFILE_INSTANT_INCREMENT(Thread, AccumulatedJITCount, 1);
+ 
+   const auto JITStart = StatsEnabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
+diff --git a/FEXCore/Source/Interface/Core/DiskCache.cpp b/FEXCore/Source/Interface/Core/DiskCache.cpp
+index 2ffff8979..6d92484bf 100644
+--- a/FEXCore/Source/Interface/Core/DiskCache.cpp
++++ b/FEXCore/Source/Interface/Core/DiskCache.cpp
+@@ -20,8 +20,10 @@
+ #include <FEXHeaderUtils/Filesystem.h>
+ 
+ #include <cstdint>
++#include <cstdlib>
+ #include <cstring>
+ #include <atomic>
++#include <limits>
+ 
+ namespace {
+ // Hashes guest memory that another guest thread can revoke meanwhile (see FaultSafeRead): false if it faulted.
+@@ -195,19 +197,74 @@ namespace DiskCache {
+     }
+ 
+     File::File::FileHandleType CacheFileHandle = CacheFOZ.GetHandle();
++    ssize_t CacheSize = CacheFOZ.Size();
++    if (CacheSize < 0) {
++      CacheSize = 0;
++    }
++    CacheFileSize.store(static_cast<uint64_t>(CacheSize), std::memory_order_release);
+     if (FileMapper && CacheFileHandle != (File::File::FileHandleType)-1) {
+-      CacheFileMapping = reinterpret_cast<uint8_t*>(FileMapper(CacheFileHandle, ReadOnly ? CacheFOZ.Size() : BIG_MAPPING_SIZE));
+-      CacheFileSize = CacheFOZ.Size();
++      const uint64_t MapSize = ReadOnly ? static_cast<uint64_t>(CacheSize) : BIG_MAPPING_SIZE;
++      if (MapSize > 0) {
++        CacheFileMapping = reinterpret_cast<uint8_t*>(FileMapper(CacheFileHandle, MapSize));
++      }
++    }
++
++    File::File::FileHandleType IndexFileHandle = IndexFOZ.GetHandle();
++    ssize_t IdxSize = IndexFOZ.Size();
++    if (IdxSize < 0) {
++      IdxSize = 0;
++    }
++    IndexFileSize.store(static_cast<uint64_t>(IdxSize), std::memory_order_release);
++    if (FileMapper && IndexFileHandle != (File::File::FileHandleType)-1) {
++      const uint64_t MapSize = ReadOnly ? static_cast<uint64_t>(IdxSize) : INDEX_BIG_MAPPING_SIZE;
++      if (MapSize > 0) {
++        IndexFileMapping = reinterpret_cast<uint8_t*>(FileMapper(IndexFileHandle, MapSize));
++      }
+     }
+ 
+     this->ReadOnly = ReadOnly;
+     return true;
+   }
+ 
+-  void IndexedDB::PopulateIndex(Index& CacheIndex, bool& FoundMetadata) {
+-    fextl::vector<uint8_t> Data;
+-    if (!IndexFOZ.ReadAll(Data)) {
+-      return;
++  bool IndexedDB::ReadExtents(uint32_t FileOffset, uint16_t Count, uint32_t* OutExtents) const {
++    if (Count == 0) {
++      return true;
++    }
++    const uint64_t ByteSize = static_cast<uint64_t>(Count) * sizeof(uint32_t);
++    if (IndexFileMapping && (ReadOnly || FileOffset + ByteSize <= INDEX_BIG_MAPPING_SIZE)) {
++      const uint64_t CurSize = IndexFileSize.load(std::memory_order_acquire);
++      if (FileOffset > CurSize || ByteSize > CurSize - FileOffset) {
++        return false;
++      }
++      memcpy(OutExtents, IndexFileMapping + FileOffset, ByteSize);
++      return true;
++    }
++    if (FileOffset >= FOZ_REF_MAGIC_SIZE) {
++      const uint64_t BufOffset = FileOffset - FOZ_REF_MAGIC_SIZE;
++      if (BufOffset <= IndexFallbackData.size() && ByteSize <= IndexFallbackData.size() - BufOffset) {
++        memcpy(OutExtents, IndexFallbackData.data() + BufOffset, ByteSize);
++        return true;
++      }
++    }
++    return false;
++  }
++
++  void IndexedDB::PopulateIndex(Index& CacheIndex, uint8_t DBIndex, bool& FoundMetadata) {
++    const uint8_t* IndexDataStart = nullptr;
++    size_t IndexDataSize = 0;
++    const uint64_t CurSize = IndexFileSize.load(std::memory_order_acquire);
++    if (IndexFileMapping && (ReadOnly || CurSize <= INDEX_BIG_MAPPING_SIZE)) {
++      if (CurSize < FOZ_REF_MAGIC_SIZE) {
++        return;
++      }
++      IndexDataStart = IndexFileMapping + FOZ_REF_MAGIC_SIZE;
++      IndexDataSize = static_cast<size_t>(CurSize - FOZ_REF_MAGIC_SIZE);
++    } else {
++      if (!IndexFOZ.ReadAll(IndexFallbackData)) {
++        return;
++      }
++      IndexDataStart = IndexFallbackData.data();
++      IndexDataSize = IndexFallbackData.size();
+     }
+ 
+     ssize_t CacheFOZSize = CacheFOZ.Size();
+@@ -215,47 +272,62 @@ namespace DiskCache {
+       return;
+     }
+ 
+-    const uint8_t* IndexDataStart = Data.data();
+-    const size_t IndexDataSize = Data.size();
++    if (IndexDataSize > 65536) {
++      const size_t EstimatedNew = IndexDataSize / 320;
++      if (CacheIndex.size() + EstimatedNew > static_cast<size_t>(CacheIndex.bucket_count() * CacheIndex.max_load_factor())) {
++        CacheIndex.reserve(CacheIndex.size() + EstimatedNew);
++      }
++    }
++
+     size_t ReadOffset = 0;
+     while (ReadOffset + sizeof(MesaFOZ::foz_payload_key) + sizeof(MesaFOZ::foz_payload_header) <= IndexDataSize) {
+-      const auto* FOZKey = reinterpret_cast<const MesaFOZ::foz_payload_key*>(IndexDataStart + ReadOffset);
++      MesaFOZ::foz_payload_key FOZKey;
++      memcpy(&FOZKey, IndexDataStart + ReadOffset, sizeof(FOZKey));
+       ReadOffset += sizeof(MesaFOZ::foz_payload_key);
+-      const auto* FOZHeader = reinterpret_cast<const MesaFOZ::foz_payload_header*>(IndexDataStart + ReadOffset);
++      MesaFOZ::foz_payload_header FOZHeader;
++      memcpy(&FOZHeader, IndexDataStart + ReadOffset, sizeof(FOZHeader));
+       ReadOffset += sizeof(MesaFOZ::foz_payload_header);
+ 
+       uint64_t IndexBlobSize = sizeof(MesaFOZ::mesa_index_db_file_entry) + sizeof(IndexExtraBlobHeader);
+ 
+-      if (FOZHeader->payload_size < IndexBlobSize || ReadOffset + FOZHeader->payload_size > IndexDataSize) {
++      if (FOZHeader.payload_size < IndexBlobSize || ReadOffset + FOZHeader.payload_size > IndexDataSize) {
+         break;
+       }
+-      const auto* IndexBlobCommon = reinterpret_cast<const MesaFOZ::mesa_index_db_file_entry*>(IndexDataStart + ReadOffset);
++      MesaFOZ::mesa_index_db_file_entry IndexBlobCommon;
++      memcpy(&IndexBlobCommon, IndexDataStart + ReadOffset, sizeof(IndexBlobCommon));
+       ReadOffset += sizeof(MesaFOZ::mesa_index_db_file_entry);
+-      const auto* IndexBlobExtra = reinterpret_cast<const IndexExtraBlobHeader*>(IndexDataStart + ReadOffset);
++      IndexExtraBlobHeader IndexBlobExtra;
++      memcpy(&IndexBlobExtra, IndexDataStart + ReadOffset, sizeof(IndexBlobExtra));
+       ReadOffset += sizeof(IndexExtraBlobHeader);
+ 
+       // skip corrupt (carefully) so we don't have to figure that out in the hot path later
+-      if (IndexBlobCommon->cache_db_file_offset > (uint64_t)CacheFOZSize ||
+-          IndexBlobCommon->size > (uint64_t)CacheFOZSize - IndexBlobCommon->cache_db_file_offset) {
++      if (IndexBlobCommon.cache_db_file_offset > (uint64_t)CacheFOZSize ||
++          IndexBlobCommon.size > (uint64_t)CacheFOZSize - IndexBlobCommon.cache_db_file_offset) {
+         continue;
+       }
+-      if (IndexBlobExtra->GuestSize + sizeof(BlobFixedHeader) > IndexBlobCommon->size) {
++      if (IndexBlobExtra.GuestSize + sizeof(BlobFixedHeader) > IndexBlobCommon.size) {
+         continue;
+       }
+-      IndexBlobSize += IndexBlobExtra->GuestExtentsCount * sizeof(uint32_t);
+-      if (FOZHeader->payload_size != IndexBlobSize) {
++      IndexBlobSize += static_cast<uint64_t>(IndexBlobExtra.GuestExtentsCount) * sizeof(uint32_t);
++      if (FOZHeader.payload_size != IndexBlobSize) {
+         break;
+       }
+-      const auto* GuestExtents = reinterpret_cast<const uint32_t*>(IndexDataStart + ReadOffset);
+-      ReadOffset += IndexBlobExtra->GuestExtentsCount * sizeof(uint32_t);
+-      if (FOZKey->bytes[39] != 0xFF) {
+-        IndexEntry NewEntry {this, IndexBlobCommon->cache_db_file_offset, IndexBlobCommon->size, IndexBlobExtra->GuestSize,
+-                             IndexBlobExtra->GuestHash};
+-        NewEntry.GuestExtents.resize(IndexBlobExtra->GuestExtentsCount);
+-        memcpy(NewEntry.GuestExtents.data(), GuestExtents, IndexBlobExtra->GuestExtentsCount * sizeof(uint32_t));
++      const uint64_t ExtentsFileOffset = static_cast<uint64_t>(FOZ_REF_MAGIC_SIZE) + ReadOffset;
++      const uint8_t* GuestExtentsBytes = IndexDataStart + ReadOffset;
++      ReadOffset += static_cast<size_t>(IndexBlobExtra.GuestExtentsCount) * sizeof(uint32_t);
++      if (FOZKey.bytes[39] != 0xFF) {
++        if (IndexBlobExtra.GuestExtentsCount > std::numeric_limits<uint16_t>::max() ||
++            (IndexBlobExtra.GuestExtentsCount & 1U) != 0 ||
++            ExtentsFileOffset > std::numeric_limits<uint32_t>::max()) {
++          continue;
++        }
+         bool ExtentsValid = true;
+-        for (uint32_t i = 0; i < NewEntry.GuestExtents.size(); i += 2) {
+-          if ((uint64_t)NewEntry.GuestExtents[i] + NewEntry.GuestExtents[i + 1] > IndexBlobExtra->GuestSize) {
++        for (uint32_t i = 0; i < IndexBlobExtra.GuestExtentsCount; i += 2) {
++          uint32_t ExtStart = 0;
++          uint32_t ExtLen = 0;
++          memcpy(&ExtStart, GuestExtentsBytes + i * sizeof(uint32_t), sizeof(uint32_t));
++          memcpy(&ExtLen, GuestExtentsBytes + (i + 1) * sizeof(uint32_t), sizeof(uint32_t));
++          if ((uint64_t)ExtStart + ExtLen > IndexBlobExtra.GuestSize) {
+             ExtentsValid = false;
+             break;
+           }
+@@ -263,14 +335,24 @@ namespace DiskCache {
+         if (!ExtentsValid) {
+           continue;
+         }
+-        auto It = CacheIndex.find(IndexBlobCommon->hash);
++        IndexEntry NewEntry {
++          .Offset = IndexBlobCommon.cache_db_file_offset,
++          .GuestHash = IndexBlobExtra.GuestHash,
++          .Size = IndexBlobCommon.size,
++          .GuestSize = IndexBlobExtra.GuestSize,
++          .ExtentsOffset = static_cast<uint32_t>(ExtentsFileOffset),
++          .ExtentsCount = static_cast<uint16_t>(IndexBlobExtra.GuestExtentsCount),
++          .DBIndex = DBIndex,
++          .Flags = ENTRY_FLAG_EXTENTS_IN_FILE,
++        };
++        auto It = CacheIndex.find(IndexBlobCommon.hash);
+         if (It == CacheIndex.end()) {
+-          CacheIndex.emplace(IndexBlobCommon->hash, IndexCacheHead {std::move(NewEntry), IndexBlobExtra->GuestFootprint, nullptr});
++          CacheIndex.emplace(IndexBlobCommon.hash, IndexCacheHead {NewEntry, IndexBlobExtra.GuestFootprint, nullptr});
+         } else {
+           if (!It->second.MoreEntries.get()) {
+             It->second.MoreEntries = fextl::make_unique<fextl::multimap<uint64_t, IndexEntry>>();
+           }
+-          It->second.MoreEntries->insert({IndexBlobExtra->GuestFootprint, std::move(NewEntry)});
++          It->second.MoreEntries->insert({IndexBlobExtra.GuestFootprint, NewEntry});
+         }
+       } else {
+         FoundMetadata = true;
+@@ -340,7 +422,10 @@ namespace DiskCache {
+ 
+     // publish new file size for memory-mapped reads
+     if (CacheFileMapping) {
+-      CacheFileSize = BlobOffset + Blob.size();
++      CacheFileSize.store(BlobOffset + Blob.size(), std::memory_order_release);
++    }
++    if (IndexFileMapping) {
++      IndexFileSize.store(UnusedIndexBlobOffset + sizeof(IndexEntry) + IndexBlob.size(), std::memory_order_release);
+     }
+ 
+     return true;
+@@ -354,6 +439,10 @@ namespace DiskCache {
+       return false;
+     }
+ 
++    if (AllDBs.size() >= DB_INDEX_NONE) {
++      return false;
++    }
++
+     CurDB = fextl::make_unique<IndexedDB>();
+     if (!CurDB) {
+       return false;
+@@ -364,12 +453,15 @@ namespace DiskCache {
+       return false;
+     }
+ 
+-    CurDB->PopulateIndex(Index, FoundMetadata);
++    const uint8_t DBIndex = static_cast<uint8_t>(AllDBs.size());
++    AllDBs.push_back(CurDB.get());
++    CurDB->PopulateIndex(Index, DBIndex, FoundMetadata);
+ 
+     if (ReadOnly) {
+       ROCacheDBs.push_back(std::move(CurDB));
+     } else {
+       RWCacheDB = std::move(CurDB);
++      RWCacheDBIndex = DBIndex;
+     }
+ 
+     return true;
+@@ -412,6 +504,19 @@ namespace DiskCache {
+       &SimpleCapture);
+   }
+ 
++  static uint64_t ParseEnvUint64(const char* Name, uint64_t DefaultValue) {
++    const char* Val = std::getenv(Name);
++    if (!Val || !*Val) {
++      return DefaultValue;
++    }
++    char* End = nullptr;
++    unsigned long long Parsed = std::strtoull(Val, &End, 10);
++    if (End == Val || (End && *End != '\0')) {
++      return DefaultValue;
++    }
++    return static_cast<uint64_t>(Parsed);
++  }
++
+   void DiskCache::Init(FEXCore::Context::ContextImpl* CTX) {
+     this->CTX = CTX;
+ 
+@@ -419,6 +524,53 @@ namespace DiskCache {
+       return;
+     }
+ 
++    LazyThresholdBlocks = ParseEnvUint64("FEX_DISKCACHE_LAZY_BLOCKS", 4096);
++    const uint64_t LazyMiB = ParseEnvUint64("FEX_DISKCACHE_LAZY_MIB", 8);
++    LazyThresholdBytes = LazyMiB * 1024ULL * 1024ULL;
++
++    if (Validation || (LazyThresholdBlocks == 0 && LazyThresholdBytes == 0)) {
++      OpenDatabases();
++    } else {
++      LazyInitPending.store(true, std::memory_order_release);
++    }
++  }
++
++  void DiskCache::MaybeInitLazy(uint64_t CompiledBlocks, size_t CodeBufferBytesUsed) {
++    if (!LazyInitPending.load(std::memory_order_acquire)) {
++      return;
++    }
++    const bool BlocksMet = LazyThresholdBlocks != 0 && CompiledBlocks >= LazyThresholdBlocks;
++    const bool BytesMet = LazyThresholdBytes != 0 && CodeBufferBytesUsed >= LazyThresholdBytes;
++    if (!BlocksMet && !BytesMet) {
++      return;
++    }
++    std::lock_guard Guard(InitLock);
++    if (!LazyInitPending.load(std::memory_order_relaxed)) {
++      return;
++    }
++    OpenDatabases();
++    LazyInitPending.store(false, std::memory_order_release);
++  }
++
++  void DiskCache::LockBeforeFork() {
++    InitLock.lock();
++    IndexLock.lock();
++    MemoryLRULock.lock();
++  }
++
++  void DiskCache::UnlockAfterFork(bool Child) {
++    MemoryLRULock.unlock();
++    IndexLock.unlock();
++    if (Child) {
++      if (WritingDiskCache.load(std::memory_order_relaxed)) {
++        // The background Writer thread does not survive fork(); stop queueing new writes in the child.
++        WritingDiskCache.store(false, std::memory_order_release);
++      }
++    }
++    InitLock.unlock();
++  }
++
++  void DiskCache::OpenDatabases() {
+     fextl::string SerializedConfig = FEXCore::Config::SerializeForCache();
+ 
+     const auto HostFeatureHash = CTX->HostFeatures.HashForCaching();
+@@ -457,43 +609,49 @@ namespace DiskCache {
+       FileMapper = nullptr;
+     }
+ 
+-    const auto RWDBBasePath = fextl::fmt::format("{}RWCacheDB_{:016x}", BasePath, ProcessBucketHash);
+-    OpenCacheDB(RWDBBasePath, false);
+-
+-    if (RWCacheDB && !FoundMetadata) {
+-      // we just opened a fresh cache, add a metadata blob
+-      MesaFOZ::foz_payload_key MetadataKey;
+-      memset(MetadataKey.bytes, 0xFF, sizeof(MetadataKey));
+-      IndexExtraBlobHeader MetaDataHeader = {};
+-      MesaFOZ::mesa_index_db_file_entry IndexEntry = {};
+-      RWCacheDB->StoreCacheBlob(MetadataKey, ~0, {BucketBytes.data(), BucketBytes.size()}, IndexEntry,
+-                                {reinterpret_cast<uint8_t*>(&MetaDataHeader), sizeof(MetaDataHeader)});
+-      Index.erase(~0);
+-    }
+-
+-    std::string_view RONames = RODBNames();
+-    while (!RONames.empty()) {
+-      const auto Delim = RONames.find(',');
+-      const std::string_view ROName = RONames.substr(0, Delim);
+-      if (!ROName.empty()) {
+-        fextl::string RODBBasePath = BasePath;
+-        RODBBasePath += ROName;
+-        OpenCacheDB(RODBBasePath, true);
++    {
++      std::lock_guard Guard(IndexLock);
++      const auto RWDBBasePath = fextl::fmt::format("{}RWCacheDB_{:016x}", BasePath, ProcessBucketHash);
++      OpenCacheDB(RWDBBasePath, false);
++
++      if (RWCacheDB && !FoundMetadata) {
++        // we just opened a fresh cache, add a metadata blob
++        MesaFOZ::foz_payload_key MetadataKey;
++        memset(MetadataKey.bytes, 0xFF, sizeof(MetadataKey));
++        IndexExtraBlobHeader MetaDataHeader = {};
++        MesaFOZ::mesa_index_db_file_entry IndexEntry = {};
++        RWCacheDB->StoreCacheBlob(MetadataKey, ~0, {BucketBytes.data(), BucketBytes.size()}, IndexEntry,
++                                  {reinterpret_cast<uint8_t*>(&MetaDataHeader), sizeof(MetaDataHeader)});
++        Index.erase(~0);
+       }
+-      if (Delim == std::string_view::npos) {
+-        break;
++
++      std::string_view RONames = RODBNames();
++      while (!RONames.empty()) {
++        const auto Delim = RONames.find(',');
++        const std::string_view ROName = RONames.substr(0, Delim);
++        if (!ROName.empty()) {
++          fextl::string RODBBasePath = BasePath;
++          RODBBasePath += ROName;
++          OpenCacheDB(RODBBasePath, true);
++        }
++        if (Delim == std::string_view::npos) {
++          break;
++        }
++        // advance to next
++        RONames.remove_prefix(Delim + 1);
+       }
+-      // advance to next
+-      RONames.remove_prefix(Delim + 1);
+     }
+ 
+-    WritingDiskCache = (bool)RWCacheDB;
+-    ReadingDiskCache = !ROCacheDBs.empty() || RWCacheDB != nullptr;
++    const bool CanWrite = (bool)RWCacheDB;
++    const bool CanRead = !ROCacheDBs.empty() || RWCacheDB != nullptr;
+ 
+-    if (IsWritingDiskCache()) {
++    if (CanWrite) {
+       FEXCore::Threads::Flags WriterThreadFlags = {.LowPriority = true, .Internal = true};
+       Writer = fextl::make_unique<WorkQueueThread>(WriterThreadFlags, "FEX:DiskCache");
+     }
++
++    WritingDiskCache.store(CanWrite, std::memory_order_release);
++    ReadingDiskCache.store(CanRead, std::memory_order_release);
+   }
+ 
+   uint64_t DiskCache::MakeLookupKey(Core::InternalThreadState* Thread, const uint64_t CodeKey, bool Writable, bool MonoBackpatcher) {
+@@ -536,9 +694,9 @@ namespace DiskCache {
+ 
+       while (Self->MemoryLRUCurrentSize > Self->MemoryLRUMaxSize && !Self->MemoryLRU.empty()) {
+         auto LastKey = *Last;
+-        auto IndexEntry = Self->LookupLocked(LastKey.LookupKey, LastKey.GuestHash, LastKey.GuestFootprint);
++        auto BlobIt = Self->InMemoryBlobs.find({LastKey.LookupKey, LastKey.GuestHash});
+         bool AtFront = (Last == Self->MemoryLRU.begin());
+-        if (IndexEntry && IndexEntry->MemoryBlob.use_count() > 1) {
++        if (BlobIt != Self->InMemoryBlobs.end() && BlobIt->second.Blob.use_count() > 1) {
+           // being read rn, keep moving
+           if (AtFront) {
+             break;
+@@ -546,9 +704,8 @@ namespace DiskCache {
+           Last--;
+           continue;
+         }
+-        if (IndexEntry) {
+-          IndexEntry->MemoryBlob.reset();
+-          IndexEntry->LRUEntry.reset();
++        if (BlobIt != Self->InMemoryBlobs.end()) {
++          Self->InMemoryBlobs.erase(BlobIt);
+         }
+         Self->MemoryLRUCurrentSize -= LastKey.Size;
+         auto Deleted = Last;
+@@ -623,14 +780,55 @@ namespace DiskCache {
+     uint64_t LastFootprintHashed = 0;
+     bool FirstHash = true; // 0 is probably a valid footprint hash so we need an extra bit there
+     bool TriedMainEntry = false;
+-    IndexEntry MainEntry;
+-    uint64_t MainEntryFootprint;
++    IndexEntry MainEntry {};
++    uint64_t MainEntryFootprint = 0;
+     fextl::multimap<uint64_t, IndexEntry>::iterator MoreEntriesIt;
+     fextl::multimap<uint64_t, IndexEntry>* MapPointer = nullptr;
+-    IndexEntry* EntryUnderReview;
++    IndexEntry CurrentEntry {};
++    bool HasCurrentEntry = false;
+     fextl::shared_ptr<fextl::vector<uint8_t>> BlobRef;
+     std::optional<fextl::list<MemoryLRUKey>::iterator> LRUIter;
+     uint64_t CurrentFootprint = 0;
++    uint32_t StackExtents[128];
++    fextl::vector<uint32_t> HeapExtents;
++    std::span<const uint32_t> CurExtents;
++
++    auto LoadRuntimeExtentsLocked = [&](const IndexEntry& Entry) -> bool {
++      if ((Entry.Flags & ENTRY_FLAG_EXTENTS_IN_FILE) != 0) {
++        CurExtents = {};
++        return true;
++      }
++      if (Entry.ExtentsOffset > RuntimeExtents.size() || Entry.ExtentsCount > RuntimeExtents.size() - Entry.ExtentsOffset) {
++        CurExtents = {};
++        return false;
++      }
++      uint32_t* Dest = StackExtents;
++      if (Entry.ExtentsCount > std::size(StackExtents)) {
++        HeapExtents.resize(Entry.ExtentsCount);
++        Dest = HeapExtents.data();
++      }
++      if (Entry.ExtentsCount) {
++        memcpy(Dest, RuntimeExtents.data() + Entry.ExtentsOffset, Entry.ExtentsCount * sizeof(uint32_t));
++      }
++      CurExtents = {Dest, Entry.ExtentsCount};
++      return true;
++    };
++
++    auto SelectEntryLocked = [&](const IndexEntry& Entry, uint64_t Footprint) {
++      CurrentEntry = Entry;
++      HasCurrentEntry = LoadRuntimeExtentsLocked(Entry);
++      CurrentFootprint = Footprint;
++      BlobRef.reset();
++      LRUIter.reset();
++      if (!InMemoryBlobs.empty()) {
++        auto BlobIt = InMemoryBlobs.find({LookupKey, Entry.GuestHash});
++        if (BlobIt != InMemoryBlobs.end()) {
++          BlobRef = BlobIt->second.Blob;
++          LRUIter = BlobIt->second.LRUEntry;
++        }
++      }
++    };
++
+     {
+       std::lock_guard Guard(IndexLock);
+       auto It = Index.find(LookupKey);
+@@ -646,15 +844,9 @@ namespace DiskCache {
+         MoreEntriesIt = It->second.MoreEntries->begin();
+       }
+       if (MapPointer && MoreEntriesIt != It->second.MoreEntries->end()) {
+-        EntryUnderReview = &MoreEntriesIt->second;
+-        BlobRef = EntryUnderReview->MemoryBlob;
+-        LRUIter = EntryUnderReview->LRUEntry;
+-        CurrentFootprint = MoreEntriesIt->first;
++        SelectEntryLocked(MoreEntriesIt->second, MoreEntriesIt->first);
+       } else {
+-        EntryUnderReview = &MainEntry;
+-        BlobRef = EntryUnderReview->MemoryBlob;
+-        LRUIter = EntryUnderReview->LRUEntry;
+-        CurrentFootprint = MainEntryFootprint;
++        SelectEntryLocked(MainEntry, MainEntryFootprint);
+         TriedMainEntry = true;
+       }
+     }
+@@ -665,14 +857,11 @@ namespace DiskCache {
+       if (Advance) {
+         std::lock_guard Guard(IndexLock);
+ 
+-        EntryUnderReview = nullptr;
++        HasCurrentEntry = false;
+         if (MapPointer && MoreEntriesIt != MapPointer->end()) {
+           // if the current footprint is also the main entry's footprint, give main entry a shot next
+           if (!TriedMainEntry && MoreEntriesIt->first == MainEntryFootprint) {
+-            EntryUnderReview = &MainEntry;
+-            BlobRef = EntryUnderReview->MemoryBlob;
+-            LRUIter = EntryUnderReview->LRUEntry;
+-            CurrentFootprint = MainEntryFootprint;
++            SelectEntryLocked(MainEntry, MainEntryFootprint);
+             TriedMainEntry = true;
+           } else {
+             MoreEntriesIt++;
+@@ -683,41 +872,49 @@ namespace DiskCache {
+             // ran out
+             break;
+           } else {
+-            EntryUnderReview = &MainEntry;
+-            BlobRef = EntryUnderReview->MemoryBlob;
+-            LRUIter = EntryUnderReview->LRUEntry;
+-            CurrentFootprint = MainEntryFootprint;
++            SelectEntryLocked(MainEntry, MainEntryFootprint);
+             TriedMainEntry = true;
+           }
+         }
+-        if (!EntryUnderReview && MapPointer && MoreEntriesIt != MapPointer->end()) {
+-          EntryUnderReview = &MoreEntriesIt->second;
+-          BlobRef = EntryUnderReview->MemoryBlob;
+-          LRUIter = EntryUnderReview->LRUEntry;
+-          CurrentFootprint = MoreEntriesIt->first;
++        if (!HasCurrentEntry && MapPointer && MoreEntriesIt != MapPointer->end()) {
++          SelectEntryLocked(MoreEntriesIt->second, MoreEntriesIt->first);
+         }
+       }
+ 
+       Advance = true;
+ 
++      if (!HasCurrentEntry) {
++        continue;
++      }
++
++      IndexedDB* EntryDB = GetDB(CurrentEntry.DBIndex);
++
+       // entry not backed by anything right now - todo prune..
+-      if (!EntryUnderReview->DB && !BlobRef) {
++      if (!EntryDB && !BlobRef) {
+         continue;
+       }
+ 
+       // do we have enough room in our live code to even hash GuestSize worth?
+-      if (Available < EntryUnderReview->GuestSize) {
++      if (Available < CurrentEntry.GuestSize) {
+         continue;
+       }
+ 
+-      // if (Entry.GuestExtents.size()) {
+-      //   LogMan::Msg::IFmt("lookup! length {:d}", Entry.GuestSize);
+-      //   for(uint32_t i = 0; i < Entry.GuestExtents.size(); i+=2 ) {
+-      //     LogMan::Msg::IFmt("extent {} {}", Entry.GuestExtents[i], Entry.GuestExtents[i]+Entry.GuestExtents[i+1]);
+-      //   }
+-      // }
++      if ((CurrentEntry.Flags & ENTRY_FLAG_EXTENTS_IN_FILE) != 0) {
++        if (!EntryDB) {
++          continue;
++        }
++        uint32_t* Dest = StackExtents;
++        if (CurrentEntry.ExtentsCount > std::size(StackExtents)) {
++          HeapExtents.resize(CurrentEntry.ExtentsCount);
++          Dest = HeapExtents.data();
++        }
++        if (!EntryDB->ReadExtents(CurrentEntry.ExtentsOffset, CurrentEntry.ExtentsCount, Dest)) {
++          continue;
++        }
++        CurExtents = {Dest, CurrentEntry.ExtentsCount};
++      }
++
+       {
+-        IndexEntry& Entry = *EntryUnderReview;
+         // only renew the hash if the candidate footprint is different than previous
+         if (FirstHash || LastFootprintHashed != CurrentFootprint) {
+           XXH3_state_t HashState;
+@@ -725,8 +922,8 @@ namespace DiskCache {
+           auto Update = [&](const uint8_t* Bytes, uint64_t Size) {
+             XXH3_128bits_update(&HashState, Bytes, Size);
+           };
+-          for (uint32_t i = 0; i < Entry.GuestExtents.size(); i += 2) {
+-            if (!HashGuestMemory(Update, GuestRIP + Entry.GuestExtents[i], Entry.GuestExtents[i + 1])) {
++          for (size_t i = 0; i < CurExtents.size(); i += 2) {
++            if (!HashGuestMemory(Update, GuestRIP + CurExtents[i], CurExtents[i + 1])) {
+               return std::nullopt;
+             }
+           }
+@@ -735,19 +932,20 @@ namespace DiskCache {
+           FirstHash = false;
+         }
+ 
+-        if (XXH128_isEqual(LiveGuestHash, Entry.GuestHash)) {
++        if (XXH128_isEqual(LiveGuestHash, CurrentEntry.GuestHash)) {
+           FoundMatchingHash = true;
+           break;
+         } else if (Validation) {
+-          fextl::vector<uint8_t> GuestCode(Entry.GuestSize);
+-          if (Entry.Size >= Entry.GuestSize && Entry.DB && Entry.DB->ReadCacheBlob(Entry.Offset + Entry.Size - Entry.GuestSize, GuestCode)) {
++          fextl::vector<uint8_t> GuestCode(CurrentEntry.GuestSize);
++          if (CurrentEntry.Size >= CurrentEntry.GuestSize && EntryDB &&
++              EntryDB->ReadCacheBlob(CurrentEntry.Offset + CurrentEntry.Size - CurrentEntry.GuestSize, GuestCode)) {
+             const uint8_t* CachedGuest = GuestCode.data();
+             const uint8_t* LiveGuest = reinterpret_cast<const uint8_t*>(GuestRIP);
+             uint64_t DiffCount = 0;
+             uint64_t DiffOffset = 0;
+-            for (uint32_t i = 0; i < Entry.GuestExtents.size(); i += 2) {
+-              uint32_t Begin = Entry.GuestExtents[i];
+-              uint32_t End = Begin + Entry.GuestExtents[i + 1];
++            for (size_t i = 0; i < CurExtents.size(); i += 2) {
++              uint32_t Begin = CurExtents[i];
++              uint32_t End = Begin + CurExtents[i + 1];
+               bool PreviousByteDiff = false;
+               for (uint32_t Offset = Begin; Offset < End; Offset++) {
+                 if (LiveGuest[Offset] != CachedGuest[Offset]) {
+@@ -765,14 +963,14 @@ namespace DiskCache {
+             }
+             if (DiffCount) {
+               uint64_t DiffStart = DiffOffset >= 8 ? DiffOffset - 8 : 0;
+-              uint64_t DiffContextBytes = std::min<uint64_t>(16, Entry.GuestSize - DiffStart);
++              uint64_t DiffContextBytes = std::min<uint64_t>(16, CurrentEntry.GuestSize - DiffStart);
+               auto LiveDump = fmt::join(std::span<const uint8_t> {LiveGuest + DiffStart, DiffContextBytes}, " ");
+               auto CacheDump = fmt::join(std::span<const uint8_t> {CachedGuest + DiffStart, DiffContextBytes}, " ");
+               auto KeyPrefix = (Region && Region->FileStartVA) ? "file" : "anon";
+               LogMan::Msg::IFmt("DiskCache: lookup guest hash mismatch key={}-{:x} gsize={}, ndiff={}, first diff: offset={} "
+                                 "live=[{:02x}] "
+                                 "cached=[{:02x}]",
+-                                KeyPrefix, *GuestCodeKey, Entry.GuestSize, DiffCount, DiffOffset, LiveDump, CacheDump);
++                                KeyPrefix, *GuestCodeKey, CurrentEntry.GuestSize, DiffCount, DiffOffset, LiveDump, CacheDump);
+             } else {
+               LogMan::Msg::IFmt("DiskCache: guest hash mismatch but no diff?");
+             }
+@@ -781,16 +979,16 @@ namespace DiskCache {
+       }
+     }
+ 
+-    if (!FoundMatchingHash || !EntryUnderReview) {
++    if (!FoundMatchingHash || !HasCurrentEntry) {
+       return std::nullopt;
+     }
+ 
+-    IndexEntry& Entry = *EntryUnderReview;
++    IndexedDB* EntryDB = GetDB(CurrentEntry.DBIndex);
+ 
+     fextl::vector<uint64_t> GuestPages;
+-    for (uint32_t i = 0; i < Entry.GuestExtents.size(); i += 2) {
+-      uint64_t FirstPage = (Entry.GuestExtents[i] + GuestRIP) & Utils::FEX_PAGE_MASK;
+-      uint64_t LastPage = (Entry.GuestExtents[i] + GuestRIP + Entry.GuestExtents[i + 1] - 1) & Utils::FEX_PAGE_MASK;
++    for (size_t i = 0; i < CurExtents.size(); i += 2) {
++      uint64_t FirstPage = (CurExtents[i] + GuestRIP) & Utils::FEX_PAGE_MASK;
++      uint64_t LastPage = (CurExtents[i] + GuestRIP + CurExtents[i + 1] - 1) & Utils::FEX_PAGE_MASK;
+       for (uint64_t Page = FirstPage; Page <= LastPage; Page += Utils::FEX_PAGE_SIZE) {
+         if (GuestPages.size() == 0 || Page != GuestPages.back()) {
+           GuestPages.push_back(Page);
+@@ -800,7 +998,7 @@ namespace DiskCache {
+ 
+     // this seems to be a full hit, pull from disk and check the entry is big enough to have everything (except GuestCode)
+     CodeHitData HitData;
+-    uint32_t EntrySizeWithoutGuestCode = Entry.Size - Entry.GuestSize;
++    uint32_t EntrySizeWithoutGuestCode = CurrentEntry.Size - CurrentEntry.GuestSize;
+     HitData.Blob.resize(GuestPages.size() * sizeof(uint64_t) + EntrySizeWithoutGuestCode);
+     memcpy(HitData.Blob.data(), GuestPages.data(), GuestPages.size() * sizeof(uint64_t));
+     uint32_t BlobOffset = GuestPages.size() * sizeof(uint64_t);
+@@ -814,7 +1012,7 @@ namespace DiskCache {
+         // LogMan::Msg::IFmt("lru hit! {}", MemoryLRUCurrentSize);
+         MemoryLRU.splice(MemoryLRU.begin(), MemoryLRU, *LRUIter);
+       }
+-    } else if (!Entry.DB->ReadCacheBlob(Entry.Offset, {HitData.Blob.data() + BlobOffset, EntrySizeWithoutGuestCode})) {
++    } else if (!EntryDB || !EntryDB->ReadCacheBlob(CurrentEntry.Offset, {HitData.Blob.data() + BlobOffset, EntrySizeWithoutGuestCode})) {
+       return std::nullopt;
+     }
+ 
+@@ -831,7 +1029,7 @@ namespace DiskCache {
+       return std::nullopt;
+     }
+ 
+-    if (Entry.GuestSize != Header.GuestSize || !XXH128_isEqual(Header.GuestHash, Entry.GuestHash)) {
++    if (CurrentEntry.GuestSize != Header.GuestSize || !XXH128_isEqual(Header.GuestHash, CurrentEntry.GuestHash)) {
+       return std::nullopt;
+     }
+ 
+@@ -842,19 +1040,21 @@ namespace DiskCache {
+ 
+     if (StoreInMemory) {
+       auto NewBlobRef = fextl::make_shared<fextl::vector<uint8_t>>(EntrySizeWithoutGuestCode);
+-      memcpy(NewBlobRef->data(), HitData.Blob.data() + BlobOffset, EntrySizeWithoutGuestCode);
++      memcpy(NewBlobRef->data(), HitData.Blob.data() + BlobOffset - sizeof(Header), EntrySizeWithoutGuestCode);
+       std::lock_guard Guard(IndexLock);
+       auto CurrentIndexEntry = LookupLocked(LookupKey, Header.GuestHash, LastFootprintHashed);
+-      if (CurrentIndexEntry && !CurrentIndexEntry->MemoryBlob) {
+-        std::lock_guard LRUGuard(MemoryLRULock);
+-        MemoryLRU.push_front({LookupKey, Header.GuestHash, LastFootprintHashed, EntrySizeWithoutGuestCode});
+-        CurrentIndexEntry->LRUEntry = MemoryLRU.begin();
+-        CurrentIndexEntry->MemoryBlob = NewBlobRef;
+-        MemoryLRUCurrentSize += EntrySizeWithoutGuestCode;
++      if (CurrentIndexEntry) {
++        const MemoryBlobKey BKey {LookupKey, Header.GuestHash};
++        if (InMemoryBlobs.find(BKey) == InMemoryBlobs.end()) {
++          std::lock_guard LRUGuard(MemoryLRULock);
++          MemoryLRU.push_front({LookupKey, Header.GuestHash, LastFootprintHashed, EntrySizeWithoutGuestCode});
++          InMemoryBlobs.emplace(BKey, MemoryBlobEntry {std::move(NewBlobRef), MemoryLRU.begin()});
++          MemoryLRUCurrentSize += EntrySizeWithoutGuestCode;
++        }
+       }
+     }
+ 
+-    if (StoreInMemory && MemoryLRUCurrentSize > MemoryLRUMaxSize + MemoryLRUEvictThreshold) {
++    if (StoreInMemory && Writer && IsWritingDiskCache() && MemoryLRUCurrentSize > MemoryLRUMaxSize + MemoryLRUEvictThreshold) {
+       Writer->QueueWork(fextl::make_unique<PruneMemoryLRUWorkItem>(this));
+     }
+ 
+@@ -944,17 +1144,22 @@ namespace DiskCache {
+   struct DiskCache::CacheStoreWorkItem final : WorkQueueThread::WorkItem {
+     DiskCache* Self;
+     IndexedDB* DB;
++    uint8_t DBIndex;
+     MesaFOZ::foz_payload_key UniqueKey;
+     uint64_t LookupKey;
++    fextl::shared_ptr<fextl::vector<uint8_t>> BlobKeepAlive;
+     std::span<uint8_t> Blob;
+     fextl::vector<uint8_t> IndexBlob;
+     bool StoreDisk;
+-    CacheStoreWorkItem(DiskCache* Self, IndexedDB* DB, const MesaFOZ::foz_payload_key& UniqueKey, uint64_t LookupKey,
+-                       std::span<uint8_t> Blob, fextl::vector<uint8_t>&& IndexBlob, bool StoreDisk)
++    CacheStoreWorkItem(DiskCache* Self, IndexedDB* DB, uint8_t DBIndex, const MesaFOZ::foz_payload_key& UniqueKey, uint64_t LookupKey,
++                       fextl::shared_ptr<fextl::vector<uint8_t>> BlobKeepAlive, std::span<uint8_t> Blob, fextl::vector<uint8_t>&& IndexBlob,
++                       bool StoreDisk)
+       : Self(Self)
+       , DB(DB)
++      , DBIndex(DBIndex)
+       , UniqueKey(UniqueKey)
+       , LookupKey(LookupKey)
++      , BlobKeepAlive(std::move(BlobKeepAlive))
+       , Blob(Blob)
+       , IndexBlob(std::move(IndexBlob))
+       , StoreDisk(StoreDisk) {}
+@@ -984,13 +1189,17 @@ namespace DiskCache {
+         LOGMAN_THROW_A_FMT(IndexEntry != nullptr, "Stored Index entry not found?");
+         if (IndexEntry) {
+           if (StoreDisk && DiskSuccess) {
+-            IndexEntry->DB = DB;
++            IndexEntry->DBIndex = DBIndex;
+             IndexEntry->Offset = IndexHeader.cache_db_file_offset;
+           }
++          const MemoryBlobKey BKey {LookupKey, IndexAfterHeader->GuestHash};
+           if (!KeepEntryInMemory) {
+-            IndexEntry->MemoryBlob.reset();
++            Self->InMemoryBlobs.erase(BKey);
+           } else {
+-            IndexEntry->LRUEntry = NewLRUEntry;
++            auto BlobIt = Self->InMemoryBlobs.find(BKey);
++            if (BlobIt != Self->InMemoryBlobs.end()) {
++              BlobIt->second.LRUEntry = NewLRUEntry;
++            }
+           }
+         }
+       }
+@@ -1211,16 +1420,16 @@ namespace DiskCache {
+     uint64_t LookupKey =
+       MakeLookupKey(Thread, GuestCodeKey, RangeInfo.Writable, GuestRIP == CTX->GetMonoBackPatcherBlock().load(std::memory_order_relaxed));
+ 
++    if (ExactGuestCodeExtents.size() > std::numeric_limits<uint16_t>::max()) {
++      return false;
++    }
++
+     // blob done, publish to index as in-memory for now, flush to disk below
+     auto BlobRef = fextl::make_shared<fextl::vector<uint8_t>>(std::move(Blob));
+-    struct IndexEntry NewEntry {nullptr, 0, (uint32_t)TotalSize, Header.GuestSize, Header.GuestHash, BlobRef};
+-    NewEntry.GuestExtents = ExactGuestCodeExtents;
+     {
+       std::lock_guard Guard(IndexLock);
+       auto It = Index.find(LookupKey);
+-      if (It == Index.end()) {
+-        Index.emplace(LookupKey, IndexCacheHead {std::move(NewEntry), GuestFootprint, nullptr});
+-      } else {
++      if (It != Index.end()) {
+         bool Dupe = false;
+         if (It->second.MoreEntries.get()) {
+           for (auto& [Key, Elem] : *It->second.MoreEntries) {
+@@ -1237,13 +1446,36 @@ namespace DiskCache {
+         if (Dupe) {
+           return true;
+         }
++        if (It->second.MoreEntries.get() && It->second.MoreEntries->size() >= LOOKUP_KEY_MAX_BUCKET_DEPTH) {
++          return false;
++        }
++      }
++
++      if (RuntimeExtents.size() > std::numeric_limits<uint32_t>::max() - ExactGuestCodeExtents.size()) {
++        return false;
++      }
++      const uint32_t ExtOffset = static_cast<uint32_t>(RuntimeExtents.size());
++      RuntimeExtents.insert(RuntimeExtents.end(), ExactGuestCodeExtents.begin(), ExactGuestCodeExtents.end());
++
++      struct IndexEntry NewEntry {
++        .Offset = 0,
++        .GuestHash = Header.GuestHash,
++        .Size = (uint32_t)TotalSize,
++        .GuestSize = Header.GuestSize,
++        .ExtentsOffset = ExtOffset,
++        .ExtentsCount = static_cast<uint16_t>(ExactGuestCodeExtents.size()),
++        .DBIndex = DB_INDEX_NONE,
++        .Flags = 0,
++      };
++      if (It == Index.end()) {
++        Index.emplace(LookupKey, IndexCacheHead {NewEntry, GuestFootprint, nullptr});
++      } else {
+         if (!It->second.MoreEntries.get()) {
+           It->second.MoreEntries = fextl::make_unique<fextl::multimap<uint64_t, struct IndexEntry>>();
+-        } else if (It->second.MoreEntries->size() >= LOOKUP_KEY_MAX_BUCKET_DEPTH) {
+-          return false;
+         }
+-        It->second.MoreEntries->insert({GuestFootprint, std::move(NewEntry)});
++        It->second.MoreEntries->insert({GuestFootprint, NewEntry});
+       }
++      InMemoryBlobs.insert_or_assign(MemoryBlobKey {LookupKey, Header.GuestHash}, MemoryBlobEntry {BlobRef, std::nullopt});
+     }
+ 
+     memcpy(BlobData + GuestCodeOffset, GuestCode.data(), GuestCode.size());
+@@ -1273,8 +1505,8 @@ namespace DiskCache {
+     }
+ 
+     // hand the rest off to the writer thread
+-    Writer->QueueWork(fextl::make_unique<CacheStoreWorkItem>(this, RWCacheDB.get(), Key, LookupKey, std::span(BlobData, TotalSize),
+-                                                             std::move(IndexBlob), StoreDisk));
++    Writer->QueueWork(fextl::make_unique<CacheStoreWorkItem>(this, RWCacheDB.get(), RWCacheDBIndex, Key, LookupKey, BlobRef,
++                                                             std::span(BlobData, TotalSize), std::move(IndexBlob), StoreDisk));
+     return true;
+   }
+ 
+diff --git a/FEXCore/Source/Interface/Core/DiskCache.h b/FEXCore/Source/Interface/Core/DiskCache.h
+index b4b91a3ed..d523db833 100644
+--- a/FEXCore/Source/Interface/Core/DiskCache.h
++++ b/FEXCore/Source/Interface/Core/DiskCache.h
+@@ -16,6 +16,7 @@
+ #include <FEXCore/fextl/map.h>
+ #include <FEXCore/fextl/vector.h>
+ #include <stdint.h>
++#include <atomic>
+ #include <mutex>
+ #include <optional>
+ #include <span>
+@@ -57,14 +58,37 @@ namespace DiskCache {
+     uint32_t Size;
+   };
+ 
++  static constexpr uint8_t DB_INDEX_NONE = 0xFF;
++  static constexpr uint8_t ENTRY_FLAG_EXTENTS_IN_FILE = 1U << 0;
++
+   struct IndexEntry {
+-    IndexedDB* DB;
+     uint64_t Offset;
++    XXH128_hash_t GuestHash;
+     uint32_t Size;
+     uint32_t GuestSize;
++    uint32_t ExtentsOffset;
++    uint16_t ExtentsCount;
++    uint8_t DBIndex;
++    uint8_t Flags;
++  };
++  static_assert(sizeof(IndexEntry) == 40, "Unexpected IndexEntry size");
++
++  struct MemoryBlobKey {
++    uint64_t LookupKey;
+     XXH128_hash_t GuestHash;
+-    fextl::shared_ptr<fextl::vector<uint8_t>> MemoryBlob;
+-    fextl::vector<uint32_t> GuestExtents;
++    bool operator==(const MemoryBlobKey& Other) const noexcept {
++      return LookupKey == Other.LookupKey && XXH128_isEqual(GuestHash, Other.GuestHash);
++    }
++  };
++
++  struct MemoryBlobKeyHash {
++    size_t operator()(const MemoryBlobKey& Key) const noexcept {
++      return Key.LookupKey ^ Key.GuestHash.low64 ^ (Key.GuestHash.high64 * 0x9e3779b97f4a7c15ULL);
++    }
++  };
++
++  struct MemoryBlobEntry {
++    fextl::shared_ptr<fextl::vector<uint8_t>> Blob;
+     std::optional<fextl::list<MemoryLRUKey>::iterator> LRUEntry;
+   };
+ 
+@@ -164,8 +188,9 @@ namespace DiskCache {
+   class IndexedDB {
+   public:
+     bool Open(const fextl::string& CacheDBName, bool ReadOnly);
+-    void PopulateIndex(Index& CacheIndex, bool& FoundMetadata);
++    void PopulateIndex(Index& CacheIndex, uint8_t DBIndex, bool& FoundMetadata);
+     bool ReadCacheBlob(uint64_t Offset, std::span<uint8_t> OutBlob);
++    bool ReadExtents(uint32_t FileOffset, uint16_t Count, uint32_t* OutExtents) const;
+     bool StoreCacheBlob(const MesaFOZ::foz_payload_key& UniqueKey, uint64_t LookupKey, std::span<const uint8_t> Blob,
+                         MesaFOZ::mesa_index_db_file_entry& IndexEntry, std::span<const uint8_t> IndexBlob);
+     bool Full() const {
+@@ -176,11 +201,15 @@ namespace DiskCache {
+     // stores run on the Writer, so returning quick isn't as important
+     static constexpr uint32_t STORE_LOCK_TIMEOUT_MS = 1000;
+     static constexpr uint64_t BIG_MAPPING_SIZE = 1ULL << 33;
++    static constexpr uint64_t INDEX_BIG_MAPPING_SIZE = 1ULL << 31;
+ 
+     FOZFile CacheFOZ;
+     uint8_t* CacheFileMapping = nullptr;
+-    std::atomic<uint64_t> CacheFileSize;
++    std::atomic<uint64_t> CacheFileSize {0};
+     FOZFile IndexFOZ;
++    uint8_t* IndexFileMapping = nullptr;
++    std::atomic<uint64_t> IndexFileSize {0};
++    fextl::vector<uint8_t> IndexFallbackData;
+     bool ReadOnly = false;
+     bool MaxSizeReached = false;
+ 
+@@ -190,6 +219,9 @@ namespace DiskCache {
+   class DiskCache {
+   public:
+     void Init(FEXCore::Context::ContextImpl* CTX);
++    void MaybeInitLazy(uint64_t CompiledBlocks, size_t CodeBufferBytesUsed);
++    void LockBeforeFork();
++    void UnlockAfterFork(bool Child);
+ 
+     std::optional<CodeHitData> Lookup(Core::InternalThreadState* Thread, std::optional<ExecutableFileSectionInfo> Region, uint64_t GuestRIP,
+                                       std::optional<uint64_t>& GuestCodeKey);
+@@ -200,27 +232,43 @@ namespace DiskCache {
+                std::span<const FEXCore::CPU::Relocation> Relocations, const Frontend::Decoder::DecodedBlockInformation* DecodedBlockInfo);
+ 
+     bool IsWritingDiskCache() const {
+-      return WritingDiskCache;
++      return WritingDiskCache.load(std::memory_order_acquire);
+     }
+     bool IsReadingDiskCache() const {
+-      return ReadingDiskCache;
++      return ReadingDiskCache.load(std::memory_order_acquire);
++    }
++    bool IsLazyInitPending() const {
++      return LazyInitPending.load(std::memory_order_acquire);
+     }
+     bool IsValidating() const {
+       return Validation;
+     }
+ 
+   private:
++    void OpenDatabases();
+     bool OpenCacheDB(const fextl::string& CacheDBName, bool ReadOnly);
++    IndexedDB* GetDB(uint8_t DBIndex) const {
++      return DBIndex < AllDBs.size() ? AllDBs[DBIndex] : nullptr;
++    }
+     uint64_t MakeLookupKey(Core::InternalThreadState* Thread, const uint64_t ModuleOffset, bool Writable, bool MonoBackpatcher);
+     IndexEntry* LookupLocked(const uint64_t LookupKey, const XXH128_hash_t& GuestHash, const uint64_t GuestFootprint);
+ 
+-    bool ReadingDiskCache {};
+-    bool WritingDiskCache {};
+-    FEXCore::Context::ContextImpl* CTX;
+-    XXH128_hash_t BucketHash;
++    std::atomic<bool> ReadingDiskCache {false};
++    std::atomic<bool> WritingDiskCache {false};
++    std::atomic<bool> LazyInitPending {false};
++    std::mutex InitLock;
++    uint64_t LazyThresholdBlocks {4096};
++    uint64_t LazyThresholdBytes {8ULL * 1024 * 1024};
++
++    FEXCore::Context::ContextImpl* CTX {};
++    XXH128_hash_t BucketHash {};
+     fextl::vector<fextl::unique_ptr<IndexedDB>> ROCacheDBs;
+     fextl::unique_ptr<IndexedDB> RWCacheDB;
++    fextl::vector<IndexedDB*> AllDBs;
++    uint8_t RWCacheDBIndex {DB_INDEX_NONE};
+     Index Index;
++    fextl::vector<uint32_t> RuntimeExtents;
++    fextl::robin_map<MemoryBlobKey, MemoryBlobEntry, MemoryBlobKeyHash> InMemoryBlobs;
+     std::mutex IndexLock;
+     bool FoundMetadata = false;
+     struct CacheStoreWorkItem;

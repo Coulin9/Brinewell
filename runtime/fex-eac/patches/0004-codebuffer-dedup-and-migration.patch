@@ -1,0 +1,338 @@
+diff --git a/FEXCore/Source/Interface/Context/Context.h b/FEXCore/Source/Interface/Context/Context.h
+index c7a564486..eab0841fd 100644
+--- a/FEXCore/Source/Interface/Context/Context.h
++++ b/FEXCore/Source/Interface/Context/Context.h
+@@ -243,6 +243,8 @@ public:
+   void ConfigureAOTGen(FEXCore::Core::InternalThreadState* Thread, fextl::set<uint64_t>* ExternalBranches, uint64_t SectionMaxAddress) override;
+ 
+   bool IsAddressInCodeBuffer(FEXCore::Core::InternalThreadState* Thread, uintptr_t Address) const override;
++  void SyncThreadCodeBufferIfStale(FEXCore::Core::InternalThreadState* Thread) override;
++  void SyncThreadCodeBufferLocked(FEXCore::Core::InternalThreadState* Thread);
+ 
+   // returns false if a handler was already registered
+   std::optional<CustomIRResult>
+diff --git a/FEXCore/Source/Interface/Core/CPUBackend.cpp b/FEXCore/Source/Interface/Core/CPUBackend.cpp
+index ac39051ed..c2cf74b3b 100644
+--- a/FEXCore/Source/Interface/Core/CPUBackend.cpp
++++ b/FEXCore/Source/Interface/Core/CPUBackend.cpp
+@@ -311,8 +311,10 @@ namespace CPU {
+   auto CPUBackend::AcquireNewSharedCodeBuffer() -> CodeBuffer* {
+     auto PrevCodeBuffer = CurrentCodeBuffer;
+ 
+-    // Resize the code buffer and reallocate our code size
+-    CurrentCodeBuffer = SharedCodeBuffers.StartLargerCodeBuffer();
++    // Resize the code buffer and reallocate our code size (or reuse a newer buffer if another thread beat us).
++    auto [NewCodeBuffer, NewGen] = SharedCodeBuffers.StartLargerCodeBufferWithGeneration(PrevCodeBuffer);
++    CurrentCodeBuffer = std::move(NewCodeBuffer);
++    CurrentCodeBufferGen = NewGen;
+ 
+     RegisterForSignalHandler(std::move(PrevCodeBuffer));
+     return CurrentCodeBuffer.get();
+@@ -330,10 +332,14 @@ namespace CPU {
+   }
+ 
+   fextl::shared_ptr<CodeBuffer> CPUBackend::CheckCodeBufferUpdate() {
+-    auto NewCodeBuffer = SharedCodeBuffers.GetLatest();
++    auto [NewCodeBuffer, NewGen] = SharedCodeBuffers.GetLatestWithGeneration();
++    CurrentCodeBufferGen = NewGen;
+     if (CurrentCodeBuffer != NewCodeBuffer) {
+       RegisterForSignalHandler(CurrentCodeBuffer);
+-      return std::exchange(CurrentCodeBuffer, NewCodeBuffer);
++      return std::exchange(CurrentCodeBuffer, std::move(NewCodeBuffer));
++    }
++    if (ThreadState->CurrentFrame->SignalHandlerRefCounter == 0 && !SignalHandlerCodeBuffers.empty()) {
++      SignalHandlerCodeBuffers.clear();
+     }
+     return nullptr;
+   }
+diff --git a/FEXCore/Source/Interface/Core/CPUBackend.h b/FEXCore/Source/Interface/Core/CPUBackend.h
+index 0183694cd..fe0339270 100644
+--- a/FEXCore/Source/Interface/Core/CPUBackend.h
++++ b/FEXCore/Source/Interface/Core/CPUBackend.h
+@@ -138,6 +138,14 @@ namespace CPU {
+     [[nodiscard]]
+     fextl::shared_ptr<CodeBuffer> CheckCodeBufferUpdate();
+ 
++    bool NeedsCodeBufferSync() const {
++      return CurrentCodeBufferGen != SharedCodeBuffers.GetLatestGeneration() || !SignalHandlerCodeBuffers.empty();
++    }
++
++    CodeBuffer* GetCurrentCodeBuffer() const {
++      return CurrentCodeBuffer.get();
++    }
++
+   protected:
+     // Max spill slot size in bytes. We need at most 32 bytes
+     // to be able to handle a 256-bit vector store to a slot.
+@@ -152,6 +160,7 @@ namespace CPU {
+     // This is the code buffer containing the main code under execution by this thread.
+     // CheckCodeBufferUpdate must be used before compiling new code.
+     fextl::shared_ptr<CodeBuffer> CurrentCodeBuffer;
++    uint64_t CurrentCodeBufferGen {0};
+ 
+     // Old CodeBuffer generations required to be valid until returning from signal handlers
+     fextl::vector<fextl::shared_ptr<CodeBuffer>> SignalHandlerCodeBuffers;
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+index 5cc932f23..722238bbc 100644
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -461,6 +461,7 @@ void ContextImpl::DestroyThread(FEXCore::Core::InternalThreadState* Thread) {
+ void ContextImpl::UnlockAfterFork(FEXCore::Core::InternalThreadState* LiveThread, bool Child) {
+   Allocator::UnlockAfterFork(LiveThread, Child);
+   DiskCache.UnlockAfterFork(Child);
++  UnlockCodeBufferManagerAfterFork();
+ 
+   Profiler::PostForkAction(Child);
+   if (Child) {
+@@ -482,6 +483,7 @@ void ContextImpl::UnlockAfterFork(FEXCore::Core::InternalThreadState* LiveThread
+ 
+ void ContextImpl::LockBeforeFork(FEXCore::Core::InternalThreadState* Thread) {
+   CodeInvalidationMutex.lock();
++  LockCodeBufferManagerBeforeFork();
+   DiskCache.LockBeforeFork();
+   Allocator::LockBeforeFork(Thread);
+   if (Config.StrictInProcessSplitLocks) {
+@@ -501,6 +503,30 @@ void ContextImpl::OnCodeBufferAllocated(const fextl::shared_ptr<CPU::CodeBuffer>
+   }
+ }
+ 
++void ContextImpl::SyncThreadCodeBufferLocked(FEXCore::Core::InternalThreadState* Thread) {
++  if (auto Prev = Thread->CPUBackend->CheckCodeBufferUpdate()) {
++    Allocator::VirtualDontNeed(Thread->CallRetStackBase, FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE);
++    auto* CurrentBuf = Thread->CPUBackend->GetCurrentCodeBuffer();
++    {
++      auto lk = Thread->LookupCache->AcquireWriteLock();
++      Thread->LookupCache->ChangeGuestToHostMapping(*Prev, *CurrentBuf->LookupCache, lk);
++    }
++  }
++}
++
++void ContextImpl::SyncThreadCodeBufferIfStale(FEXCore::Core::InternalThreadState* Thread) {
++  if (!Thread || !Thread->CPUBackend || Thread->CurrentFrame->SignalHandlerRefCounter != 0) {
++    return;
++  }
++  if (!Thread->CPUBackend->NeedsCodeBufferSync()) [[likely]] {
++    return;
++  }
++  auto lk = GuardSignalDeferringSection<std::shared_lock>(CodeInvalidationMutex, Thread);
++  if (Thread->CurrentFrame->SignalHandlerRefCounter == 0 && Thread->CPUBackend->NeedsCodeBufferSync()) {
++    SyncThreadCodeBufferLocked(Thread);
++  }
++}
++
+ void ContextImpl::ClearCodeCache(FEXCore::Core::InternalThreadState* Thread, bool NewCodeBuffer) {
+   FEXCORE_PROFILE_INSTANT("ClearCodeCache");
+ 
+@@ -890,6 +916,11 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+   // Invalidate might take a unique lock on this, to guarantee that during invalidation no code gets compiled
+   auto lk = GuardSignalDeferringSection<std::shared_lock>(CodeInvalidationMutex, Thread);
+ 
++  // Drop stale CodeBuffer generations before L3 lookup so active threads do not pin old 128 MiB buffers.
++  if (Thread->CurrentFrame->SignalHandlerRefCounter == 0 && Thread->CPUBackend->NeedsCodeBufferSync()) [[unlikely]] {
++    SyncThreadCodeBufferLocked(Thread);
++  }
++
+   // Is the code in the cache?
+   // The backends only check L1 and L2, not L3
+   if (auto HostCode = Thread->LookupCache->FindBlock(Thread, GuestRIP)) {
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+index 9f5a44a7d..80eadab59 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -702,7 +702,9 @@ Arm64JITCore::Arm64JITCore(FEXCore::Context::ContextImpl* ctx, FEXCore::Core::In
+     Ptrs.RDRANDFallback = reinterpret_cast<uint64_t>(RDRANDFallback);
+   }
+ 
+-  CurrentCodeBuffer = SharedCodeBuffers.GetLatest();
++  auto [LatestBuf, LatestGen] = SharedCodeBuffers.GetLatestWithGeneration();
++  CurrentCodeBuffer = std::move(LatestBuf);
++  CurrentCodeBufferGen = LatestGen;
+   ThreadState->LookupCache->Shared = CurrentCodeBuffer->LookupCache.get();
+ }
+ 
+diff --git a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp b/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
+index eee502364..759e2d78f 100644
+--- a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
++++ b/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
+@@ -81,7 +81,11 @@ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::AllocateNew(size_t Size)
+ 
+   auto Buffer = fextl::make_shared<CodeBuffer>(Size, NameJITBuffers);
+ 
+-  Latest = Buffer;
++  {
++    std::lock_guard lk {LatestMutex};
++    Latest = Buffer;
++    LatestGeneration.fetch_add(1, std::memory_order_release);
++  }
+ 
+   OnCodeBufferAllocated(Buffer);
+ 
+@@ -89,21 +93,61 @@ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::AllocateNew(size_t Size)
+ }
+ 
+ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::GetLatest() {
+-  if (!Latest) {
+-    AllocateNew(INITIAL_CODE_SIZE);
++  return GetLatestWithGeneration().first;
++}
++
++std::pair<fextl::shared_ptr<CodeBuffer>, uint64_t> SharedCodeBufferManager::GetLatestWithGeneration() {
++  fextl::shared_ptr<CodeBuffer> Buffer;
++  uint64_t Gen = 0;
++  bool Created = false;
++  {
++    std::lock_guard lk {LatestMutex};
++    if (!Latest) {
++      Buffer = fextl::make_shared<CodeBuffer>(INITIAL_CODE_SIZE, NameJITBuffers);
++      Latest = Buffer;
++      Gen = LatestGeneration.fetch_add(1, std::memory_order_release) + 1;
++      Created = true;
++    } else {
++      Buffer = Latest;
++      Gen = LatestGeneration.load(std::memory_order_relaxed);
++    }
++  }
++  if (Created) {
++    OnCodeBufferAllocated(Buffer);
+   }
+-  return Latest;
++  return {std::move(Buffer), Gen};
+ }
+ 
+ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::StartLargerCodeBuffer() {
+-  if (!Latest) {
+-    // Allocate initial CodeBuffer and return it
+-    return GetLatest();
+-  }
++  return StartLargerCodeBufferWithGeneration(nullptr).first;
++}
+ 
+-  auto NewCodeBufferSize = GetLatest()->TotalAllocationSize();
+-  NewCodeBufferSize = std::min<size_t>(NewCodeBufferSize * 2, MAX_CODE_SIZE);
+-  return AllocateNew(NewCodeBufferSize);
++std::pair<fextl::shared_ptr<CodeBuffer>, uint64_t>
++SharedCodeBufferManager::StartLargerCodeBufferWithGeneration(const fextl::shared_ptr<CodeBuffer>& ExpectedPrev) {
++  fextl::shared_ptr<CodeBuffer> Buffer;
++  uint64_t Gen = 0;
++  bool Created = false;
++  {
++    std::lock_guard lk {LatestMutex};
++    if (!Latest) {
++      Buffer = fextl::make_shared<CodeBuffer>(INITIAL_CODE_SIZE, NameJITBuffers);
++      Latest = Buffer;
++      Gen = LatestGeneration.fetch_add(1, std::memory_order_release) + 1;
++      Created = true;
++    } else if (ExpectedPrev && Latest != ExpectedPrev) {
++      return {Latest, LatestGeneration.load(std::memory_order_relaxed)};
++    } else {
++      auto NewCodeBufferSize = std::min<size_t>(Latest->TotalAllocationSize() * 2, MAX_CODE_SIZE);
++      Buffer = fextl::make_shared<CodeBuffer>(NewCodeBufferSize, NameJITBuffers);
++      Latest = Buffer;
++      Gen = LatestGeneration.fetch_add(1, std::memory_order_release) + 1;
++      Created = true;
++    }
++  }
++  if (Created) {
++    OnCodeBufferAllocated(Buffer);
++  }
++  return {std::move(Buffer), Gen};
+ }
+ 
+ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::StartMaximalCodeBuffer() {
+diff --git a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.h b/FEXCore/Source/Interface/Core/SharedCodeBufferManager.h
+index be7de210b..03fde5eed 100644
+--- a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.h
++++ b/FEXCore/Source/Interface/Core/SharedCodeBufferManager.h
+@@ -12,8 +12,11 @@ $end_info$
+ #include <FEXCore/Utils/SignalScopeGuards.h>
+ #include <FEXCore/Utils/TypeDefines.h>
+ 
++#include <atomic>
+ #include <cstddef>
+ #include <cstdint>
++#include <mutex>
++#include <utility>
+ 
+ namespace FEXCore {
+ struct GuestToHostMap;
+@@ -117,19 +120,35 @@ public:
+   // Get the CodeBuffer that was most recently allocated.
+   // This is the only CodeBuffer that data may be written to.
+   fextl::shared_ptr<CodeBuffer> GetLatest();
++  std::pair<fextl::shared_ptr<CodeBuffer>, uint64_t> GetLatestWithGeneration();
++
++  uint64_t GetLatestGeneration() const {
++    return LatestGeneration.load(std::memory_order_acquire);
++  }
+ 
+   // Allocate a new CodeBuffer with geometric growth up to an internal maximum.
+-  // Subsequent calls to GetLatest will point to the returned buffer.
++  // If ExpectedPrev is non-null and Latest has already moved past it, reuse Latest instead of allocating again.
+   fextl::shared_ptr<CodeBuffer> StartLargerCodeBuffer();
++  std::pair<fextl::shared_ptr<CodeBuffer>, uint64_t>
++  StartLargerCodeBufferWithGeneration(const fextl::shared_ptr<CodeBuffer>& ExpectedPrev);
+ 
+   // Allocate a new CodeBuffer with maximum internal size.
+   // Subsequent calls to GetLatest will point to the returned buffer.
+   fextl::shared_ptr<CodeBuffer> StartMaximalCodeBuffer();
+ 
++  void LockCodeBufferManagerBeforeFork() {
++    LatestMutex.lock();
++  }
++  void UnlockCodeBufferManagerAfterFork() {
++    LatestMutex.unlock();
++  }
++
+   virtual void OnCodeBufferAllocated(const std::shared_ptr<CodeBuffer>&) {};
+ 
+ private:
++  mutable std::mutex LatestMutex;
+   fextl::shared_ptr<CodeBuffer> Latest;
++  std::atomic<uint64_t> LatestGeneration {0};
+ 
+   fextl::shared_ptr<CodeBuffer> AllocateNew(size_t Size);
+ 
+diff --git a/FEXCore/include/FEXCore/Core/Context.h b/FEXCore/include/FEXCore/Core/Context.h
+index 731b5756c..734dc2403 100644
+--- a/FEXCore/include/FEXCore/Core/Context.h
++++ b/FEXCore/include/FEXCore/Core/Context.h
+@@ -165,6 +165,12 @@ public:
+    */
+   FEX_DEFAULT_VISIBILITY virtual bool IsAddressInCodeBuffer(FEXCore::Core::InternalThreadState* Thread, uintptr_t Address) const = 0;
+ 
++  /**
++   * @brief Migrates the thread off a stale CodeBuffer generation when safe (no active signal frame).
++   * Fast-path is a single relaxed/acquire generation check with zero locks.
++   */
++  FEX_DEFAULT_VISIBILITY virtual void SyncThreadCodeBufferIfStale(FEXCore::Core::InternalThreadState* Thread) = 0;
++
+   /**
+    * @brief Informs the context if hardware TSO is supported.
+    * Once hardware TSO is enabled, then TSO emulation through atomics is disabled and relies on the hardware.
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+index aa6ac5bde..bd238c1f2 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+@@ -960,6 +960,10 @@ void SyscallHandler::HandleSyscall(FEXCore::Core::CpuStateFrame* Frame) {
+   // Grab the return address which will be inside the JIT.
+   const uint64_t JITPC = reinterpret_cast<uint64_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+   const auto Is64Bit = Is64BitMode();
++  auto Thread = FEX::HLE::ThreadManager::GetStateObjectFromCPUState(Frame);
++
++  // Release any stale CodeBuffer before entering a potentially blocking syscall.
++  CTX->SyncThreadCodeBufferIfStale(Thread->Thread);
+ 
+   // TODO: At some point these will be runtime selectable based on `syscall` versus `int 0x80` entrypoint.
+   if (Is64Bit) {
+@@ -968,8 +972,10 @@ void SyscallHandler::HandleSyscall(FEXCore::Core::CpuStateFrame* Frame) {
+     HandleSyscallImpl<false>(Frame, JITPC);
+   }
+ 
++  // Also migrate if a CodeBuffer rollover occurred while this thread was blocked in the syscall.
++  CTX->SyncThreadCodeBufferIfStale(Thread->Thread);
++
+   // Skip past the `syscall` or `int 0x80` instruction (both are 2 bytes) unless a ptrace tracer rewrote RIP.
+-  auto Thread = FEX::HLE::ThreadManager::GetStateObjectFromCPUState(Frame);
+   if (const uint64_t NewRip = PtraceEmu::TakePendingRip()) {
+     Thread->Thread->CurrentFrame->State.rip = NewRip;
+   } else {

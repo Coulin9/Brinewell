@@ -43,6 +43,26 @@ if (( ${#patches[@]} )); then
     for patch in "${patches[@]}"; do
         git -C "$stage/src" apply --no-index "$patch"
     done
+    # Avoid Ninja CONFIGURE_DEPENDS re-run loops when the podman builder VM clock lags the host.
+    python3 -c '
+import os, sys, time
+cutoff = time.time() - 86400
+for root, dirs, files in os.walk(sys.argv[1], topdown=False):
+    for name in files:
+        p = os.path.join(root, name)
+        try:
+            st = os.lstat(p)
+            if not os.path.islink(p) and st.st_mtime > cutoff:
+                os.utime(p, (cutoff, cutoff))
+        except OSError:
+            pass
+    try:
+        st = os.lstat(root)
+        if st.st_mtime > cutoff:
+            os.utime(root, (cutoff, cutoff))
+    except OSError:
+        pass
+' "$stage/src"
     SOURCE="$stage/src"
 fi
 builder run --rm -v "$SOURCE:/src:ro" -v "$OUTDIR:/out" -e "FEX_EAC_TAG=$VERSION" -e "FEX_EAC_SHA=$COMMIT" "$IMAGE" bash -euc '
