@@ -1,5 +1,38 @@
 # 更新日志
 
+## 0.3.1
+
+### 新功能
+
+- **DLSS-G 帧生成**：Neptune / D3DMetal 新增原生 D3D12 NGX DLSS-G 帧生成支持，并提供 RTX 4060
+  显卡身份伪装。
+- **DirectX 光线追踪（DXR）**：在支持硬件光追的 Apple Silicon（Apple9 / M3 及更新机型）上启用
+  D3D12 DXR 支持，并在主界面显示硬件光追支持状态；DXR 状态对象在后台管线工作池中异步编译，
+  不阻塞渲染环。
+- **ARM64EC Proton 支持 D3DMetal 与 NGX**：Neptune / D3DMetal 后端现同时支持 x86-64 与 ARM64EC
+  Proton 兼容工具，支持在 ARM64EC 游戏中启用 NGX。
+- **FEX 首次启动静态预编译与进度叠层**：首次启动游戏前自动对 Proton（PE/ELF）、Neptune 及游戏
+  x86-64 模块进行静态预编译，并在虚拟机窗口中实时展示预编译进度。
+- **统一按游戏着色器缓存与设置管理**：D3DMetal、Mullion（含 D3D11 二进制归档）与 KosmicKrisp
+  （含 Metal 4 二进制归档）统一按游戏隔离并持久化着色器缓存；设置中新增“着色器缓存”管理界面，
+  支持查看占用并清理旧版/临时缓存或清空全部缓存。
+
+### 内存与性能优化
+
+- **统一内存与显存预算治理**：使用 `hv_vm_allocate` 分配客体内存并启用 macOS 气球页面替换回收；
+  消除宿主与来宾间的 virtio-fs 及磁盘 I/O 双重缓存；统一计算 Neptune 与 Venus 的 GPU 显存预算并
+  接入来宾预算变化通知，在 macOS 内存压力下动态缩放显存预算、清理 DXIL 着色器转换缓存、收缩
+  共享内存/D3D12 暂存池与解码临时池，并限制 KosmicKrisp Metal 命令分配器内存增长。
+- **FEX 与来宾内存占用优化**：重构 FEX 的 DiskCache、StaticCodeCache 与 CodeBuffer 为按需懒加载、
+  紧凑索引及代际迁移以大幅降低内存膨胀；来宾侧优化 zram/回收 sysctl 参数，并新增游戏运行期间的
+  Steam CEF 内存守护服务（`brinewell-memory-guard`）。
+
+### 其他改进
+
+- 独立 3DMark 启动器不再覆写 `STEAM_COMPAT_FEX_CONFIG`，保留 FEX 默认 `Multiblock` 与
+  `TSOEnabled` 优化。
+- 离线 Steam 图形索引刷新脚本支持增量更新。
+
 ## 0.3.0
 
 ### 新功能
