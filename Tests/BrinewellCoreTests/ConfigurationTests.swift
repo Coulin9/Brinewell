@@ -598,4 +598,100 @@ final class ConfigurationTests: XCTestCase {
             )
         }
     }
+
+    func testManualGPUMemoryBudgetOptionsValidationAndPrecedence() throws {
+        let gib: UInt64 = 1_073_741_824
+        let mac16 = HostCapabilities(
+            logicalCPUCount: 8,
+            physicalMemoryBytes: 16 * gib,
+            architecture: "arm64",
+            metalDeviceName: "Apple Silicon",
+            metalRecommendedWorkingSetBytes: 10922 << 20
+        )
+        let mac48 = HostCapabilities(
+            logicalCPUCount: 16,
+            physicalMemoryBytes: 48 * gib,
+            architecture: "arm64",
+            metalDeviceName: "Apple Silicon",
+            metalRecommendedWorkingSetBytes: 38338 << 20
+        )
+
+        // 16 GiB Mac with 8 GiB VM: formula max is 4,608 MiB (4.5 GiB)
+        XCTAssertEqual(mac16.automaticGPUMemoryBudgetMiB(forMemoryGiB: 8), 4608)
+        let options16 = mac16.manualGPUMemoryBudgetOptionsMiB(forMemoryGiB: 8)
+        XCTAssertEqual(options16, [1024, 1536, 2048, 2560, 3072, 3584, 4096, 4608])
+        XCTAssertTrue(options16.allSatisfy { $0 <= 4608 })
+
+        // 48 GiB Mac with 16 GiB VM: formula max is 28,672 MiB (28 GiB), includes 4.5 / 8 / 12 / 28 GiB
+        let options48 = mac48.manualGPUMemoryBudgetOptionsMiB(forMemoryGiB: 16)
+        XCTAssertTrue(options48.contains(4608))
+        XCTAssertTrue(options48.contains(8192))
+        XCTAssertTrue(options48.contains(12288))
+        XCTAssertEqual(options48.last, 28672)
+        XCTAssertEqual(options48, options48.sorted())
+
+        // Non-512-aligned Metal cap (48 GiB Mac, 4 GiB VM -> 38,338 MiB) ends at exact formula max
+        let options48SmallVM = mac48.manualGPUMemoryBudgetOptionsMiB(forMemoryGiB: 4)
+        XCTAssertEqual(options48SmallVM.last, 38338)
+        XCTAssertTrue(options48SmallVM.allSatisfy { $0 <= 38338 })
+
+        // Formatting helper
+        XCTAssertEqual(GPUMemoryBudget.formatMiB(512), "512 MiB")
+        XCTAssertEqual(GPUMemoryBudget.formatMiB(4096), "4 GiB")
+        XCTAssertEqual(GPUMemoryBudget.formatMiB(4608), "4.5 GiB")
+        XCTAssertEqual(GPUMemoryBudget.formatMiB(38338), "37.4 GiB (38338 MiB)")
+
+        // Resolution with configuredBudgetMiB: manual <= max uses manual, > max clamps to formula max, env wins
+        XCTAssertEqual(
+            resolveGPUMemoryBudget(
+                hostPhysicalBytes: 48 * gib,
+                vmMemoryMiB: 16384,
+                metalRecommendedWorkingSetBytes: 38338 << 20,
+                configuredBudgetMiB: 4608
+            ),
+            GPUMemoryBudget(budgetMiB: 4608, source: .manual)
+        )
+        XCTAssertEqual(
+            resolveGPUMemoryBudget(
+                hostPhysicalBytes: 16 * gib,
+                vmMemoryMiB: 8192,
+                metalRecommendedWorkingSetBytes: 10922 << 20,
+                configuredBudgetMiB: 8192
+            ),
+            GPUMemoryBudget(budgetMiB: 4608, source: .manual)
+        )
+        XCTAssertEqual(
+            resolveGPUMemoryBudget(
+                hostPhysicalBytes: 48 * gib,
+                vmMemoryMiB: 16384,
+                metalRecommendedWorkingSetBytes: 38338 << 20,
+                configuredBudgetMiB: 4608,
+                launchEnvironment: ["NPT_GPU_BUDGET_MIB": "8192"]
+            ),
+            GPUMemoryBudget(budgetMiB: 8192, source: .override)
+        )
+        XCTAssertEqual(
+            resolveGPUMemoryBudget(
+                hostPhysicalBytes: 48 * gib,
+                vmMemoryMiB: 16384,
+                metalRecommendedWorkingSetBytes: 38338 << 20,
+                configuredBudgetMiB: 4608,
+                launchEnvironment: ["NPT_GPU_BUDGET_MIB": "0"]
+            ),
+            GPUMemoryBudget(budgetMiB: 0, source: .disabled)
+        )
+
+        // Configuration Codable & validation
+        let legacy = try JSONDecoder().decode(VMConfiguration.self, from: Data(#"{"cpuCount":4,"memoryGiB":8}"#.utf8))
+        XCTAssertNil(legacy.gpuMemoryBudgetMiB)
+        XCTAssertNoThrow(try legacy.validate(for: mac16))
+
+        let manualConfig = VMConfiguration(cpuCount: 4, memoryGiB: 8, gpuMemoryBudgetMiB: 4608)
+        let roundTripped = try JSONDecoder().decode(VMConfiguration.self, from: try JSONEncoder().encode(manualConfig))
+        XCTAssertEqual(roundTripped.gpuMemoryBudgetMiB, 4608)
+        XCTAssertNoThrow(try roundTripped.validate(for: mac16))
+
+        XCTAssertThrowsError(try VMConfiguration(cpuCount: 4, memoryGiB: 8, gpuMemoryBudgetMiB: 511).validate(for: mac16))
+        XCTAssertThrowsError(try VMConfiguration(cpuCount: 4, memoryGiB: 8, gpuMemoryBudgetMiB: 4609).validate(for: mac16))
+    }
 }

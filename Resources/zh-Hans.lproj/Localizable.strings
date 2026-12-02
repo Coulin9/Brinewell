@@ -457,3 +457,11 @@
 "Shader caches are archived per game for D3DMetal, Mullion, and KosmicKrisp to reduce shader compilation stutter on subsequent launches." = "D3DMetal、Mullion 与 KosmicKrisp 均按游戏归档着色器缓存，以减少二次启动时的着色器编译卡顿。";
 "Stop the virtual machine to clear shader caches." = "请先关闭虚拟机再清理着色器缓存。";
 "All cached shaders for D3DMetal, Mullion, and KosmicKrisp will be deleted and recompiled on the next game launch." = "D3DMetal、Mullion 与 KosmicKrisp 的全部已缓存着色器将被删除，并在下次启动游戏时重新编译。";
+
+/* Video Memory */
+"Video Memory" = "显存容量";
+"Automatic (%@)" = "自动（%@）";
+"Manual" = "手动";
+"Automatically calculated for Neptune and Venus from Mac memory and VM memory (%@)." = "根据 Mac 内存与虚拟机内存为 Neptune 与 Venus 自动计算（%@）。";
+"Applies to Neptune and Venus at next startup. Maximum is %@ based on current Mac memory and VM memory." = "下次启动时应用于 Neptune 与 Venus。按当前 Mac 内存与虚拟机内存计算，上限为 %@。";
+"Video memory must be between %@ and %@." = "显存容量必须介于 %@ 和 %@ 之间。";

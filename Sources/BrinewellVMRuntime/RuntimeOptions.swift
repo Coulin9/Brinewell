@@ -56,6 +56,7 @@ public struct RuntimeOptions {
     let disk: String
     let cpus: UInt8
     let memoryMiB: UInt32
+    let gpuMemoryBudgetMiB: UInt64?
     let display: VMDisplayConfiguration
     let hostDisplayID: UInt32?
     let runDirectory: URL
@@ -85,7 +86,7 @@ public struct RuntimeOptions {
     /// Pass only a descriptor obtained from dupDiskFD(); it must remain open across boots.
     public init(arguments: [String], retainingDiskFD: Int32? = nil) throws {
         let accepted: Set<String> = [
-            "--resources", "--disk", "--cpus", "--memory-gib", "--run-directory", "--ssh-port",
+            "--resources", "--disk", "--cpus", "--memory-gib", "--gpu-memory-budget-mib", "--run-directory", "--ssh-port",
             "--graphics-backend", "--d3dmetal-framework", "--neptune-aperture-mib", "--neptune-multi-ring",
             "--game-hud", "--game-hud-level", "--game-hud-position",
             "--display-width", "--display-height", "--display-refresh-rate",
@@ -118,7 +119,22 @@ public struct RuntimeOptions {
             throw RuntimeError("invalid display options: expected integer width, height and refresh rate")
         }
         let display = VMDisplayConfiguration(width: width, height: height, refreshRate: refreshRate)
-        let config = VMConfiguration(diskImagePath: diskPath, cpuCount: cpu, memoryGiB: memory, display: display)
+        let parsedGPUMemoryBudgetMiB: Int?
+        if let text = values["--gpu-memory-budget-mib"] {
+            guard let parsed = Int(text), parsed > 0, text == String(parsed) else {
+                throw RuntimeError("invalid GPU memory budget: \(text)")
+            }
+            parsedGPUMemoryBudgetMiB = parsed
+        } else {
+            parsedGPUMemoryBudgetMiB = nil
+        }
+        let config = VMConfiguration(
+            diskImagePath: diskPath,
+            cpuCount: cpu,
+            memoryGiB: memory,
+            gpuMemoryBudgetMiB: parsedGPUMemoryBudgetMiB,
+            display: display
+        )
         try config.validate(for: HostCapabilities.detect())
         if let path = values["--network-config"] {
             guard path.hasPrefix("/"), !path.utf8.contains(0) else {
@@ -255,6 +271,7 @@ public struct RuntimeOptions {
         disk = diskPath
         cpus = cpuByte
         memoryMiB = mib
+        gpuMemoryBudgetMiB = parsedGPUMemoryBudgetMiB.map(UInt64.init)
         self.display = display
         runDirectory = URL(fileURLWithPath: runPath, isDirectory: true)
         sshPort = port

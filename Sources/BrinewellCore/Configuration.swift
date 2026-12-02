@@ -95,6 +95,47 @@ public struct HostCapabilities: Codable, Sendable {
         let physicalGiB = Int(physicalMemoryBytes / 1_073_741_824)
         return max(1, physicalGiB - 4)
     }
+
+    /// Formula-computed maximum GPU working-set budget in MiB for the given VM memory size.
+    public func automaticGPUMemoryBudgetMiB(forMemoryGiB memoryGiB: Int) -> Int {
+        let vmMiB = UInt64(max(0, memoryGiB)) * 1024
+        return Int(BrinewellCore.automaticGPUMemoryBudgetMiB(
+            hostPhysicalBytes: physicalMemoryBytes,
+            vmMemoryMiB: vmMiB,
+            metalRecommendedWorkingSetBytes: metalRecommendedWorkingSetBytes
+        ))
+    }
+
+    /// Curated manual GPU memory options (in MiB), strictly capped at the formula-computed maximum.
+    public func manualGPUMemoryBudgetOptionsMiB(forMemoryGiB memoryGiB: Int) -> [Int] {
+        let maximumMiB = automaticGPUMemoryBudgetMiB(forMemoryGiB: memoryGiB)
+        guard maximumMiB > 0 else { return [] }
+        guard maximumMiB >= 1024 else { return [maximumMiB] }
+
+        var options: [Int] = []
+        // 0.5 GiB steps from 1 GiB up to 8 GiB (covers 4.5 GiB for 16 GiB Mac, 6.5 GiB, 8 GiB, etc.)
+        var candidate = 1024
+        while candidate <= min(maximumMiB, 8192) {
+            options.append(candidate)
+            candidate += 512
+        }
+        // 1 GiB steps from 9 GiB up to 16 GiB (covers 12 GiB for 32 GiB Mac, etc.)
+        candidate = 9216
+        while candidate <= min(maximumMiB, 16384) {
+            options.append(candidate)
+            candidate += 1024
+        }
+        // 2 GiB steps above 16 GiB (covers 28 GiB for 48 GiB Mac, etc.)
+        candidate = 18432
+        while candidate <= maximumMiB {
+            options.append(candidate)
+            candidate += 2048
+        }
+        if options.last != maximumMiB {
+            options.append(maximumMiB)
+        }
+        return options
+    }
 }
 
 /// External settings can disable ray tracing, but cannot override missing hardware support.
@@ -122,9 +163,12 @@ public func raytracingEnabled(hardwareSupported: Bool, launchEnvironment: [Strin
 public struct GPUMemoryBudget: Equatable, Sendable {
     public enum Source: String, Equatable, Sendable {
         case automatic = "auto"
+        case manual = "manual"
         case override = "override"
         case disabled = "disabled"
     }
+
+    public static let minimumManualMiB: Int = 512
 
     public let budgetMiB: UInt64
     public let source: Source
@@ -133,23 +177,64 @@ public struct GPUMemoryBudget: Equatable, Sendable {
         self.budgetMiB = budgetMiB
         self.source = source
     }
+
+    public static func formatMiB(_ mib: Int) -> String {
+        if mib >= 1024, mib % 1024 == 0 {
+            return "\(mib / 1024) GiB"
+        }
+        if mib >= 1024, mib % 512 == 0 {
+            return "\(mib / 1024).5 GiB"
+        }
+        if mib >= 1024 {
+            return String(format: "%.1f GiB (%d MiB)", Double(mib) / 1024.0, mib)
+        }
+        return "\(mib) MiB"
+    }
+}
+
+private func metalRecommendedBudgetMiB(
+    hostPhysicalBytes: UInt64,
+    metalRecommendedWorkingSetBytes: UInt64?
+) -> UInt64 {
+    let hostMiB = hostPhysicalBytes >> 20
+    if let bytes = metalRecommendedWorkingSetBytes, bytes >= (256 << 20) {
+        return bytes >> 20
+    }
+    return max(256, (hostMiB * 2) / 3)
+}
+
+/// Formula-computed unified-memory GPU working-set budget in MiB for the given host and VM memory.
+public func automaticGPUMemoryBudgetMiB(
+    hostPhysicalBytes: UInt64,
+    vmMemoryMiB: UInt64,
+    metalRecommendedWorkingSetBytes: UInt64?
+) -> UInt64 {
+    let hostMiB = hostPhysicalBytes >> 20
+    let metalMiB = metalRecommendedBudgetMiB(
+        hostPhysicalBytes: hostPhysicalBytes,
+        metalRecommendedWorkingSetBytes: metalRecommendedWorkingSetBytes
+    )
+    let osReserveMiB = min(UInt64(4096), max(min(UInt64(3584), hostMiB / 4), hostMiB / 5))
+    let (reservedMiB, overflow) = osReserveMiB.addingReportingOverflow(vmMemoryMiB)
+    let rawBudgetMiB = (!overflow && hostMiB > reservedMiB) ? (hostMiB - reservedMiB) : 0
+    let floorMiB = min(metalMiB, UInt64(2048))
+    return min(metalMiB, max(floorMiB, rawBudgetMiB))
 }
 
 /// Computes the unified-memory GPU working-set budget shared by Neptune and Venus.
+/// Precedence: `NPT_GPU_BUDGET_MIB` env override > manual `configuredBudgetMiB` (clamped to formula max) > automatic formula.
 /// Returns `budgetMiB == 0` only when explicitly disabled via `NPT_GPU_BUDGET_MIB=0`.
 public func resolveGPUMemoryBudget(
     hostPhysicalBytes: UInt64,
     vmMemoryMiB: UInt64,
     metalRecommendedWorkingSetBytes: UInt64?,
+    configuredBudgetMiB: UInt64? = nil,
     launchEnvironment: [String: String] = [:]
 ) -> GPUMemoryBudget {
-    let hostMiB = hostPhysicalBytes >> 20
-    let metalMiB: UInt64 = {
-        if let bytes = metalRecommendedWorkingSetBytes, bytes >= (256 << 20) {
-            return bytes >> 20
-        }
-        return max(256, (hostMiB * 2) / 3)
-    }()
+    let metalMiB = metalRecommendedBudgetMiB(
+        hostPhysicalBytes: hostPhysicalBytes,
+        metalRecommendedWorkingSetBytes: metalRecommendedWorkingSetBytes
+    )
 
     if let raw = launchEnvironment["NPT_GPU_BUDGET_MIB"]?
         .trimmingCharacters(in: CharacterSet(charactersIn: " \t\n\r")),
@@ -159,17 +244,23 @@ public func resolveGPUMemoryBudget(
         if parsed == 0 {
             return GPUMemoryBudget(budgetMiB: 0, source: .disabled)
         }
-        if parsed >= 512 {
+        if parsed >= UInt64(GPUMemoryBudget.minimumManualMiB) {
             return GPUMemoryBudget(budgetMiB: min(parsed, metalMiB), source: .override)
         }
     }
 
-    let osReserveMiB = min(UInt64(4096), max(min(UInt64(3584), hostMiB / 4), hostMiB / 5))
-    let (reservedMiB, overflow) = osReserveMiB.addingReportingOverflow(vmMemoryMiB)
-    let rawBudgetMiB = (!overflow && hostMiB > reservedMiB) ? (hostMiB - reservedMiB) : 0
-    let floorMiB = min(metalMiB, UInt64(2048))
-    let clampedMiB = min(metalMiB, max(floorMiB, rawBudgetMiB))
-    return GPUMemoryBudget(budgetMiB: clampedMiB, source: .automatic)
+    let automaticMiB = automaticGPUMemoryBudgetMiB(
+        hostPhysicalBytes: hostPhysicalBytes,
+        vmMemoryMiB: vmMemoryMiB,
+        metalRecommendedWorkingSetBytes: metalRecommendedWorkingSetBytes
+    )
+
+    if let configured = configuredBudgetMiB,
+       configured >= UInt64(min(GPUMemoryBudget.minimumManualMiB, Int(automaticMiB))) {
+        return GPUMemoryBudget(budgetMiB: min(configured, automaticMiB), source: .manual)
+    }
+
+    return GPUMemoryBudget(budgetMiB: automaticMiB, source: .automatic)
 }
 
 public enum GraphicsBackend: String, Codable, Sendable, CaseIterable {
@@ -272,6 +363,8 @@ public struct VMConfiguration: Codable, Equatable, Sendable {
     public var diskImagePath: String?
     public var cpuCount: Int
     public var memoryGiB: Int
+    /// Optional manual GPU working-set budget in MiB (`nil` uses the automatic formula).
+    public var gpuMemoryBudgetMiB: Int?
     public var display: VMDisplayConfiguration
     public var graphicsBackend: GraphicsBackend
     public var d3dMetalFrameworkPath: String?
@@ -284,6 +377,7 @@ public struct VMConfiguration: Codable, Equatable, Sendable {
     public var pendingDiskShrink: PendingDiskShrink?
 
     public init(diskImagePath: String? = nil, cpuCount: Int, memoryGiB: Int,
+                gpuMemoryBudgetMiB: Int? = nil,
                 graphicsBackend: GraphicsBackend = .automatic,
                 d3dMetalFrameworkPath: String? = nil,
                 neptuneApertureMiB: Int = 32768,
@@ -297,6 +391,7 @@ public struct VMConfiguration: Codable, Equatable, Sendable {
         self.diskImagePath = diskImagePath
         self.cpuCount = cpuCount
         self.memoryGiB = memoryGiB
+        self.gpuMemoryBudgetMiB = gpuMemoryBudgetMiB
         self.display = display
         self.graphicsBackend = graphicsBackend
         self.d3dMetalFrameworkPath = d3dMetalFrameworkPath
@@ -310,7 +405,7 @@ public struct VMConfiguration: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case diskImagePath, cpuCount, memoryGiB, display, graphicsBackend
+        case diskImagePath, cpuCount, memoryGiB, gpuMemoryBudgetMiB, display, graphicsBackend
         case d3dMetalFrameworkPath, neptuneApertureMiB, neptuneMultiRing, sharedFolder, network
         case gameHUDLevel, gameHUDPosition, pendingDiskShrink
     }
@@ -320,6 +415,7 @@ public struct VMConfiguration: Codable, Equatable, Sendable {
         diskImagePath = try container.decodeIfPresent(String.self, forKey: .diskImagePath)
         cpuCount = try container.decode(Int.self, forKey: .cpuCount)
         memoryGiB = try container.decode(Int.self, forKey: .memoryGiB)
+        gpuMemoryBudgetMiB = try container.decodeIfPresent(Int.self, forKey: .gpuMemoryBudgetMiB)
         display = try container.decodeIfPresent(VMDisplayConfiguration.self, forKey: .display) ?? VMDisplayConfiguration()
         graphicsBackend = try container.decodeIfPresent(GraphicsBackend.self, forKey: .graphicsBackend) ?? .automatic
         d3dMetalFrameworkPath = try container.decodeIfPresent(String.self, forKey: .d3dMetalFrameworkPath)
@@ -372,6 +468,13 @@ public struct VMConfiguration: Codable, Equatable, Sendable {
         guard (1...host.maximumMemoryGiB).contains(memoryGiB) else {
             throw ConfigurationError.invalidMemoryGiB(maximum: host.maximumMemoryGiB)
         }
+        if let gpuMemoryBudgetMiB {
+            let maximumMiB = host.automaticGPUMemoryBudgetMiB(forMemoryGiB: memoryGiB)
+            let minimumMiB = min(GPUMemoryBudget.minimumManualMiB, maximumMiB)
+            guard (minimumMiB...maximumMiB).contains(gpuMemoryBudgetMiB) else {
+                throw ConfigurationError.invalidGPUMemoryBudget(minimumMiB: minimumMiB, maximumMiB: maximumMiB)
+            }
+        }
         guard (8192...65536).contains(neptuneApertureMiB) else {
             throw ConfigurationError.invalidNeptuneAperture
         }
@@ -391,6 +494,7 @@ public struct VMConfiguration: Codable, Equatable, Sendable {
 private enum ConfigurationError: LocalizedError {
     case invalidCPUCount(maximum: Int)
     case invalidMemoryGiB(maximum: Int)
+    case invalidGPUMemoryBudget(minimumMiB: Int, maximumMiB: Int)
     case invalidDiskImagePath
     case invalidNeptuneAperture
     case invalidD3DMetalFrameworkPath
@@ -402,6 +506,8 @@ private enum ConfigurationError: LocalizedError {
             return String(localized: "CPU count must be between 1 and \(maximum).")
         case .invalidMemoryGiB(let maximum):
             return String(localized: "Memory must be between 1 and \(maximum) GiB.")
+        case .invalidGPUMemoryBudget(let minimumMiB, let maximumMiB):
+            return String(localized: "Video memory must be between \(GPUMemoryBudget.formatMiB(minimumMiB)) and \(GPUMemoryBudget.formatMiB(maximumMiB)).")
         case .invalidDiskImagePath:
             return String(localized: "The disk image must be an absolute path to a readable regular file.")
         case .invalidNeptuneAperture:

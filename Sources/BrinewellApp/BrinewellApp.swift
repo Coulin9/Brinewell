@@ -267,6 +267,13 @@ final class AppModel: ObservableObject {
                 if changed.diskImagePath != old.diskImagePath { fresh.diskImagePath = changed.diskImagePath }
                 if changed.cpuCount != old.cpuCount { fresh.cpuCount = changed.cpuCount }
                 if changed.memoryGiB != old.memoryGiB { fresh.memoryGiB = changed.memoryGiB }
+                if changed.gpuMemoryBudgetMiB != old.gpuMemoryBudgetMiB { fresh.gpuMemoryBudgetMiB = changed.gpuMemoryBudgetMiB }
+                if let manualMiB = fresh.gpuMemoryBudgetMiB {
+                    let maximumMiB = host.automaticGPUMemoryBudgetMiB(forMemoryGiB: fresh.memoryGiB)
+                    if manualMiB > maximumMiB {
+                        fresh.gpuMemoryBudgetMiB = maximumMiB
+                    }
+                }
                 if changed.display != old.display { fresh.display = changed.display }
                 if changed.graphicsBackend != old.graphicsBackend { fresh.graphicsBackend = changed.graphicsBackend }
                 if changed.d3dMetalFrameworkPath != old.d3dMetalFrameworkPath { fresh.d3dMetalFrameworkPath = changed.d3dMetalFrameworkPath }
@@ -728,6 +735,57 @@ private struct SettingsView: View {
         model.applyDiskCapacity(request)
     }
 
+    private var automaticGPUMemoryMiB: Int {
+        model.host.automaticGPUMemoryBudgetMiB(forMemoryGiB: model.configuration.memoryGiB)
+    }
+
+    private var manualGPUMemoryOptionsMiB: [Int] {
+        var options = model.host.manualGPUMemoryBudgetOptionsMiB(forMemoryGiB: model.configuration.memoryGiB)
+        if let current = model.configuration.gpuMemoryBudgetMiB,
+           current >= min(GPUMemoryBudget.minimumManualMiB, automaticGPUMemoryMiB),
+           current <= automaticGPUMemoryMiB,
+           !options.contains(current) {
+            options.append(current)
+            options.sort()
+        }
+        return options
+    }
+
+    private var memorySelection: Binding<Int> {
+        Binding(get: { model.configuration.memoryGiB }, set: { newMemoryGiB in
+            var updated = model.configuration
+            updated.memoryGiB = newMemoryGiB
+            if let manualMiB = updated.gpuMemoryBudgetMiB {
+                let maximumMiB = model.host.automaticGPUMemoryBudgetMiB(forMemoryGiB: newMemoryGiB)
+                if manualMiB > maximumMiB {
+                    updated.gpuMemoryBudgetMiB = model.host.manualGPUMemoryBudgetOptionsMiB(forMemoryGiB: newMemoryGiB).last ?? maximumMiB
+                }
+            }
+            model.configuration = updated
+        })
+    }
+
+    private var gpuMemoryModeSelection: Binding<Bool> {
+        Binding(get: { model.configuration.gpuMemoryBudgetMiB != nil }, set: { isManual in
+            if isManual {
+                if model.configuration.gpuMemoryBudgetMiB == nil {
+                    model.configuration.gpuMemoryBudgetMiB = manualGPUMemoryOptionsMiB.last ?? automaticGPUMemoryMiB
+                }
+            } else {
+                model.configuration.gpuMemoryBudgetMiB = nil
+            }
+        })
+    }
+
+    private var gpuMemoryCapacitySelection: Binding<Int> {
+        Binding(
+            get: { model.configuration.gpuMemoryBudgetMiB ?? automaticGPUMemoryMiB },
+            set: { selectedMiB in
+                model.configuration.gpuMemoryBudgetMiB = min(selectedMiB, automaticGPUMemoryMiB)
+            }
+        )
+    }
+
     private var resolutionSelection: Binding<DisplayResolution> {
         Binding(get: { model.configuration.display.resolution }, set: { resolution in
             var requested = model.configuration.display
@@ -832,7 +890,23 @@ private struct SettingsView: View {
             RemoteAccessSettingsSection(model: model, vm: vm)
             Section("Resources") {
                 Stepper("CPU: \(model.configuration.cpuCount)", value: $model.configuration.cpuCount, in: 1...model.host.maximumCPUs)
-                Stepper("Memory: \(model.configuration.memoryGiB) GiB", value: $model.configuration.memoryGiB, in: 1...model.host.maximumMemoryGiB)
+                Stepper("Memory: \(model.configuration.memoryGiB) GiB", value: memorySelection, in: 1...model.host.maximumMemoryGiB)
+                Picker("Video Memory", selection: gpuMemoryModeSelection) {
+                    Text("Automatic (\(GPUMemoryBudget.formatMiB(automaticGPUMemoryMiB)))").tag(false)
+                    Text("Manual").tag(true)
+                }
+                if model.configuration.gpuMemoryBudgetMiB != nil {
+                    Picker("Capacity", selection: gpuMemoryCapacitySelection) {
+                        ForEach(manualGPUMemoryOptionsMiB, id: \.self) { mib in
+                            Text(verbatim: GPUMemoryBudget.formatMiB(mib)).tag(mib)
+                        }
+                    }
+                    Text("Applies to Neptune and Venus at next startup. Maximum is \(GPUMemoryBudget.formatMiB(automaticGPUMemoryMiB)) based on current Mac memory and VM memory.")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else {
+                    Text("Automatically calculated for Neptune and Venus from Mac memory and VM memory (\(GPUMemoryBudget.formatMiB(automaticGPUMemoryMiB))).")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
             }.disabled(vm.busy)
             Section("Virtual Machine Display") {
                 if let capabilities = model.displayCapabilities {

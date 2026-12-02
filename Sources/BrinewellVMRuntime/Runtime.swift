@@ -162,6 +162,7 @@ public final class Runtime {
                 hostPhysicalBytes: detectedHost.physicalMemoryBytes,
                 vmMemoryMiB: UInt64(options.memoryMiB),
                 metalRecommendedWorkingSetBytes: detectedHost.metalRecommendedWorkingSetBytes,
+                configuredBudgetMiB: options.gpuMemoryBudgetMiB,
                 launchEnvironment: launchEnvironment
             )
             let sanitizedPrefixes = ["NPT_", "DMN_", "STEAMAC_", "BRINEWELL_WMTR", "WMTR_"]

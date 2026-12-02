@@ -167,3 +167,11 @@
 "Shader caches are archived per game for D3DMetal, Mullion, and KosmicKrisp to reduce shader compilation stutter on subsequent launches." = "Shader caches are archived per game for D3DMetal, Mullion, and KosmicKrisp to reduce shader compilation stutter on subsequent launches.";
 "Stop the virtual machine to clear shader caches." = "Stop the virtual machine to clear shader caches.";
 "All cached shaders for D3DMetal, Mullion, and KosmicKrisp will be deleted and recompiled on the next game launch." = "All cached shaders for D3DMetal, Mullion, and KosmicKrisp will be deleted and recompiled on the next game launch.";
+
+/* Video Memory */
+"Video Memory" = "Video Memory";
+"Automatic (%@)" = "Automatic (%@)";
+"Manual" = "Manual";
+"Automatically calculated for Neptune and Venus from Mac memory and VM memory (%@)." = "Automatically calculated for Neptune and Venus from Mac memory and VM memory (%@).";
+"Applies to Neptune and Venus at next startup. Maximum is %@ based on current Mac memory and VM memory." = "Applies to Neptune and Venus at next startup. Maximum is %@ based on current Mac memory and VM memory.";
+"Video memory must be between %@ and %@." = "Video memory must be between %@ and %@.";

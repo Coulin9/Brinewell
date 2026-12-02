@@ -269,6 +269,40 @@ final class RuntimeOptionsTests: XCTestCase {
         }
     }
 
+    func testGPUMemoryBudgetOptionReachesRuntimeOptionsAndEnforcesBounds() throws {
+        let host = HostCapabilities.detect()
+        let maxForOneGiB = host.automaticGPUMemoryBudgetMiB(forMemoryGiB: 1)
+        try withRuntimeArguments { arguments, _ in
+            let unset = try RuntimeOptions(arguments: arguments)
+            close(unset.diskFD)
+            XCTAssertNil(unset.gpuMemoryBudgetMiB)
+
+            let validMiB = min(2048, maxForOneGiB)
+            let valid = try RuntimeOptions(arguments: arguments + ["--gpu-memory-budget-mib", "\(validMiB)"])
+            close(valid.diskFD)
+            XCTAssertEqual(valid.gpuMemoryBudgetMiB, UInt64(validMiB))
+
+            let atMax = try RuntimeOptions(arguments: arguments + ["--gpu-memory-budget-mib", "\(maxForOneGiB)"])
+            close(atMax.diskFD)
+            XCTAssertEqual(atMax.gpuMemoryBudgetMiB, UInt64(maxForOneGiB))
+
+            for invalid in [
+                ["--gpu-memory-budget-mib"],
+                ["--gpu-memory-budget-mib", "0"],
+                ["--gpu-memory-budget-mib", "-512"],
+                ["--gpu-memory-budget-mib", "256"],
+                ["--gpu-memory-budget-mib", "abc"],
+                ["--gpu-memory-budget-mib", "\(maxForOneGiB + 512)"],
+            ] {
+                do {
+                    let options = try RuntimeOptions(arguments: arguments + invalid)
+                    close(options.diskFD)
+                    XCTFail("Invalid GPU memory budget option was accepted: \(invalid)")
+                } catch { }
+            }
+        }
+    }
+
     func testInvalidModesAndMalformedArgumentsAreRejected() throws {
         try withRuntimeArguments { arguments, _ in
             for displayArguments in [

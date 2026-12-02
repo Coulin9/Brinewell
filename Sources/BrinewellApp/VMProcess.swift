@@ -116,6 +116,9 @@ final class VMProcess: ObservableObject {
                 "--game-hud-level", String(configuration.gameHUDLevel.rawValue),
                 "--game-hud-position", configuration.gameHUDPosition.rawValue,
             ]
+            if let gpuMemoryBudgetMiB = configuration.gpuMemoryBudgetMiB {
+                arguments += ["--gpu-memory-budget-mib", "\(gpuMemoryBudgetMiB)"]
+            }
             if let shrinkHomeKiB {
                 arguments += ["--shrink-home-kib", "\(shrinkHomeKiB)"]
             }
