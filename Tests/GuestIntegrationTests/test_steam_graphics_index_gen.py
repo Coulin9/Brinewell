@@ -1,6 +1,8 @@
 import argparse
 import datetime
+import http.client
 import importlib.util
+import io
 import gzip
 import hashlib
 import json
@@ -11,6 +13,8 @@ import subprocess
 import tempfile
 import unittest
 from unittest import mock
+import urllib.error
+import urllib.parse
 
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts/tools/update-steam-graphics-index.py'
 spec = importlib.util.spec_from_file_location('steam_graphics_index_gen', SCRIPT)
@@ -447,6 +451,38 @@ class IncrementalTests(unittest.TestCase):
         result = subprocess.run([str(wrapper)], text=True, capture_output=True, check=True, env={**os.environ, 'HTTPS_PROXY': 'http://localhost:7897'})
         self.assertIn('Graphics index unchanged', result.stdout)
         self.assertEqual((target.stat().st_ino, target.stat().st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+
+    def test_client_uses_post_and_retries_transient_http_errors(self):
+        client = gen.Client()
+        seen = []
+        responses = [
+            http.client.RemoteDisconnected('Remote end closed connection without response'),
+            http.client.IncompleteRead(b'partial'),
+            io.BytesIO(b'{"curtimestamp":"2026-12-02T03:00:00Z"}'),
+        ]
+
+        def fake_open(request, timeout=None):
+            seen.append((request.get_method(), request.full_url, request.data, request.get_header('Content-type')))
+            item = responses.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        with mock.patch.object(client.opener, 'open', side_effect=fake_open), mock.patch.object(gen.time, 'sleep'):
+            result = client.query({'curtimestamp': 1})
+        self.assertEqual(result, {'curtimestamp': '2026-12-02T03:00:00Z'})
+        self.assertEqual(len(seen), 3)
+        method, url, body, content_type = seen[0]
+        self.assertEqual(method, 'POST')
+        self.assertEqual(url, gen.ENDPOINT)
+        self.assertEqual(content_type, 'application/x-www-form-urlencoded')
+        self.assertEqual(urllib.parse.parse_qs(body.decode('utf-8'))['curtimestamp'], ['1'])
+
+        with mock.patch.object(client.opener, 'open', side_effect=urllib.error.HTTPError(gen.ENDPOINT, 404, 'Not Found', {}, None)) as opened, \
+                mock.patch.object(gen.time, 'sleep'):
+            with self.assertRaises(urllib.error.HTTPError):
+                client.query({'curtimestamp': 1})
+        self.assertEqual(opened.call_count, 1)
 
 
 if __name__ == '__main__':

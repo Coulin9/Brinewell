@@ -5,6 +5,7 @@ import datetime as dt
 import email.utils
 import gzip
 import hashlib
+import http.client
 import json
 import tempfile
 import os
@@ -223,18 +224,19 @@ class Client:
 
     def query(self, params):
         params = dict(params, action='query', format='json', formatversion='2')
-        url = ENDPOINT + '?' + urllib.parse.urlencode(params)
+        body = urllib.parse.urlencode(params).encode('utf-8')
+        headers = {'User-Agent': USER_AGENT, 'Content-Type': 'application/x-www-form-urlencoded'}
         for attempt in range(8):
             time.sleep(max(0, 1.21 - (time.monotonic() - self.last_request)))
             self.last_request = time.monotonic()
             try:
-                request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
+                request = urllib.request.Request(ENDPOINT, data=body, headers=headers)
                 with self.opener.open(request, timeout=60) as response:
                     result = json.load(response)
                 if 'error' in result:
                     raise RuntimeError('MediaWiki API error: ' + str(result['error']))
                 return result
-            except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as error:
+            except (urllib.error.HTTPError, urllib.error.URLError, http.client.HTTPException, OSError) as error:
                 if isinstance(error, urllib.error.HTTPError) and error.code != 429 and not 500 <= error.code <= 599:
                     raise
                 if attempt == 7:
