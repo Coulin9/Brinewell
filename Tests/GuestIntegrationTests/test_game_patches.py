@@ -432,7 +432,7 @@ class GamePatchTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-c",
             "import sys; sys.path.insert(0, sys.argv[1]); import game_patches; "
             "game_patches.MODE_FILE=__import__('pathlib').Path(sys.argv[2]); "
-            "game_patches.patch_state_dir=lambda _: __import__('pathlib').Path(sys.argv[3]); "
+            "game_patches.patch_state_dir=lambda _, state=sys.argv[3]: __import__('pathlib').Path(state); "
             "import importlib.machinery; m=importlib.machinery.SourceFileLoader('launch', sys.argv[1]+'/brinewell-game-launch').load_module(); "
             "m.Path=lambda _: type('Cmdline', (), {'read_text': lambda self: ''})(); "
             "sys.argv=['brinewell-game-launch','--profile','rdr2','--']+sys.argv[4:]; sys.exit(m.main())",
