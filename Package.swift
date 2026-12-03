@@ -17,6 +17,7 @@ let package = Package(
         .executable(name: "Brinewell", targets: ["BrinewellApp"]),
         .executable(name: "brinewell-vm", targets: ["BrinewellVM"]),
         .executable(name: "brinewell-diagnostics", targets: ["BrinewellDiagnostics"]),
+        .executable(name: "brinewell-updater", targets: ["BrinewellUpdater"]),
     ],
     targets: [
         .systemLibrary(name: "CKrun"),
@@ -39,6 +40,7 @@ let package = Package(
                           swiftSettings: [.unsafeFlags(["-Xcc", "-I\(include)"])],
                           linkerSettings: [.unsafeFlags(["-L", frameworks, "-lkrun.1", "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks", "-Xlinker", "-rpath", "-Xlinker", frameworks]), .linkedFramework("AppKit"), .linkedFramework("GameController")]),
         .executableTarget(name: "BrinewellDiagnostics", dependencies: ["BrinewellCore"]),
+        .executableTarget(name: "BrinewellUpdater", dependencies: ["BrinewellCore"]),
         .testTarget(name: "BrinewellCoreTests", dependencies: ["BrinewellCore"]),
         .testTarget(name: "BrinewellDisplayTests", dependencies: ["BrinewellDisplay"]),
         .testTarget(name: "BrinewellVMTests", dependencies: ["BrinewellVMRuntime"],

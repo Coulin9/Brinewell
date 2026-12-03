@@ -7,7 +7,7 @@ NAME=swift
 OUTDIR="$OUT/$NAME"
 INPUT="$(swift_input_digest)"
 
-if component_should_reuse "$NAME" "$INPUT" "$OUTDIR/Brinewell" "$OUTDIR/brinewell-vm" "$OUTDIR/brinewell-diagnostics"; then
+if component_should_reuse "$NAME" "$INPUT" "$OUTDIR/Brinewell" "$OUTDIR/brinewell-vm" "$OUTDIR/brinewell-diagnostics" "$OUTDIR/brinewell-updater"; then
     exit 0
 fi
 
@@ -23,6 +23,7 @@ export BRINEWELL_LIBKRUN_INCLUDE="$ROOT/../libkrun/include"
 swift build --disable-sandbox --package-path "$ROOT" -c release --product Brinewell
 swift build --disable-sandbox --package-path "$ROOT" -c release --product brinewell-vm
 swift build --disable-sandbox --package-path "$ROOT" -c release --product brinewell-diagnostics
+swift build --disable-sandbox --package-path "$ROOT" -c release --product brinewell-updater
 BIN="$(swift build --disable-sandbox --package-path "$ROOT" -c release --show-bin-path)"
-cp "$BIN/Brinewell" "$BIN/brinewell-vm" "$BIN/brinewell-diagnostics" "$OUTDIR/"
-stamp_write "$NAME" "$INPUT" "$OUTDIR/Brinewell" "$OUTDIR/brinewell-vm" "$OUTDIR/brinewell-diagnostics"
+cp "$BIN/Brinewell" "$BIN/brinewell-vm" "$BIN/brinewell-diagnostics" "$BIN/brinewell-updater" "$OUTDIR/"
+stamp_write "$NAME" "$INPUT" "$OUTDIR/Brinewell" "$OUTDIR/brinewell-vm" "$OUTDIR/brinewell-diagnostics" "$OUTDIR/brinewell-updater"

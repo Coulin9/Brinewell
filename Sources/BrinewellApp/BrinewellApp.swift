@@ -8,6 +8,7 @@ final class AppModel: ObservableObject {
     let vm = VMProcess()
     let deployment = DiskDeployment()
     let d3dMetalDeployment = D3DMetalDeployment()
+    let updater = AppUpdater()
     @Published var isShowingSetupSheet = false
     @Published var currentSetupStep: SetupStep = .systemDisk
     @Published var pendingStartAfterSetup = false
@@ -87,11 +88,44 @@ final class AppModel: ObservableObject {
         vm.onTerminateWhenSettled = { [weak self] in
             guard let self, self.needsTerminationWhenSettled else { return }
             self.needsTerminationWhenSettled = false
-            NSApp.terminate(nil)
+            // Defer out of any active @MainActor Swift Task so NSApp.terminate's
+            // nested run loop cannot deadlock MainActor tasks in finishTermination.
+            DispatchQueue.main.async { NSApp.terminate(nil) }
         }
         vm.onSettled = { [weak self] in
             self?.refreshDiskAvailability()
             self?.finishPendingDiskShrink()
+        }
+        updater.networkConfiguration = { [weak self] in
+            self?.configuration.network ?? VMNetworkConfiguration()
+        }
+        updater.isVMBusy = { [weak self] in
+            self?.vm.busy == true
+        }
+        updater.blockingTaskMessage = { [weak self] in
+            guard let self else { return nil }
+            if self.diskResizing {
+                return String(localized: "Wait for the system disk resize to finish before installing the update.")
+            }
+            if self.deployment.busy {
+                return String(localized: "Wait for SteamOS installation to finish before installing the update.")
+            }
+            if self.d3dMetalDeployment.isActive {
+                return String(localized: "Wait for D3DMetal setup to finish before installing the update.")
+            }
+            if self.isShowingSetupSheet {
+                return String(localized: "Finish or close initial setup before installing the update.")
+            }
+            if self.migrationBlocked {
+                return String(localized: "Resolve the data migration issue before installing the update.")
+            }
+            return nil
+        }
+        updater.requestVMShutdown = { [weak self] in
+            self?.vm.stop()
+        }
+        updater.requestTerminationForUpdate = {
+            DispatchQueue.main.async { NSApp.terminate(nil) }
         }
     }
     func refreshDisplayCapabilities() {
@@ -177,7 +211,7 @@ final class AppModel: ObservableObject {
     }
     private var startAfterDiskResize = false
     func start() {
-        guard !isTerminating, !vm.busy, !deployment.busy, !d3dMetalDeployment.isActive, !starting else { return }
+        guard !isTerminating, !vm.busy, !deployment.busy, !d3dMetalDeployment.isActive, !starting, !updater.isInstalling else { return }
         guard !diskResizing else { return }
         refreshDiskAvailability()
         evaluateSetupReadiness()
@@ -590,6 +624,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await model.waitForDiskResize()
                 await model.deployment.cancel()
                 await model.d3dMetalDeployment.cancelAndWait()
+                if model.updater.armedStagedUpdate != nil {
+                    let launched = model.updater.spawnHelperForArmedUpdate()
+                    guard quitting else { return }
+                    quitting = false
+                    if !launched {
+                        model.setTerminating(false)
+                    }
+                    sender.reply(toApplicationShouldTerminate: launched)
+                    return
+                }
+                await model.updater.cancelAndCleanForManualQuit()
             }
             guard quitting else { return }
             quitting = false
@@ -599,7 +644,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if quitting { return .terminateLater }
         model?.setTerminating(true)
-        if let vm, vm.busy {
+        let armedForUpdate = model?.updater.armedStagedUpdate != nil
+        if let vm, vm.busy, !armedForUpdate {
             let alert = NSAlert()
             alert.messageText = String(localized: "The virtual machine is still running")
             alert.informativeText = String(localized: "Shut down the virtual machine before quitting Brinewell?")
@@ -610,7 +656,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return .terminateCancel
             }
         }
-        if vm?.busy == true || model?.diskResizing == true || model?.deployment.busy == true || model?.d3dMetalDeployment.isActive == true {
+        let needsAsyncCleanup = vm?.busy == true
+            || model?.diskResizing == true
+            || model?.deployment.busy == true
+            || model?.d3dMetalDeployment.isActive == true
+        if armedForUpdate && !needsAsyncCleanup {
+            let launched = model?.updater.spawnHelperForArmedUpdate() ?? false
+            if !launched {
+                model?.setTerminating(false)
+                return .terminateCancel
+            }
+            return .terminateNow
+        }
+        if armedForUpdate || needsAsyncCleanup || model?.updater.isBusy == true || model?.updater.readyStagedUpdate != nil {
             quitting = true
             finishTermination(sender)
             return .terminateLater
@@ -634,16 +692,40 @@ struct BrinewellApp: App {
     }
     var body: some Scene {
         Window("Brinewell", id: "main") {
-            MainView(model: model, vm: model.vm, deployment: model.deployment) {
+            MainView(model: model, vm: model.vm, deployment: model.deployment, updater: model.updater) {
                 delegate.vm = model.vm
                 delegate.deployment = model.deployment
                 delegate.model = model
             }
         }.defaultSize(width: 540, height: 620)
         .defaultLaunchBehavior(.presented)
+        .commands {
+            UpdateMenuCommands(updater: model.updater)
+        }
+        Window("Software Update", id: "software-update") {
+            UpdateSheetView(updater: model.updater, vm: model.vm)
+                .onDisappear { model.updater.isPresentingSheet = false }
+        }
+        .defaultLaunchBehavior(.suppressed)
+        .windowResizability(.contentSize)
         Settings {
             SettingsView(model: model, vm: model.vm, deployment: model.deployment)
                 .frame(width: 660, height: 680)
+        }
+    }
+}
+
+private struct UpdateMenuCommands: Commands {
+    @ObservedObject var updater: AppUpdater
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") {
+                updater.checkForUpdates(userInitiated: true)
+                openWindow(id: "software-update")
+            }
+            .disabled(updater.isInstalling)
         }
     }
 }
@@ -652,11 +734,52 @@ private struct MainView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var vm: VMProcess
     @ObservedObject var deployment: DiskDeployment
+    @ObservedObject var updater: AppUpdater
+    @Environment(\.openWindow) private var openWindow
     @State private var confirmForce = false
     let bindDelegate: () -> Void
 
     var body: some View {
         Form {
+            if let error = updater.postUpdateError {
+                Section("Software Update") {
+                    Text(error).foregroundStyle(.red).textSelection(.enabled)
+                    Button("Dismiss") { updater.dismissPostUpdateNotice() }
+                }
+            } else if let version = updater.postUpdateSucceededVersion {
+                Section("Software Update") {
+                    HStack {
+                        Text("Brinewell has been updated to version \(version).")
+                        Spacer()
+                        Button("Dismiss") { updater.dismissPostUpdateNotice() }
+                    }
+                }
+            } else if let manifest = updater.bannerManifest, !updater.isInstalling {
+                Section("Software Update") {
+                    HStack {
+                        if let staged = updater.readyStagedUpdate {
+                            Text("Brinewell \(staged.version.shortVersionString) is ready to install.")
+                            Spacer()
+                            Button("Install and Relaunch") {
+                                updater.installStagedUpdate(staged, shutdownVMIfNeeded: false)
+                                if updater.isPresentingSheet {
+                                    openWindow(id: "software-update")
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        } else {
+                            Text("Brinewell \(manifest.version) is available.")
+                            Spacer()
+                            Button("View Update…") {
+                                updater.openUpdateSheet()
+                                openWindow(id: "software-update")
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        Button("Later") { updater.dismissBanner() }
+                    }
+                }
+            }
             Section("SteamOS") {
                 LabeledContent("Status", value: vm.state.title)
                 if let error = vm.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
@@ -665,7 +788,7 @@ private struct MainView: View {
                 }
                 HStack {
                     Button("Start") { model.start() }
-                        .disabled(vm.busy || deployment.busy || model.loadError != nil || model.diskResizing)
+                        .disabled(vm.busy || deployment.busy || model.loadError != nil || model.diskResizing || updater.isInstalling)
                     Button("Shut Down") { vm.stop() }.disabled(!vm.busy || vm.state == .stopping)
                     Button("Force Stop") { confirmForce = true }.disabled(!vm.busy)
                     SettingsLink { Text("Open Settings") }
@@ -700,6 +823,7 @@ private struct MainView: View {
             model.refreshDisplayCapabilities()
             model.startFromCommandLineIfRequested()
             if !model.setupReadiness.isReadyToStart { model.offerSetupIfNeeded(startAfterSetup: true) }
+            updater.onLaunch()
         }
         .sheet(isPresented: $model.isShowingSetupSheet, onDismiss: { model.dismissSetup() }) {
             SetupView(model: model, diskDeployment: deployment, d3dMetalDeployment: model.d3dMetalDeployment,
@@ -715,6 +839,9 @@ private struct MainView: View {
         .confirmationDialog("Force stopping may corrupt guest data.", isPresented: $confirmForce) {
             Button("Force Stop Virtual Machine", role: .destructive) { vm.forceStop() }
             Button("Cancel", role: .cancel) { }
+        }
+        .onChange(of: updater.isPresentingSheet) { _, presenting in
+            if presenting { openWindow(id: "software-update") }
         }
     }
 }
@@ -1074,6 +1201,7 @@ private struct SettingsView: View {
                 Text("Frame statistics are available for Neptune and Vulkan X11 games. Native Wayland games are currently unsupported. The SteamOS performance overlay can stay off.")
                     .font(.callout).foregroundStyle(.secondary)
             }
+            UpdateSettingsSection(updater: model.updater)
             Section("Configuration File") {
                 Text(model.configurationPath).textSelection(.enabled)
                 if let error = model.loadError {

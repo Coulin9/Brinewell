@@ -472,7 +472,7 @@ contains `payload.json`, so a Neptune change applies on the next game launch.
 | neptune-probe | `runtime/guest/tools`, static aarch64 | `brinewell-api-probe`, `brinewell-gpu-probe` |
 | neptune | `runtime/neptune/`, official Mesa, pinned llvm-mingw and Linux toolchains | x86-64 and ARM64EC Wine DLLs, x86-64 and AArch64 `nptunix.so`, `payload.json` |
 | layer | guest artifacts above | `brinewell-layer.img` (EROFS, lz4) |
-| swift | `Sources/` | `Brinewell`, `brinewell-vm`, `brinewell-diagnostics` |
+| swift | `Sources/` | `Brinewell`, `brinewell-vm`, `brinewell-diagnostics`, `brinewell-updater` |
 
 The app is written in place to `build/Brinewell.app`. The build does not stop a running VM
 and does not create backups or a second copy. Intermediates, logs and input/output
@@ -490,6 +490,10 @@ digests are in `.build/` and `build/manifest.json`.
   replaced. `./scripts/package.sh --check` runs only the checks.
 - `./scripts/package-dmg.sh` creates `build/Brinewell.dmg` from the existing app and
   replaces any previous DMG.
+- `./scripts/package-update-manifest.sh --dmg build/Brinewell-<version>.dmg [--release-notes ...]`
+  writes and Ed25519-signs `build/update.json` for in-app self-updates (upload alongside the
+  release DMG on GitHub Releases). Signing keys are generated once locally with
+  `./scripts/tools/brinewell-update-sign.swift keygen --out ~/.config/brinewell/update-signing.key`.
 - `./scripts/gpl-source-links.sh <version>` writes `build/Brinewell-<version>-gpl-sources.md`,
   the table of source links for every GPL/LGPL component in the release, for the release
   notes. Run it after the release tag is pushed. It checks every link unless you pass

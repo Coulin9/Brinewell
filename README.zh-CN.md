@@ -380,7 +380,7 @@ cd Brinewell
 | neptune-probe | `runtime/guest/tools`，静态 aarch64 | `brinewell-api-probe`、`brinewell-gpu-probe` |
 | neptune | `runtime/neptune/`、官方 Mesa、固定版本的 llvm-mingw 和 Linux 工具链 | x86-64 和 ARM64EC Wine DLL、x86-64 和 AArch64 `nptunix.so`、`payload.json` |
 | layer | 上述 guest 产物 | `brinewell-layer.img`（EROFS，lz4） |
-| swift | `Sources/` | `Brinewell`、`brinewell-vm`、`brinewell-diagnostics` |
+| swift | `Sources/` | `Brinewell`、`brinewell-vm`、`brinewell-diagnostics`、`brinewell-updater` |
 
 应用原位输出到 `build/Brinewell.app`。构建不会停止正在运行的虚拟机，也不会创建备份或第二份
 副本。中间产物、日志和输入/输出摘要位于 `.build/` 与 `build/manifest.json`。
@@ -394,6 +394,10 @@ cd Brinewell
   SHA-256，并重新校验 Swift 源码和依赖；有缺失、过期或被替换的制品时，在修改现有应用包前拒绝
   打包。`./scripts/package.sh --check` 只运行校验。
 - `./scripts/package-dmg.sh` 用现有应用生成 `build/Brinewell.dmg`，并替换同名 DMG。
+- `./scripts/package-update-manifest.sh --dmg build/Brinewell-<版本>.dmg [--release-notes ...]`
+  生成并用 Ed25519 签名 `build/update.json` 供应用自升级使用（发布 GitHub Release 时与 DMG 一并上传）。
+  私钥使用 `./scripts/tools/brinewell-update-sign.swift keygen --out ~/.config/brinewell/update-signing.key`
+  在本地一次性生成并保管。
 - `./scripts/gpl-source-links.sh <版本>` 生成 `build/Brinewell-<版本>-gpl-sources.md`，即该版本所有
   GPL/LGPL 组件的源码链接表，用于发布说明。请在推送发布标签后运行；默认会检查每个链接，
   加 `--no-check-links` 可跳过。

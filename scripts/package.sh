@@ -35,6 +35,7 @@ for f in \
     "$OUT/swift/Brinewell" \
     "$OUT/swift/brinewell-vm" \
     "$OUT/swift/brinewell-diagnostics" \
+    "$OUT/swift/brinewell-updater" \
     "$ROOT/Resources/steam-graphics-index.json" \
     "$ROOT/Resources/Brinewell.icns" \
     "$ROOT/Resources/org.brinewell.render-context.plist"; do
@@ -121,6 +122,7 @@ cp "$OUT/gvproxy/gvproxy" "$APP/Contents/Resources/Runtime/gvproxy"
 cp "$OUT/macmon/macmon" "$APP/Contents/Resources/Runtime/macmon"
 
 cp "$OUT/virglrenderer/virgl_render_server" "$APP/Contents/Helpers/virgl_render_server"
+cp "$OUT/swift/brinewell-updater" "$APP/Contents/Helpers/brinewell-updater"
 for pair in \
     "$OUT/libkrun/libkrun.1.dylib:libkrun.1.dylib" \
     "$OUT/libepoxy/libepoxy.0.dylib:libepoxy.0.dylib" \
@@ -151,6 +153,7 @@ fi
 chmod +x "$APP/Contents/Resources/Runtime/gvproxy"
 codesign --force --sign - "$APP/Contents/Resources/Runtime/macmon"
 codesign --force --sign - "$APP/Contents/Helpers/virgl_render_server"
+codesign --force --sign - "$APP/Contents/Helpers/brinewell-updater"
 # Single-process mode: the launcher (Brinewell, the CFBundleExecutable) runs the
 # VM in-process, so IT is the game process that calls libkrun and needs the
 # hypervisor entitlement. Sign the app bundle WITH the entitlements so they are

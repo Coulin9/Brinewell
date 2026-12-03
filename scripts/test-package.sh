@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='brinewell-package-test-') as temp:
         'libepoxy/libepoxy.0.dylib', 'virglrenderer/libvirglrenderer.1.dylib',
         'kosmicrisp/libvulkan_kosmickrisp.dylib', 'kosmicrisp/libSPIRV-Tools.dylib',
         'moltenvk/libMoltenVK.dylib', 'swift/Brinewell', 'swift/brinewell-vm',
-        'swift/brinewell-diagnostics',
+        'swift/brinewell-diagnostics', 'swift/brinewell-updater',
     ]:
         path = root / '.build/out' / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -178,6 +178,7 @@ stamp_write "$name" "$input" "$@"
     libkrun_header.write_text('// fixture libkrun header\n')
 
     for name in ('swift/Brinewell', 'swift/brinewell-vm', 'swift/brinewell-diagnostics',
+                 'swift/brinewell-updater',
                  'virglrenderer/virgl_render_server', 'virglrenderer/libvirglrenderer.1.dylib'):
         artifact = out / name
         original = artifact.read_bytes()
@@ -215,6 +216,7 @@ stamp_write "$name" "$input" "$@"
         assert name != 'd3dmetal.framework', f'Apple framework bundled: {path}'
         assert not (path.is_file() and name.endswith('.dmg')), f'Disk image bundled: {path}'
     for name in ('MacOS/Brinewell', 'MacOS/brinewell-vm', 'MacOS/brinewell-diagnostics',
+                 'Helpers/brinewell-updater',
                  'Helpers/virgl_render_server', 'Frameworks/libvirglrenderer.1.dylib'):
         assert (app / 'Contents' / name).read_bytes() == b'fixture', f'incorrect packaged {name}'
     assert json.loads(manifest.read_text())['components']['swift'] == json.loads(saved_stamp)
@@ -222,6 +224,8 @@ stamp_write "$name" "$input" "$@"
     assert mullion.read_bytes() == b'fixture', 'Mullion backend was not bundled'
     signed_paths = (app.parent / 'signed-paths').read_text().splitlines()
     assert str(mullion) in signed_paths, 'Mullion backend was not signed'
+    updater_helper = app / 'Contents/Helpers/brinewell-updater'
+    assert str(updater_helper) in signed_paths, 'Update helper was not signed'
     macmon = app / 'Contents/Resources/Runtime/macmon'
     assert macmon.read_bytes() == b'fixture' and str(macmon) in signed_paths
     assert (app / 'Contents/Resources/licenses/macmon-MIT.txt').read_bytes() == b'fixture'
