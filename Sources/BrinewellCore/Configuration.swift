@@ -367,6 +367,10 @@ public struct VMConfiguration: Codable, Equatable, Sendable {
     public var gpuMemoryBudgetMiB: Int?
     public var display: VMDisplayConfiguration
     public var graphicsBackend: GraphicsBackend
+    /// Per-game graphics backend overrides keyed by Steam AppID.
+    /// Entries always take precedence over `graphicsBackend`; games without an
+    /// entry follow `graphicsBackend`.
+    public var gameGraphicsBackends: [UInt32: GraphicsBackend]
     public var d3dMetalFrameworkPath: String?
     public var neptuneApertureMiB: Int
     public var neptuneMultiRing: Bool
@@ -376,9 +380,18 @@ public struct VMConfiguration: Codable, Equatable, Sendable {
     public var network: VMNetworkConfiguration
     public var pendingDiskShrink: PendingDiskShrink?
 
+    public var requiresD3DMetalSetup: Bool {
+        graphicsBackend.requiresD3DMetalSetup || gameGraphicsBackends.values.contains { $0.requiresD3DMetalSetup }
+    }
+
+    public var usesNeptune: Bool {
+        graphicsBackend != .venus || gameGraphicsBackends.values.contains { $0 != .venus }
+    }
+
     public init(diskImagePath: String? = nil, cpuCount: Int, memoryGiB: Int,
                 gpuMemoryBudgetMiB: Int? = nil,
                 graphicsBackend: GraphicsBackend = .automatic,
+                gameGraphicsBackends: [UInt32: GraphicsBackend] = [:],
                 d3dMetalFrameworkPath: String? = nil,
                 neptuneApertureMiB: Int = 32768,
                 neptuneMultiRing: Bool = false,
@@ -394,6 +407,7 @@ public struct VMConfiguration: Codable, Equatable, Sendable {
         self.gpuMemoryBudgetMiB = gpuMemoryBudgetMiB
         self.display = display
         self.graphicsBackend = graphicsBackend
+        self.gameGraphicsBackends = gameGraphicsBackends
         self.d3dMetalFrameworkPath = d3dMetalFrameworkPath
         self.neptuneApertureMiB = neptuneApertureMiB
         self.neptuneMultiRing = neptuneMultiRing
@@ -406,6 +420,7 @@ public struct VMConfiguration: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case diskImagePath, cpuCount, memoryGiB, gpuMemoryBudgetMiB, display, graphicsBackend
+        case gameGraphicsBackends
         case d3dMetalFrameworkPath, neptuneApertureMiB, neptuneMultiRing, sharedFolder, network
         case gameHUDLevel, gameHUDPosition, pendingDiskShrink
     }
@@ -418,6 +433,13 @@ public struct VMConfiguration: Codable, Equatable, Sendable {
         gpuMemoryBudgetMiB = try container.decodeIfPresent(Int.self, forKey: .gpuMemoryBudgetMiB)
         display = try container.decodeIfPresent(VMDisplayConfiguration.self, forKey: .display) ?? VMDisplayConfiguration()
         graphicsBackend = try container.decodeIfPresent(GraphicsBackend.self, forKey: .graphicsBackend) ?? .automatic
+        if let rawOverrides = try container.decodeIfPresent([String: GraphicsBackend].self, forKey: .gameGraphicsBackends) {
+            gameGraphicsBackends = try GameGraphicsBackendCodec.decodeDictionary(
+                from: rawOverrides, codingPath: container.codingPath + [CodingKeys.gameGraphicsBackends]
+            )
+        } else {
+            gameGraphicsBackends = [:]
+        }
         d3dMetalFrameworkPath = try container.decodeIfPresent(String.self, forKey: .d3dMetalFrameworkPath)
         neptuneApertureMiB = try container.decodeIfPresent(Int.self, forKey: .neptuneApertureMiB) ?? 32768
         neptuneMultiRing = try container.decodeIfPresent(Bool.self, forKey: .neptuneMultiRing) ?? false
@@ -432,6 +454,27 @@ public struct VMConfiguration: Codable, Equatable, Sendable {
         network = try container.decodeIfPresent(VMNetworkConfiguration.self, forKey: .network) ?? VMNetworkConfiguration()
         // A pending shrink written without a disk identity cannot be resumed.
         pendingDiskShrink = try? container.decodeIfPresent(PendingDiskShrink.self, forKey: .pendingDiskShrink)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(diskImagePath, forKey: .diskImagePath)
+        try container.encode(cpuCount, forKey: .cpuCount)
+        try container.encode(memoryGiB, forKey: .memoryGiB)
+        try container.encodeIfPresent(gpuMemoryBudgetMiB, forKey: .gpuMemoryBudgetMiB)
+        try container.encode(display, forKey: .display)
+        try container.encode(graphicsBackend, forKey: .graphicsBackend)
+        if !gameGraphicsBackends.isEmpty {
+            try container.encode(GameGraphicsBackendCodec.encodeDictionary(gameGraphicsBackends), forKey: .gameGraphicsBackends)
+        }
+        try container.encodeIfPresent(d3dMetalFrameworkPath, forKey: .d3dMetalFrameworkPath)
+        try container.encode(neptuneApertureMiB, forKey: .neptuneApertureMiB)
+        try container.encode(neptuneMultiRing, forKey: .neptuneMultiRing)
+        try container.encode(gameHUDLevel, forKey: .gameHUDLevel)
+        try container.encode(gameHUDPosition, forKey: .gameHUDPosition)
+        try container.encodeIfPresent(sharedFolder, forKey: .sharedFolder)
+        try container.encode(network, forKey: .network)
+        try container.encodeIfPresent(pendingDiskShrink, forKey: .pendingDiskShrink)
     }
 
     public static func defaults(for host: HostCapabilities) -> VMConfiguration {
@@ -475,6 +518,9 @@ public struct VMConfiguration: Codable, Equatable, Sendable {
                 throw ConfigurationError.invalidGPUMemoryBudget(minimumMiB: minimumMiB, maximumMiB: maximumMiB)
             }
         }
+        if gameGraphicsBackends.keys.contains(0) {
+            throw ConfigurationError.invalidGameGraphicsBackends
+        }
         guard (8192...65536).contains(neptuneApertureMiB) else {
             throw ConfigurationError.invalidNeptuneAperture
         }
@@ -497,6 +543,7 @@ private enum ConfigurationError: LocalizedError {
     case invalidGPUMemoryBudget(minimumMiB: Int, maximumMiB: Int)
     case invalidDiskImagePath
     case invalidNeptuneAperture
+    case invalidGameGraphicsBackends
     case invalidD3DMetalFrameworkPath
     case invalidSharedFolderPath(String)
 
@@ -512,6 +559,8 @@ private enum ConfigurationError: LocalizedError {
             return String(localized: "The disk image must be an absolute path to a readable regular file.")
         case .invalidNeptuneAperture:
             return String(localized: "The Neptune aperture must be between 8192 and 65536 MiB.")
+        case .invalidGameGraphicsBackends:
+            return String(localized: "Invalid Steam App ID.")
         case .invalidD3DMetalFrameworkPath:
             return String(localized: "The D3DMetal framework path must be absolute.")
         case .invalidSharedFolderPath(let path):
@@ -607,6 +656,11 @@ public struct ConfigurationStore: Sendable {
         var configuration = try decode()
         configuration.graphicsBackend = backend
         try save(configuration, for: host)
+    }
+
+    /// Per-game graphics backend overrides can be saved while a VM is running.
+    public func setGameGraphicsBackends(_ overrides: [UInt32: GraphicsBackend], for host: HostCapabilities) throws {
+        try update(for: host) { $0.gameGraphicsBackends = overrides }
     }
 
     public func save(_ configuration: VMConfiguration, for host: HostCapabilities) throws {

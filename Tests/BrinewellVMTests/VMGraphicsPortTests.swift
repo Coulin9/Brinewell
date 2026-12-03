@@ -266,4 +266,89 @@ final class VMGraphicsPortTests: XCTestCase {
         XCTAssertEqual(calls, [1])
         XCTAssertEqual(String(decoding: output, as: UTF8.self), "backend automatic\nbackend venus\nresolved \(first) venus\nresolved \(second) venus\n")
     }
+
+    func testGameOverridesSyncPrecedenceAndReconnect() async throws {
+        let resolver = GraphicsTestResolver()
+        var output = [UInt8]()
+        var appliedOverrides: [[UInt32: GraphicsBackend]] = []
+        let ports = try VMPorts(
+            runDirectory: FileManager.default.temporaryDirectory,
+            graphicsWriter: { bytes in output += bytes; return bytes.count },
+            graphicsResolver: resolver,
+            availableBackends: [.automatic, .neptune, .mullion, .venus]
+        )
+        defer { ports.close() }
+        ports.onGraphicsOverridesApplied = { appliedOverrides.append($0) }
+        try ports.setGraphicsBackend(.venus)
+        try ports.setGameGraphicsBackends([814380: .automatic, 1091500: .neptune])
+        receive("ready", ports)
+        let bootText = String(decoding: output, as: UTF8.self)
+        XCTAssertTrue(bootText.contains("backend venus\n"))
+        XCTAssertTrue(bootText.contains("overrides 1 {\"1091500\":\"neptune\",\"814380\":\"automatic\"}\n"))
+
+        // Stale seq is ignored; matching seq confirms.
+        receive("applied overrides 99", ports)
+        XCTAssertTrue(appliedOverrides.isEmpty)
+        receive("applied overrides 1", ports)
+        XCTAssertEqual(appliedOverrides, [[814380: .automatic, 1091500: .neptune]])
+
+        // Concrete override under global venus resolves to neptune without hitting PCGamingWiki.
+        output.removeAll()
+        receive("resolve \(first) 1091500", ports)
+        XCTAssertEqual(String(decoding: output, as: UTF8.self), "resolved \(first) neptune\n")
+        let callsAfterConcrete = await resolver.calls
+        XCTAssertTrue(callsAfterConcrete.isEmpty)
+
+        // Automatic override under global venus invokes PCGamingWiki resolver.
+        output.removeAll()
+        receive("resolve \(second) 814380", ports)
+        for _ in 0..<100 where await resolver.calls.isEmpty { await Task.yield() }
+        await resolver.complete(814380, .mullion)
+        for _ in 0..<100 where output.isEmpty { await Task.yield() }
+        XCTAssertEqual(String(decoding: output, as: UTF8.self), "resolved \(second) mullion\n")
+
+        // Clearing overrides sends seq 2 with empty object and replays on reconnect.
+        output.removeAll()
+        try ports.setGameGraphicsBackends([:])
+        XCTAssertEqual(String(decoding: output, as: UTF8.self), "overrides 2 {}\n")
+        output.removeAll()
+        receive("ready", ports)
+        XCTAssertEqual(String(decoding: output, as: UTF8.self), "backend venus\noverrides 2 {}\n")
+    }
+
+    func testInstalledGamesStreamReassemblyAndReconnect() throws {
+        var output = [UInt8]()
+        var snapshots: [[InstalledSteamGame]] = []
+        let ports = try VMPorts(
+            runDirectory: FileManager.default.temporaryDirectory,
+            graphicsWriter: { bytes in output += bytes; return bytes.count }
+        )
+        defer { ports.close() }
+        ports.onInstalledGames = { snapshots.append($0) }
+        try ports.setGraphicsBackend(.automatic)
+        receive("ready", ports)
+        XCTAssertEqual(String(decoding: output, as: UTF8.self), "backend automatic\nlist-games\n")
+
+        receive("games-begin \(first)", ports)
+        receive("games-chunk \(first) [{\"id\":814380,\"name\":\"Sekiro\"},{\"id\":0,\"name\":\"Invalid\"}]", ports)
+        // Wrong token is ignored.
+        receive("games-chunk \(second) [{\"id\":1,\"name\":\"Noise\"}]", ports)
+        receive("games-chunk \(first) [{\"id\":1091500,\"name\":\"Cyberpunk 2077\"},{\"id\":814380,\"name\":\"Duplicate\"}]", ports)
+        receive("games-end \(first)", ports)
+        XCTAssertEqual(snapshots, [[
+            InstalledSteamGame(appID: 1091500, name: "Cyberpunk 2077"),
+            InstalledSteamGame(appID: 814380, name: "Sekiro"),
+        ]])
+
+        // Partial stream interrupted by ready does not leak into the next stream.
+        receive("games-begin \(first)", ports)
+        receive("games-chunk \(first) [{\"id\":223850,\"name\":\"3DMark\"}]", ports)
+        receive("ready", ports)
+        receive("games-end \(first)", ports)
+        XCTAssertEqual(snapshots.count, 1)
+
+        output.removeAll()
+        ports.requestInstalledGames()
+        XCTAssertEqual(String(decoding: output, as: UTF8.self), "list-games\n")
+    }
 }

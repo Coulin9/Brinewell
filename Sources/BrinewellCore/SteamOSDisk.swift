@@ -247,6 +247,20 @@ public enum SteamOSDisk {
         return try homeFilesystemBytes(disk: disk, homeStart: partitions[7].start)
     }
 
+    /// Byte offset and byte length of the `home` partition inside a validated system disk image.
+    internal static func homePartitionBounds(descriptor: Int32) throws -> (offset: UInt64, length: UInt64) {
+        let disk = try Reader(descriptor: descriptor)
+        let partitions = try systemPartitions(disk: disk)
+        let home = partitions[7]
+        let sectors = home.end - home.start + 1
+        let (offset, offsetOverflow) = home.start.multipliedReportingOverflow(by: 512)
+        let (length, lengthOverflow) = sectors.multipliedReportingOverflow(by: 512)
+        guard !offsetOverflow, !lengthOverflow, offset <= disk.size, length <= disk.size - offset else {
+            throw SteamOSDeploymentError(String(localized: "The disk image’s GPT partition table is incomplete or damaged. Select another image or download it again."))
+        }
+        return (offset, length)
+    }
+
     /// ext4 superblock sanity gate: only a clean, consistent, self-checksummed
     /// filesystem counts as trustworthy evidence before truncation.
     private static func homeFilesystemBytes(disk: Reader, homeStart: UInt64) throws -> UInt64 {

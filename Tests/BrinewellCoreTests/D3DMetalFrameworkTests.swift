@@ -140,8 +140,19 @@ final class D3DMetalFrameworkTests: XCTestCase {
         }
         for backend in [GraphicsBackend.venus, .mullion] {
             config.graphicsBackend = backend
+            config.gameGraphicsBackends = [:]
             XCTAssertEqual(evaluate().neededSteps, [.systemDisk])
             XCTAssertEqual(evaluate().graphics, .notRequiredForBackend(backend))
+            config.gameGraphicsBackends = [814380: .mullion, 782330: .venus]
+            XCTAssertEqual(evaluate().graphics, .notRequiredForBackend(backend))
+            config.gameGraphicsBackends = [814380: .neptune]
+            XCTAssertEqual(evaluate().graphics, .d3dMetalMissing)
+            config.gameGraphicsBackends = [814380: .automatic]
+            XCTAssertEqual(evaluate().graphics, .d3dMetalMissing)
+            config.d3dMetalFrameworkPath = framework.path
+            XCTAssertEqual(evaluate(rosetta: false).graphics, .rosettaMissing)
+            XCTAssertEqual(evaluate(rosetta: true).graphics, .ready(nil))
+            config.d3dMetalFrameworkPath = nil
         }
     }
 

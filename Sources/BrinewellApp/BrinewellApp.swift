@@ -19,9 +19,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var diskResizeError: String?
     @Published var configuration: VMConfiguration {
         didSet {
-            if configuration.diskImagePath != oldValue.diskImagePath { refreshDiskAvailability() }
+            if configuration.diskImagePath != oldValue.diskImagePath {
+                refreshDiskAvailability()
+                vm.syncInstalledGamesDiskContext(diskPath: configuration.diskImagePath)
+            }
             if configuration.diskImagePath != oldValue.diskImagePath ||
                 configuration.graphicsBackend != oldValue.graphicsBackend ||
+                configuration.gameGraphicsBackends != oldValue.gameGraphicsBackends ||
                 configuration.d3dMetalFrameworkPath != oldValue.d3dMetalFrameworkPath {
                 evaluateSetupReadiness()
             }
@@ -72,6 +76,9 @@ final class AppModel: ObservableObject {
             self.reconcileActiveSetupSheet()
         }
         vm.onShrinkReset = { [weak self] in self?.configuration.pendingDiskShrink = nil }
+        vm.preservedOverrideAppIDs = { [weak self] in
+            self.map { Set($0.configuration.gameGraphicsBackends.keys) } ?? []
+        }
         vm.onTerminationWillSettle = { [weak self] in
             guard let self else { return }
             self.needsTerminationWhenSettled = !self.isTerminating
@@ -255,6 +262,7 @@ final class AppModel: ObservableObject {
         }
         refreshDisplayCapabilities()
         refreshDiskAvailability()
+        vm.syncInstalledGamesDiskContext(diskPath: configuration.diskImagePath)
         finishPendingDiskShrink()
     }
     private func saveChanges(from old: VMConfiguration) {
@@ -276,6 +284,7 @@ final class AppModel: ObservableObject {
                 }
                 if changed.display != old.display { fresh.display = changed.display }
                 if changed.graphicsBackend != old.graphicsBackend { fresh.graphicsBackend = changed.graphicsBackend }
+                if changed.gameGraphicsBackends != old.gameGraphicsBackends { fresh.gameGraphicsBackends = changed.gameGraphicsBackends }
                 if changed.d3dMetalFrameworkPath != old.d3dMetalFrameworkPath { fresh.d3dMetalFrameworkPath = changed.d3dMetalFrameworkPath }
                 if changed.neptuneApertureMiB != old.neptuneApertureMiB { fresh.neptuneApertureMiB = changed.neptuneApertureMiB }
                 if changed.neptuneMultiRing != old.neptuneMultiRing { fresh.neptuneMultiRing = changed.neptuneMultiRing }
@@ -331,6 +340,28 @@ final class AppModel: ObservableObject {
             isReloading = false
             saveError = nil
         } catch { saveError = String(localized: "Could not save configuration (\(store.url.path)): \(error.localizedDescription)") }
+    }
+
+    /// Per-game backend overrides stay editable while the VM runs and take
+    /// effect on the next game launch.
+    @discardableResult
+    func setGameGraphicsBackends(_ overrides: [UInt32: GraphicsBackend]) -> Bool {
+        guard !deployment.busy else { return false }
+        if vm.busy {
+            guard vm.state == .running, vm.setGameGraphicsBackends(overrides) else { return false }
+        }
+        guard let store else { return false }
+        do {
+            let updated = try store.update(for: host) { $0.gameGraphicsBackends = overrides }
+            isReloading = true
+            configuration = updated
+            isReloading = false
+            saveError = nil
+            return true
+        } catch {
+            saveError = String(localized: "Could not save configuration (\(store.url.path)): \(error.localizedDescription)")
+            return false
+        }
     }
 
     /// Hard migration failures mean the user's data did not move cleanly;
@@ -695,6 +726,7 @@ private struct SettingsView: View {
     @State private var language = AppLanguage.selected
     @State private var requestedGiB: Int?
     @State private var confirmApply = false
+    @State private var showingAdvancedGraphicsSheet = false
     @ObservedObject private var graphicsDeployment: D3DMetalDeployment
 
     init(model: AppModel, vm: VMProcess, deployment: DiskDeployment) {
@@ -794,6 +826,13 @@ private struct SettingsView: View {
                 model.configuration.display = mode
             }
         })
+    }
+
+    private var perGameBackendStatus: String {
+        let count = model.configuration.gameGraphicsBackends.count
+        if count == 0 { return String(localized: "Follow Global") }
+        if count == 1 { return String(localized: "1 game customized") }
+        return String(localized: "\(count) games customized")
     }
 
     private var displayError: String? {
@@ -942,6 +981,17 @@ private struct SettingsView: View {
                     Text("Automatic routes each game using PCGamingWiki and a local cache, prioritizing D3DMetal (DX12/DX11), then Mullion (DX10), then Venus (Vulkan and others).")
                         .font(.callout).foregroundStyle(.secondary)
                 }
+                LabeledContent("Advanced") {
+                    HStack {
+                        Text(perGameBackendStatus).foregroundStyle(.secondary)
+                        Button("Configure…") {
+                            showingAdvancedGraphicsSheet = true
+                        }
+                        .disabled(graphicsDeployment.isActive || (vm.busy && vm.state != .running))
+                    }
+                }
+                Text("Manually specify the graphics backend for individual installed games. Per-game overrides always take precedence over the global backend.")
+                    .font(.callout).foregroundStyle(.secondary)
                 if vm.state == .running {
                     Text("Backend changes apply to the next game launch; the framework, aperture, and multi-ring settings still only apply at boot.")
                         .font(.callout).foregroundStyle(.secondary)
@@ -950,9 +1000,10 @@ private struct SettingsView: View {
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     if let error = vm.graphicsError { Text(error).foregroundStyle(.red) }
+                    if let error = vm.graphicsOverridesError { Text(error).foregroundStyle(.red) }
                 }
                 Group {
-                    if model.configuration.graphicsBackend.requiresD3DMetalSetup {
+                    if model.configuration.requiresD3DMetalSetup {
                         if let path = model.configuration.d3dMetalFrameworkPath {
                             if let inspection = try? D3DMetalFramework.inspect(at: URL(fileURLWithPath: path), allowBareBinary: true) {
                                 LabeledContent("Version", value: inspection.version?.displayVersion ?? String(localized: "Unknown"))
@@ -991,7 +1042,7 @@ private struct SettingsView: View {
                             }.disabled(vm.busy || model.diskResizing || model.isShowingSetupSheet)
                         }
                     }
-                    if model.configuration.graphicsBackend != .venus {
+                    if model.configuration.usesNeptune {
                         Stepper("Neptune aperture: \(model.configuration.neptuneApertureMiB) MiB",
                                 value: $model.configuration.neptuneApertureMiB, in: 8192...65536, step: 8192)
                         Toggle("Experimental Multi-Ring (Global)", isOn: $model.configuration.neptuneMultiRing)
@@ -1040,6 +1091,9 @@ private struct SettingsView: View {
                 Text(applyMessage)
             }
             .onChange(of: model.diskUsage) { requestedGiB = nil }
+            .sheet(isPresented: $showingAdvancedGraphicsSheet) {
+                AdvancedGraphicsSheet(model: model, vm: vm)
+            }
             .sheet(isPresented: Binding(
                 get: { graphicsDeployment.isPresentingLoginSheet && !model.isShowingSetupSheet },
                 set: { graphicsDeployment.isPresentingLoginSheet = $0 }

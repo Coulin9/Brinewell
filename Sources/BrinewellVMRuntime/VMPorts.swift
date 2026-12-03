@@ -135,8 +135,17 @@ final class VMPorts {
     // early UI changes, and never marked applied on a stale acknowledgement.
     private var graphicsDesired: GraphicsBackend?
     private var graphicsApplied: GraphicsBackend?
+    private var graphicsOverridesDesired: [UInt32: GraphicsBackend] = [:]
+    private var graphicsOverridesSeq: UInt64 = 0
+    private var graphicsOverridesAppliedSeq: UInt64 = 0
+    private var gamesStreamToken: String?
+    private var gamesStreamItems: [InstalledSteamGame] = []
+    private static let maximumInstalledGames = 5000
+    private static let maximumGraphicsOverridesWireBytes = 65000
     private var desiredDisplayHDR: String?
     var onGraphicsApplied: ((GraphicsBackend) -> Void)?
+    var onGraphicsOverridesApplied: (([UInt32: GraphicsBackend]) -> Void)?
+    var onInstalledGames: (([InstalledSteamGame]) -> Void)?
     var onGraphicsRequest: ((GraphicsBackend) throws -> Void)?
     private var telemetryRead: Int32 = -1
     private var telemetryWrite: Int32 = -1
@@ -481,6 +490,36 @@ final class VMPorts {
         enqueueGraphicsControl("backend \(backend.rawValue)\n")
     }
 
+    /// Records the desired per-game backend overrides and forwards them once
+    /// the guest service is connected.
+    func setGameGraphicsBackends(_ overrides: [UInt32: GraphicsBackend]) throws {
+        guard !closed else { throw RuntimeError(String(localized: "The SteamOS connection is closed.")) }
+        let encoded = try Self.encodeGraphicsOverrides(overrides)
+        guard encoded.utf8.count <= Self.maximumGraphicsOverridesWireBytes else {
+            throw RuntimeError(String(localized: "Too many per-game graphics backend overrides."))
+        }
+        graphicsOverridesDesired = overrides
+        graphicsOverridesSeq &+= 1
+        if graphicsOverridesSeq == 0 { graphicsOverridesSeq = 1 }
+        sendGraphicsOverrides(encoded: encoded)
+    }
+
+    private func sendGraphicsOverrides(encoded: String? = nil) {
+        guard graphicsReady, graphicsOverridesSeq > 0 else { return }
+        let payload = encoded ?? (try? Self.encodeGraphicsOverrides(graphicsOverridesDesired)) ?? "{}"
+        enqueueGraphicsControl("overrides \(graphicsOverridesSeq) \(payload)\n")
+    }
+
+    func requestInstalledGames() {
+        guard !closed, graphicsReady else { return }
+        enqueueGraphicsControl("list-games\n")
+    }
+
+    private static func encodeGraphicsOverrides(_ overrides: [UInt32: GraphicsBackend]) throws -> String {
+        let data = try GameGraphicsBackendCodec.encodeJSONData(overrides)
+        return String(decoding: data, as: UTF8.self)
+    }
+
     // Control frames precede queued resolutions, but never interrupt a frame
     // whose prefix has already been written to the stream.
     private func enqueueGraphicsControl(_ line: String) {
@@ -534,6 +573,8 @@ final class VMPorts {
                 graphicsPending.removeAll()
                 graphicsFramePartial = false
                 graphicsReady = false
+                gamesStreamToken = nil
+                gamesStreamItems.removeAll()
                 resetGraphicsResolutions()
                 graphicsWriteSource?.cancel()
                 graphicsWriteSource = nil
@@ -563,10 +604,17 @@ final class VMPorts {
         }
         guard graphicsReady, !closed else { return }
         guard graphicsResolutions[id] == nil else { return }
-        if graphicsDesired != .automatic {
-            let desired = graphicsDesired?.rawValue ?? "unset"
-            if enqueueGraphicsResolution(id: id, backend: "venus") {
-                report("BRINEWELL graphics resolved app=\(appID) backend=\(GraphicsBackend.venus.rawValue) mode=\(desired)")
+        let effectiveMode = graphicsOverridesDesired[appID] ?? graphicsDesired
+        if effectiveMode != .automatic {
+            let wire: String
+            if let effectiveMode, effectiveMode.isConcrete, availableBackends.contains(effectiveMode) {
+                wire = effectiveMode.rawValue
+            } else {
+                wire = GraphicsBackend.venus.rawValue
+            }
+            let desired = effectiveMode?.rawValue ?? "unset"
+            if enqueueGraphicsResolution(id: id, backend: wire) {
+                report("BRINEWELL graphics resolved app=\(appID) backend=\(wire) mode=\(desired)")
             }
             return
         }
@@ -607,11 +655,66 @@ final class VMPorts {
         return true
     }
 
+    private struct WireInstalledGame: Decodable {
+        let id: UInt32
+        let name: String
+    }
+
+    private static func isValidHexToken(_ value: String) -> Bool {
+        value.utf8.count == 32 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    private func handleGamesLine(_ line: String) -> Bool {
+        if line.hasPrefix("games-begin ") {
+            let token = String(line.dropFirst("games-begin ".count))
+            guard Self.isValidHexToken(token) else { return true }
+            gamesStreamToken = token
+            gamesStreamItems.removeAll(keepingCapacity: true)
+            return true
+        }
+        if line.hasPrefix("games-chunk ") {
+            let rest = line.dropFirst("games-chunk ".count)
+            guard let space = rest.firstIndex(of: " ") else { return true }
+            let token = String(rest[..<space])
+            let jsonText = String(rest[rest.index(after: space)...])
+            guard token == gamesStreamToken,
+                  let decoded = try? JSONDecoder().decode([WireInstalledGame].self, from: Data(jsonText.utf8)) else {
+                return true
+            }
+            for item in decoded where item.id > 0 && !item.name.isEmpty {
+                guard gamesStreamItems.count < Self.maximumInstalledGames else { break }
+                gamesStreamItems.append(InstalledSteamGame(appID: item.id, name: item.name))
+            }
+            return true
+        }
+        if line.hasPrefix("games-end ") {
+            let token = String(line.dropFirst("games-end ".count))
+            guard token == gamesStreamToken else { return true }
+            gamesStreamToken = nil
+            var unique: [UInt32: InstalledSteamGame] = [:]
+            for game in gamesStreamItems where unique[game.appID] == nil {
+                unique[game.appID] = game
+            }
+            gamesStreamItems.removeAll()
+            let games = unique.values.sorted {
+                let order = $0.name.localizedCaseInsensitiveCompare($1.name)
+                if order != .orderedSame { return order == .orderedAscending }
+                return $0.appID < $1.appID
+            }
+            report("BRINEWELL graphics installed-games count=\(games.count)")
+            onInstalledGames?(games)
+            return true
+        }
+        return false
+    }
+
     func readGraphics(_ bytes: [UInt8]) {
         guard !closed else { return }
         for line in Self.lines(bytes, buffer: &graphicsLine, overflow: &graphicsOverflow) {
             if line == "ready" {
                 resetGraphicsResolutions()
+                gamesStreamToken = nil
+                gamesStreamItems.removeAll()
                 if graphicsFramePartial, let end = graphicsPending.firstIndex(of: 10) {
                     graphicsPending.removeSubrange((end + 1)..<graphicsPending.count)
                 } else {
@@ -620,14 +723,26 @@ final class VMPorts {
                 }
                 graphicsReady = true
                 sendGraphicsBackend()
+                sendGraphicsOverrides()
                 if graphicsReady, let line = desiredDisplayHDR { enqueueGraphicsControl(line) }
+                if graphicsReady, onInstalledGames != nil { enqueueGraphicsControl("list-games\n") }
                 if graphicsPending.isEmpty { flushGraphics() }
                 continue
             }
             if line == "applied hdr" { continue }
+            if handleGamesLine(line) { continue }
             if line == "resolve" || line.hasPrefix("resolve ") { resolveGraphics(line); continue }
             let words = line.split(separator: " ")
-            if words.count == 2, words[0] == "applied",
+            if words.count == 3, words[0] == "applied", words[1] == "overrides",
+               let seq = UInt64(words[2]) {
+                guard graphicsReady, seq == graphicsOverridesSeq else {
+                    report("BRINEWELL graphics ignoring stale overrides ack: \(line)")
+                    continue
+                }
+                graphicsOverridesAppliedSeq = seq
+                report("BRINEWELL graphics overrides applied count=\(graphicsOverridesDesired.count)")
+                onGraphicsOverridesApplied?(graphicsOverridesDesired)
+            } else if words.count == 2, words[0] == "applied",
                let mode = GraphicsBackend(rawValue: String(words[1])) {
                 guard graphicsReady, mode == graphicsDesired else {
                     report("BRINEWELL graphics ignoring stale ack: \(line)")
@@ -1059,6 +1174,8 @@ final class VMPorts {
         padLifecycle.removeAll()
         uuReady = false
         graphicsReady = false
+        gamesStreamToken = nil
+        gamesStreamItems.removeAll()
         resetGraphicsResolutions()
         graphicsWriteSource?.cancel()
         graphicsWriteSource = nil

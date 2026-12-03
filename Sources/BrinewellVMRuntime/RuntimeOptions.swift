@@ -63,6 +63,7 @@ public struct RuntimeOptions {
     let sshPort: Int
     public let diskFD: Int32
     let graphicsBackend: GraphicsBackend
+    let gameGraphicsBackends: [UInt32: GraphicsBackend]
     let gameHUDLevel: GameHUDLevel
     let gameHUDPosition: GameHUDPosition
     // Support for the backend the VM was asked to start with (or an available
@@ -87,7 +88,7 @@ public struct RuntimeOptions {
     public init(arguments: [String], retainingDiskFD: Int32? = nil) throws {
         let accepted: Set<String> = [
             "--resources", "--disk", "--cpus", "--memory-gib", "--gpu-memory-budget-mib", "--run-directory", "--ssh-port",
-            "--graphics-backend", "--d3dmetal-framework", "--neptune-aperture-mib", "--neptune-multi-ring",
+            "--graphics-backend", "--game-graphics-backends", "--d3dmetal-framework", "--neptune-aperture-mib", "--neptune-multi-ring",
             "--game-hud", "--game-hud-level", "--game-hud-position",
             "--display-width", "--display-height", "--display-refresh-rate",
             "--host-display-id", "--shared-folder", "--shared-folder-read-only", "--network-config",
@@ -185,6 +186,20 @@ public struct RuntimeOptions {
             backend = .automatic
         }
 
+        let parsedGameBackends: [UInt32: GraphicsBackend]
+        if let path = values["--game-graphics-backends"] {
+            guard path.hasPrefix("/"), !path.utf8.contains(0) else {
+                throw RuntimeError("--game-graphics-backends requires an absolute file path")
+            }
+            do {
+                parsedGameBackends = try GameGraphicsBackendCodec.decodeJSONData(Data(contentsOf: URL(fileURLWithPath: path)))
+            } catch {
+                throw RuntimeError("cannot read game graphics backends file")
+            }
+        } else {
+            parsedGameBackends = [:]
+        }
+
         let aperture: Int
         if let value = values["--neptune-aperture-mib"] {
             guard let parsed = Int(value), (8192...65536).contains(parsed) else {
@@ -277,6 +292,7 @@ public struct RuntimeOptions {
         sshPort = port
         diskFD = fd
         graphicsBackend = backend
+        gameGraphicsBackends = parsedGameBackends
 
         let d3dmetal = Self.resolveNeptune(
             backend: .neptune,
@@ -311,9 +327,17 @@ public struct RuntimeOptions {
             // and live switching.
             neptune = d3dmetal.support ?? mullion.support
         }
-        if backend != .venus, neptune == nil {
+        let requiresD3DMetal = backend.requiresD3DMetalSetup
+            || parsedGameBackends.values.contains { $0.requiresD3DMetalSetup }
+        let requiresMullion = backend == .mullion
+            || parsedGameBackends.values.contains { $0 == .mullion }
+        if requiresD3DMetal, neptuneD3DMetal == nil {
             close(fd)
-            throw RuntimeError("Neptune is not available: \(reasons[backend] ?? "unknown reason")")
+            throw RuntimeError("Neptune is not available: \(reasons[.neptune] ?? "unknown reason")")
+        }
+        if requiresMullion, neptuneMullion == nil {
+            close(fd)
+            throw RuntimeError("Neptune is not available: \(reasons[.mullion] ?? "unknown reason")")
         }
     }
 

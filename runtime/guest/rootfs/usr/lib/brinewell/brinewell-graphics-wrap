@@ -913,14 +913,13 @@ def main(argv):
             info = graphics.proton_invocation(command, os.environ)
             if info:
                 mode = _mode()
-                if mode == "automatic":
-                    app_id = (os.environ.get("STEAM_COMPAT_APP_ID") or os.environ.get("SteamGameId")
-                              or os.environ.get("SteamAppId"))
-                    verb_index = info[1]
-                    executable = command[verb_index + 1] if verb_index + 1 < len(command) else None
-                    mode = graphics.effective_mode(
-                        mode, app_id, exe_path=executable,
-                        install_dir=os.environ.get("STEAM_COMPAT_INSTALL_PATH"))
+                app_id = (os.environ.get("STEAM_COMPAT_APP_ID") or os.environ.get("SteamGameId")
+                          or os.environ.get("SteamAppId"))
+                verb_index = info[1]
+                executable = command[verb_index + 1] if verb_index + 1 < len(command) else None
+                mode = graphics.effective_mode(
+                    mode, app_id, exe_path=executable,
+                    install_dir=os.environ.get("STEAM_COMPAT_INSTALL_PATH"))
                 bwrap_env, complete = _bwrap_setenvs(argv[:pv])
                 extra = _injection(mode, command, os.environ, bwrap_env, complete)
                 extra += _precompile_injection(mode, command, os.environ, info, bwrap_env)

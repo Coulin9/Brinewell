@@ -106,9 +106,18 @@ public final class Runtime {
         return restartWindow
     }
     public var onExit: (@Sendable (Int32) -> Void)?
+    public var availableGraphicsBackends: Set<GraphicsBackend> { options.availableBackends }
     public var onGraphicsApplied: ((GraphicsBackend) -> Void)? {
         get { ports.onGraphicsApplied }
         set { ports.onGraphicsApplied = newValue }
+    }
+    public var onGraphicsOverridesApplied: (([UInt32: GraphicsBackend]) -> Void)? {
+        get { ports.onGraphicsOverridesApplied }
+        set { ports.onGraphicsOverridesApplied = newValue }
+    }
+    public var onInstalledGames: (([InstalledSteamGame]) -> Void)? {
+        get { ports.onInstalledGames }
+        set { ports.onInstalledGames = newValue }
     }
 
     /// Takes ownership of options.diskFD only after initialization succeeds.
@@ -329,6 +338,9 @@ public final class Runtime {
             })
             // Desired mode is sent as soon as the guest control service is up.
             try ports.setGraphicsBackend(options.graphicsBackend)
+            if !options.gameGraphicsBackends.isEmpty {
+                try ports.setGameGraphicsBackends(options.gameGraphicsBackends)
+            }
             ports.startTelemetry(sampler: telemetrySampler)
             display.show(input: input, mode: currentDisplayMode, screenID: initialScreenID,
                          onScreenChange: { [weak self] screen in self?.hostScreenChanged(screen) },
@@ -702,6 +714,21 @@ public final class Runtime {
             throw RuntimeError(options.neptuneReasons[backend] ?? String(localized: "This graphics backend is not available."))
         }
         try ports.setGraphicsBackend(backend)
+    }
+
+    public func setGameGraphicsBackends(_ overrides: [UInt32: GraphicsBackend]) throws {
+        guard !stopping else { throw RuntimeError(String(localized: "The virtual machine is shutting down.")) }
+        for backend in overrides.values {
+            guard options.availableBackends.contains(backend) else {
+                throw RuntimeError(options.neptuneReasons[backend] ?? String(localized: "This graphics backend is not available."))
+            }
+        }
+        try ports.setGameGraphicsBackends(overrides)
+    }
+
+    public func requestInstalledGames() {
+        guard !stopping else { return }
+        ports.requestInstalledGames()
     }
 
     public func shutdown() {

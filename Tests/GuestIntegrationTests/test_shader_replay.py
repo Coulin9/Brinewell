@@ -105,3 +105,11 @@ class ShaderReplayTests(unittest.TestCase):
         for args in (self.args[1:], [self.db], ["/some/cache.foz", *self.args],
                      [self.db.replace("1174180", "550"), *self.args]):
             self.assertFalse(replay.skip_pipelines(self.steam, args, "neptune"))
+
+    def test_per_game_override_controls_fossilize_skip(self):
+        overrides = self.home / "graphics-overrides.json"
+        with patch.object(replay.graphics, "OVERRIDES_FILE", str(overrides)):
+            overrides.write_text('{"1174180":"neptune"}')
+            self.assertTrue(replay.skip_pipelines(self.steam, self.args, "venus"))
+            overrides.write_text('{"1174180":"venus"}')
+            self.assertFalse(replay.skip_pipelines(self.steam, self.args, "neptune"))

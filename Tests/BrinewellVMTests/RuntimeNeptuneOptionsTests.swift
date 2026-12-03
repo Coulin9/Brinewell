@@ -137,4 +137,39 @@ final class RuntimeNeptuneOptionsTests: XCTestCase {
             XCTAssertEqual(error.description, "Neptune is not available: D3DMetal framework path is not configured")
         }
     }
+
+    func testGameGraphicsBackendsFileValidationAndRequirements() throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let file = temp.appendingPathComponent("overrides.json")
+
+        try GameGraphicsBackendCodec.write([814380: .neptune], to: file)
+        do {
+            try withPackagedRuntime(["--graphics-backend", "venus", "--game-graphics-backends", file.path]) { _ in
+                XCTFail("D3DMetal override without framework should fail")
+            }
+        } catch let error as RuntimeError {
+            XCTAssertEqual(error.description, "Neptune is not available: D3DMetal framework path is not configured")
+        }
+
+        try GameGraphicsBackendCodec.write([782330: .venus], to: file)
+        try withPackagedRuntime(["--graphics-backend", "venus", "--game-graphics-backends", file.path]) { options in
+            XCTAssertEqual(options.gameGraphicsBackends, [782330: .venus])
+        }
+
+        let framework = packageRoot.deletingLastPathComponent()
+            .appendingPathComponent("Frameworks/D3DMetal.framework", isDirectory: true)
+        if FileManager.default.fileExists(atPath: framework.path) {
+            try GameGraphicsBackendCodec.write([814380: .neptune, 1091500: .automatic], to: file)
+            try withPackagedRuntime([
+                "--graphics-backend", "venus",
+                "--d3dmetal-framework", framework.path,
+                "--game-graphics-backends", file.path,
+            ]) { options in
+                XCTAssertEqual(options.gameGraphicsBackends, [814380: .neptune, 1091500: .automatic])
+                XCTAssertTrue(options.availableBackends.contains(.neptune))
+            }
+        }
+    }
 }

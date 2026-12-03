@@ -8,6 +8,8 @@ drained to the newline and rejected without corrupting the pending buffer.
 
 import json
 import os
+import pwd
+import re
 import selectors
 import socket
 import stat
@@ -19,16 +21,28 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import brinewell_graphics as graphics
+import brinewell_vdf as vdf
 
 DEVICE = "/dev/virtio-ports/fx.graphics"
 STATE = "/run/brinewell/graphics-backend"
+OVERRIDES_STATE = "/run/brinewell/graphics-overrides.json"
 HDR_STATE = "/run/brinewell/hdr/display.json"
 MODES = set(graphics.LIVE_MODES)
 CLIENT_TIMEOUT = 1.0
 RESOLVE_TIMEOUT = 6.0
 MAX_PENDING = 16
 MAX_CLIENT_CONNS = 32
-MAX_LINE = 4096
+MAX_LINE = 65536
+MAX_OVERRIDES = 2048
+GAMES_CHUNK_BYTES = 16384
+MAX_LIBRARIES = 32
+MAX_MANIFESTS = 5000
+MAX_MANIFEST_BYTES = 1_048_576
+MAX_COMPAT_LOG_BYTES = 4_194_304
+# Steam redistributables and anti-cheat runtimes that ship without toolmanifest.vdf.
+NON_GAME_APP_IDS = frozenset({"228980", "1161040", "1826330"})
+_VDF_TOKEN_RE = re.compile(r'//[^\n]*|"(?:\\.|[^"\\])*"|[{}]|[^\s{}"]+')
+_MANIFEST_RE = re.compile(r"^appmanifest_([1-9][0-9]{0,9})\.acf$")
 
 
 def _log(message):
@@ -75,6 +89,253 @@ def _apply_hdr(values, f):
     _write_all(f, b"applied hdr\n")
 
 
+def _apply_overrides(seq, raw_json, f):
+    try:
+        parsed = json.loads(raw_json)
+    except (ValueError, RecursionError):
+        _log("invalid overrides JSON rejected")
+        return
+    if not isinstance(parsed, dict) or len(parsed) > MAX_OVERRIDES:
+        _log("invalid overrides payload rejected")
+        return
+    sanitized = {}
+    for app_id, mode in parsed.items():
+        if not graphics.valid_app_id(app_id) or not isinstance(mode, str) or mode not in MODES:
+            _log("invalid override entry rejected")
+            return
+        sanitized[app_id] = mode
+    directory = os.path.dirname(OVERRIDES_STATE) or "."
+    os.makedirs(directory, mode=0o755, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".graphics-overrides-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(sanitized, handle, sort_keys=True, separators=(",", ":"))
+            handle.write("\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, OVERRIDES_STATE)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    _write_all(f, f"applied overrides {seq}\n".encode())
+
+
+def _default_steam_root():
+    override = os.environ.get("BRINEWELL_STEAM_ROOT")
+    if override:
+        return Path(override)
+    try:
+        return Path(pwd.getpwnam("steamos").pw_dir) / ".local/share/Steam"
+    except KeyError:
+        return Path("/home/steamos/.local/share/Steam")
+
+
+def _read_bounded_text(path, limit):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None
+            raw = handle.read(limit + 1)
+            if len(raw) > limit:
+                return None
+            return raw.decode("utf-8", "replace")
+    except OSError:
+        return None
+
+
+def _vdf_library_paths(text):
+    tokens = [m[0] for m in _VDF_TOKEN_RE.finditer(text) if not m[0].startswith("//")]
+    paths = []
+    stack = []
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token == "}":
+            if not stack:
+                return []
+            stack.pop()
+            i += 1
+            continue
+        if token == "{" or i + 1 >= len(tokens):
+            return []
+        key = vdf.vdf_unquote(token).lower()
+        value = tokens[i + 1]
+        if value == "{":
+            stack.append(key)
+        elif value == "}":
+            return []
+        elif len(stack) == 2 and stack[0] == "libraryfolders" and stack[1].isdigit() and key == "path":
+            paths.append(vdf.vdf_unquote(value))
+        i += 2
+    return paths if not stack else []
+
+
+def _vdf_appstate_fields(text):
+    tokens = [m[0] for m in _VDF_TOKEN_RE.finditer(text) if not m[0].startswith("//")]
+    fields = {}
+    stack = []
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token == "}":
+            if not stack:
+                return {}
+            stack.pop()
+            i += 1
+            continue
+        if token == "{" or i + 1 >= len(tokens):
+            return {}
+        key = vdf.vdf_unquote(token).lower()
+        value = tokens[i + 1]
+        if value == "{":
+            stack.append(key)
+        elif value == "}":
+            return {}
+        elif stack == ["appstate"] and key not in fields:
+            fields[key] = vdf.vdf_unquote(value)
+        i += 2
+    return fields if not stack else {}
+
+
+def _registered_tool_app_ids(steam_root):
+    log_path = steam_root / "logs/compat_log.txt"
+    try:
+        fd = os.open(log_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return set()
+            if info.st_size > MAX_COMPAT_LOG_BYTES:
+                handle.seek(info.st_size - MAX_COMPAT_LOG_BYTES)
+                handle.readline()
+            text = handle.read(MAX_COMPAT_LOG_BYTES).decode("utf-8", "replace")
+    except OSError:
+        return set()
+    tools = set()
+    for line in text.splitlines():
+        message = line.partition("] ")[2].rstrip()
+        if message.startswith("Client version:"):
+            tools.clear()
+        elif message.startswith("Registering tool "):
+            match = re.fullmatch(r"Registering tool .+, AppID ([0-9]+)", message)
+            if match and graphics.valid_app_id(match[1]):
+                tools.add(match[1])
+    return tools
+
+
+def _steam_libraries(steam_root):
+    candidates = [steam_root]
+    for rel in ("config/libraryfolders.vdf", "steamapps/libraryfolders.vdf"):
+        text = _read_bounded_text(steam_root / rel, MAX_MANIFEST_BYTES)
+        if text:
+            for raw in _vdf_library_paths(text):
+                if raw and os.path.isabs(raw):
+                    candidates.append(Path(raw))
+            break
+    libraries = []
+    seen = set()
+    for candidate in candidates:
+        if len(libraries) >= MAX_LIBRARIES:
+            break
+        try:
+            resolved = candidate.resolve(strict=True)
+            if not resolved.is_dir():
+                continue
+        except (OSError, RuntimeError):
+            continue
+        key = str(resolved)
+        if key not in seen:
+            seen.add(key)
+            libraries.append(resolved)
+    return libraries
+
+
+def _sanitize_game_name(name):
+    cleaned = "".join(c for c in name if ord(c) >= 32 and ord(c) != 127).strip()
+    return cleaned[:256]
+
+
+def scan_installed_games(steam_root=None):
+    """Discover installed Steam games across configured libraries, excluding tools/runtimes."""
+    root = Path(steam_root) if steam_root is not None else _default_steam_root()
+    if not root.is_dir():
+        return []
+    tool_ids = _registered_tool_app_ids(root)
+    games = {}
+    scanned = 0
+    for library in _steam_libraries(root):
+        steamapps = library / "steamapps"
+        try:
+            entries = list(os.scandir(steamapps))
+        except OSError:
+            continue
+        for entry in entries:
+            if scanned >= MAX_MANIFESTS:
+                break
+            match = _MANIFEST_RE.match(entry.name)
+            if not match:
+                continue
+            scanned += 1
+            file_app_id = match[1]
+            if (not graphics.valid_app_id(file_app_id)
+                    or file_app_id in NON_GAME_APP_IDS
+                    or file_app_id in tool_ids):
+                continue
+            app_id_num = int(file_app_id)
+            if app_id_num in games:
+                continue
+            text = _read_bounded_text(Path(entry.path), MAX_MANIFEST_BYTES)
+            if not text:
+                continue
+            fields = _vdf_appstate_fields(text)
+            if fields.get("appid") != file_app_id:
+                continue
+            flags_raw = fields.get("stateflags")
+            if flags_raw is not None:
+                try:
+                    flags = int(flags_raw)
+                except ValueError:
+                    continue
+                if (flags & 4) == 0 or (flags & 1) != 0 or (flags & 2048) != 0:
+                    continue
+            installdir = fields.get("installdir", "")
+            if (installdir and installdir not in (".", "..")
+                    and "/" not in installdir and "\\" not in installdir):
+                install_path = steamapps / "common" / installdir
+                if ((install_path / "toolmanifest.vdf").is_file()
+                        or (install_path / "compatibilitytool.vdf").is_file()):
+                    continue
+            name = _sanitize_game_name(fields.get("name", ""))
+            if not name:
+                continue
+            games[app_id_num] = name
+    return [{"id": app_id, "name": name}
+            for app_id, name in sorted(games.items(), key=lambda item: (item[1].casefold(), item[0]))]
+
+
+def _send_installed_games(f):
+    token = uuid.uuid4().hex
+    games = scan_installed_games()
+    _write_all(f, f"games-begin {token}\n".encode("ascii"))
+    prefix = f"games-chunk {token} ".encode("ascii")
+    batch = []
+    batch_size = len(prefix) + 3  # "[]" + "\n"
+    for item in games:
+        encoded = json.dumps(item, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+        extra = len(encoded) + (1 if batch else 0)
+        if batch and batch_size + extra > GAMES_CHUNK_BYTES:
+            payload = b"[" + b",".join(batch) + b"]"
+            _write_all(f, prefix + payload + b"\n")
+            batch = []
+            batch_size = len(prefix) + 3
+        batch.append(encoded)
+        batch_size += len(encoded) + (1 if len(batch) > 1 else 0)
+    if batch:
+        payload = b"[" + b",".join(batch) + b"]"
+        _write_all(f, prefix + payload + b"\n")
+    _write_all(f, f"games-end {token}\n".encode("ascii"))
+
+
 def serve(f):
     """Multiplex host commands and bounded local resolution requests."""
     path = os.environ.get("BRINEWELL_GRAPHICS_RESOLVE_SOCK", graphics.DEFAULT_RESOLVE_SOCK)
@@ -83,7 +344,7 @@ def serve(f):
     bound = False
     clients = {}  # socket -> [request bytes, deadline, request id]
     pending = {}  # request id -> socket
-    host_buffer = b""
+    host_buffer = bytearray()
     draining = False
 
     def close_client(client, response=None):
@@ -104,10 +365,27 @@ def serve(f):
 
     def host_line(line):
         try:
-            parts = line.decode("utf-8").strip().split(" ")
+            text = line.decode("utf-8").strip()
         except UnicodeDecodeError:
             _log("undecodable request rejected")
             return
+        if not text:
+            return
+        if text == "list-games":
+            _send_installed_games(f)
+            return
+        if text.startswith("overrides "):
+            head = text.split(" ", 2)
+            if (len(head) == 3 and 1 <= len(head[1]) <= 20
+                    and all("0" <= c <= "9" for c in head[1])):
+                try:
+                    _apply_overrides(head[1], head[2], f)
+                except OSError as error:
+                    _log(f"overrides apply failed: {error}")
+            else:
+                _log("invalid overrides request rejected")
+            return
+        parts = text.split(" ")
         if len(parts) == 3 and parts[0] == "resolved":
             if parts[2] in graphics.RESOLUTION_TOKENS and parts[1] in pending:
                 close_client(pending[parts[1]], parts[2].encode())
@@ -128,7 +406,7 @@ def serve(f):
                 _apply_hdr(values, f)
             except (OSError, ValueError) as error:
                 _log(f"HDR apply failed: {error}")
-        elif parts != [""]:
+        else:
             _log(f"unknown request rejected: {parts[0][:32]}")
 
     try:
@@ -181,18 +459,26 @@ def serve(f):
                         return 2
                     if not chunk:
                         return 2
-                    for byte in chunk:
-                        if byte == 10:
+                    start = 0
+                    while start < len(chunk):
+                        nl = chunk.find(b"\n", start)
+                        if nl == -1:
                             if not draining:
-                                host_line(host_buffer)
-                            host_buffer = b""
-                            draining = False
-                        elif not draining:
-                            host_buffer += bytes((byte,))
+                                host_buffer.extend(chunk[start:])
+                                if len(host_buffer) > MAX_LINE:
+                                    _log("overlong request rejected")
+                                    host_buffer.clear()
+                                    draining = True
+                            break
+                        if not draining:
+                            host_buffer.extend(chunk[start:nl])
                             if len(host_buffer) > MAX_LINE:
                                 _log("overlong request rejected")
-                                host_buffer = b""
-                                draining = True
+                            else:
+                                host_line(bytes(host_buffer))
+                        host_buffer.clear()
+                        draining = False
+                        start = nl + 1
                 elif source is listener:
                     client = None
                     try:

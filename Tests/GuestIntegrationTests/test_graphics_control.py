@@ -27,6 +27,7 @@ class GraphicsControlTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.state = self.root / "graphics-backend"
+        self.overrides = self.root / "graphics-overrides.json"
         self.sock_path = str(self.root / "resolve.sock")
         env_patcher = patch.dict(os.environ, {"BRINEWELL_GRAPHICS_RESOLVE_SOCK": self.sock_path})
         self.addCleanup(env_patcher.stop)
@@ -39,6 +40,9 @@ class GraphicsControlTests(unittest.TestCase):
         patcher = patch.object(control, "STATE", str(self.state))
         self.addCleanup(patcher.stop)
         patcher.start()
+        overrides_patcher = patch.object(control, "OVERRIDES_STATE", str(self.overrides))
+        self.addCleanup(overrides_patcher.stop)
+        overrides_patcher.start()
         hdr_patcher = patch.object(control, "HDR_STATE", str(self.root / "hdr/display.json"))
         self.addCleanup(hdr_patcher.stop)
         hdr_patcher.start()
@@ -136,9 +140,8 @@ class GraphicsControlTests(unittest.TestCase):
         self.host_file.write(b"backend venus extra\n")
         self.host_file.write(b"drop everything\n")
         # Overlong line is drained to its newline and rejected.
-        self.host_file.write(b"backend " + b"x" * (control.MAX_LINE + 10) + b"\n")
-        self.host_file.write(b"backend neptune\n")
-        self.host_file.flush()
+        self.host.sendall(b"backend " + b"x" * (control.MAX_LINE + 10) + b"\n")
+        self.host.sendall(b"backend neptune\n")
         self.assertEqual(self.host_file.readline().strip(), b"applied neptune")
         self.assertEqual(self.state.read_text().strip(), "neptune")
 
@@ -221,6 +224,94 @@ class GraphicsControlTests(unittest.TestCase):
         thread.join(timeout=5)
         self.assertFalse(thread.is_alive())
         self.assertEqual(result, [2])
+
+    def test_overrides_atomic_publication_and_validation(self):
+        self.host_file.write(b'overrides 1 {"814380":"venus","1091500":"neptune"}\n')
+        self.assertEqual(self.host_file.readline(), b"applied overrides 1\n")
+        self.assertEqual(json.loads(self.overrides.read_text()),
+                         {"1091500": "neptune", "814380": "venus"})
+        self.assertEqual(self.overrides.stat().st_mode & 0o777, 0o644)
+        inode = self.overrides.stat().st_ino
+        # Invalid requests are rejected without modifying the published file.
+        for bad in (
+            b'overrides bad {}\n',
+            b'overrides 2 not-json\n',
+            b'overrides 2 []\n',
+            b'overrides 2 {"0":"venus"}\n',
+            b'overrides 2 {"814380":"bogus"}\n',
+        ):
+            self.host_file.write(bad)
+        self.host_file.write(b'overrides 3 {}\n')
+        self.assertEqual(self.host_file.readline(), b"applied overrides 3\n")
+        self.assertNotEqual(self.overrides.stat().st_ino, inode)
+        self.assertEqual(json.loads(self.overrides.read_text()), {})
+
+    def test_list_games_scans_libraries_filters_tools_and_chunks(self):
+        steam = self.root / "Steam"
+        shared = self.root / "SharedLibrary"
+        for root in (steam, shared):
+            (root / "steamapps/common").mkdir(parents=True)
+        (steam / "config").mkdir(parents=True)
+        (steam / "config/libraryfolders.vdf").write_text(
+            f'"libraryfolders"\n{{\n\t"0"\n\t{{\n\t\t"path"\t\t"{steam}"\n\t}}\n'
+            f'\t"1"\n\t{{\n\t\t"path"\t\t"{shared}"\n\t}}\n}}\n'
+        )
+        (steam / "logs").mkdir(parents=True)
+        (steam / "logs/compat_log.txt").write_text(
+            "[now] Client version: 1\n"
+            "[now] Registering tool proton-11, AppID 4628710\n"
+        )
+        # Valid installed games (including nested blocks and escaped quotes).
+        (steam / "steamapps/appmanifest_814380.acf").write_text(
+            '"AppState"\n{\n\t"appid"\t\t"814380"\n\t"name"\t\t"Sekiro: \\"Shadows\\""\n'
+            '\t"StateFlags"\t\t"4"\n\t"installdir"\t\t"Sekiro"\n'
+            '\t"InstalledDepots"\n\t{\n\t\t"814381"\n\t\t{\n\t\t\t"manifest"\t\t"1"\n\t\t}\n\t}\n}\n'
+        )
+        (shared / "steamapps/appmanifest_1091500.acf").write_text(
+            '"AppState"\n{\n\t"appid"\t\t"1091500"\n\t"name"\t\t"Cyberpunk 2077"\n'
+            '\t"StateFlags"\t\t"6"\n\t"installdir"\t\t"Cyberpunk 2077"\n}\n'
+        )
+        # Non-games that must be filtered out:
+        # 1. Redistributable AppID 228980
+        (steam / "steamapps/appmanifest_228980.acf").write_text(
+            '"AppState" { "appid" "228980" "name" "Steamworks Common Redistributables" "StateFlags" "4" "installdir" "Steamworks Shared" }'
+        )
+        # 2. Tool registered in compat_log.txt
+        (steam / "steamapps/appmanifest_4628710.acf").write_text(
+            '"AppState" { "appid" "4628710" "name" "Proton 11.0" "StateFlags" "4" "installdir" "Proton 11.0" }'
+        )
+        # 3. Runtime carrying toolmanifest.vdf
+        (steam / "steamapps/common/SteamLinuxRuntime_sniper").mkdir()
+        (steam / "steamapps/common/SteamLinuxRuntime_sniper/toolmanifest.vdf").write_text('"manifest" {}')
+        (steam / "steamapps/appmanifest_1628350.acf").write_text(
+            '"AppState" { "appid" "1628350" "name" "Steam Linux Runtime 3.0" "StateFlags" "4" "installdir" "SteamLinuxRuntime_sniper" }'
+        )
+        # 4. Not yet installed (downloading)
+        (steam / "steamapps/appmanifest_550.acf").write_text(
+            '"AppState" { "appid" "550" "name" "Left 4 Dead 2" "StateFlags" "1026" "installdir" "L4D2" }'
+        )
+
+        with patch.dict(os.environ, {"BRINEWELL_STEAM_ROOT": str(steam)}), \
+             patch.object(control, "GAMES_CHUNK_BYTES", 90):
+            self.host_file.write(b"list-games\n")
+            begin = self.host_file.readline().decode().strip().split()
+            self.assertEqual(begin[0], "games-begin")
+            token = begin[1]
+            chunks = []
+            items = []
+            while True:
+                line = self.host_file.readline().decode().strip()
+                if line == f"games-end {token}":
+                    break
+                head = line.split(" ", 2)
+                self.assertEqual(head[:2], ["games-chunk", token])
+                chunks.append(head[2])
+                items.extend(json.loads(head[2]))
+            self.assertGreaterEqual(len(chunks), 2)
+            self.assertEqual(items, [
+                {"id": 1091500, "name": "Cyberpunk 2077"},
+                {"id": 814380, "name": 'Sekiro: "Shadows"'},
+            ])
 
 
 if __name__ == "__main__":

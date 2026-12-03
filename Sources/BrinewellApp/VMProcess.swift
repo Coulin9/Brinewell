@@ -20,12 +20,26 @@ final class VMProcess: ObservableObject {
             }
         }
     }
+    enum InstalledGamesSource: Equatable {
+        case none, cache, diskImage, liveVM
+    }
+
     @Published private(set) var state: State = .idle
     @Published private(set) var error: String?
     @Published private(set) var workContextWarning: String?
     @Published private(set) var uu = UUPluginStatus()
     @Published private(set) var graphicsApplied: GraphicsBackend?
     @Published private(set) var graphicsError: String?
+    @Published private(set) var availableGraphicsBackends: Set<GraphicsBackend> = []
+    @Published private(set) var graphicsOverridesError: String?
+    @Published private(set) var installedGames: [InstalledSteamGame] = []
+    @Published private(set) var installedGamesSyncedAt: Date?
+    @Published private(set) var installedGamesKnownNames: [UInt32: String] = [:]
+    @Published private(set) var installedGamesSource: InstalledGamesSource = .none
+    @Published private(set) var installedGamesScanError: String?
+    @Published private(set) var offlineDiskNeedsRecovery = false
+    @Published private(set) var offlineInaccessibleLibraries: [String] = []
+    @Published private(set) var isRefreshingInstalledGames = false
     @Published private(set) var runDirectory: URL?
     @Published private(set) var hostDisplayID: UInt32?
     @Published private(set) var adminSnapshot: VMAdminSnapshot?
@@ -38,12 +52,24 @@ final class VMProcess: ObservableObject {
     @Published private(set) var adminActionError: String?
     private var adminSnapshotDiskID: String?
     private var runningDiskID: String?
+    private var runningDiskPath: String?
     private var configuredDiskPath: String?
+    private var installedGamesDiskKey: String?
+    private let installedGamesStore: InstalledGamesStore? = {
+        guard let url = try? InstalledGamesStore.defaultURL() else { return nil }
+        return InstalledGamesStore(url: url)
+    }()
     var busy: Bool { state == .starting || state == .running || state == .stopping || state == .restarting }
     var logPath: String? { runDirectory?.appendingPathComponent("host.log").path }
     private var runtime: Runtime?
     private var graphicsRequested: GraphicsBackend?
     private var graphicsTimeout: Task<Void, Never>?
+    private var currentGameGraphicsBackends: [UInt32: GraphicsBackend] = [:]
+    private var graphicsOverridesRequested: [UInt32: GraphicsBackend]?
+    private var graphicsOverridesTimeout: Task<Void, Never>?
+    private var installedGamesRefreshTimeout: Task<Void, Never>?
+    private var offlineGamesScanTask: Task<Void, Never>?
+    private var offlineGamesScanGeneration: UInt64 = 0
     private var runtimeLog: RuntimeLog?
     private var session = VMSessionPolicy()
     private var sessionDiskFD: Int32 = -1
@@ -54,11 +80,14 @@ final class VMProcess: ObservableObject {
     var onTerminationWillSettle: (() -> Void)?
     var onTerminateWhenSettled: (() -> Void)?
     var onShrinkReset: (() -> Void)?
+    var preservedOverrideAppIDs: (() -> Set<UInt32>)?
 
     func start(configuration: VMConfiguration, host: HostCapabilities, display: HostDisplayCapabilities?,
                shrinkHomeKiB: UInt64? = nil, willLaunch: (() -> Void)? = nil) {
         guard !busy, runtime == nil else { return }
+        cancelOfflineGamesScan()
         syncAdminDiskContext(diskPath: configuration.diskImagePath)
+        syncInstalledGamesDiskContext(diskPath: configuration.diskImagePath)
         session.begin(shrinkPreparation: shrinkHomeKiB != nil)
         workContextWarning = nil
         uu = UUPluginStatus()
@@ -73,6 +102,7 @@ final class VMProcess: ObservableObject {
                 throw Failure(String(localized: "Choose an existing writable disk image."))
             }
             runningDiskID = diskIdentity(forPath: disk)
+            runningDiskPath = disk
             let contents = Bundle.main.bundleURL.appendingPathComponent("Contents")
             let resources = contents.appendingPathComponent("Resources/Runtime")
             for name in ["Image", "initramfs.cpio.gz", "brinewell-layer.img", "gvproxy"] {
@@ -96,6 +126,9 @@ final class VMProcess: ObservableObject {
             runDirectory = directory
             let networkConfig = directory.appendingPathComponent("network.json")
             try configuration.network.write(to: networkConfig)
+            let gameBackendsConfig = directory.appendingPathComponent("game-graphics-backends.json")
+            try GameGraphicsBackendCodec.write(configuration.gameGraphicsBackends, to: gameBackendsConfig)
+            currentGameGraphicsBackends = configuration.gameGraphicsBackends
             let log = directory.appendingPathComponent("host.log")
             runtimeLog = try RuntimeLog(url: log)
 
@@ -111,6 +144,7 @@ final class VMProcess: ObservableObject {
                 "--run-directory", directory.path,
                 "--network-config", networkConfig.path,
                 "--graphics-backend", configuration.graphicsBackend.rawValue,
+                "--game-graphics-backends", gameBackendsConfig.path,
                 "--neptune-aperture-mib", "\(configuration.neptuneApertureMiB)",
                 "--neptune-multi-ring", configuration.neptuneMultiRing ? "1" : "0",
                 "--game-hud-level", String(configuration.gameHUDLevel.rawValue),
@@ -161,6 +195,129 @@ final class VMProcess: ObservableObject {
             adminSnapshotDiskID = nil
         }
     }
+
+    private func cancelOfflineGamesScan() {
+        offlineGamesScanGeneration &+= 1
+        offlineGamesScanTask?.cancel()
+        offlineGamesScanTask = nil
+        if state != .running {
+            isRefreshingInstalledGames = false
+        }
+        offlineDiskNeedsRecovery = false
+        offlineInaccessibleLibraries = []
+        installedGamesScanError = nil
+    }
+
+    public func syncInstalledGamesDiskContext(diskPath: String?) {
+        configuredDiskPath = diskPath
+        guard !session.active else { return }
+        let key = diskPath.flatMap { $0.isEmpty ? nil : InstalledGamesStore.diskKey(forPath: $0) }
+        guard key != installedGamesDiskKey else { return }
+        cancelOfflineGamesScan()
+        installedGamesDiskKey = key
+        if let diskPath, !diskPath.isEmpty, let snapshot = installedGamesStore?.load(forDiskPath: diskPath) {
+            applyInstalledGamesSnapshot(snapshot)
+            installedGamesSource = .cache
+        } else {
+            installedGames = []
+            installedGamesSyncedAt = nil
+            installedGamesKnownNames = [:]
+            installedGamesSource = .none
+        }
+    }
+
+    private func applyInstalledGamesSnapshot(_ snapshot: InstalledGamesSnapshot) {
+        installedGames = snapshot.games
+        installedGamesSyncedAt = snapshot.syncedAt
+        var names: [UInt32: String] = [:]
+        for (rawKey, name) in snapshot.knownNames {
+            if let id = UInt32(rawKey), id > 0 { names[id] = name }
+        }
+        for game in snapshot.games {
+            names[game.appID] = game.name
+        }
+        installedGamesKnownNames = names
+    }
+
+    private func recordInstalledGames(_ games: [InstalledSteamGame], diskPath: String?, source: InstalledGamesSource) {
+        installedGamesRefreshTimeout?.cancel()
+        installedGamesRefreshTimeout = nil
+        isRefreshingInstalledGames = false
+        installedGamesSource = source
+        if source == .liveVM {
+            offlineDiskNeedsRecovery = false
+            offlineInaccessibleLibraries = []
+            installedGamesScanError = nil
+        }
+        let now = Date()
+        if let diskPath, !diskPath.isEmpty,
+           let saved = try? installedGamesStore?.save(
+               games: games,
+               syncedAt: now,
+               forDiskPath: diskPath,
+               preservingOverrides: preservedOverrideAppIDs?() ?? []
+           ) {
+            installedGamesDiskKey = InstalledGamesStore.diskKey(forPath: diskPath)
+            applyInstalledGamesSnapshot(saved)
+        } else {
+            installedGames = games
+            installedGamesSyncedAt = now
+            var names = installedGamesKnownNames
+            for game in games { names[game.appID] = game.name }
+            installedGamesKnownNames = names
+        }
+    }
+
+    func refreshInstalledGames(diskPath: String?, sharedFolder: VMSharedFolder?) {
+        if state == .running {
+            guard let runtime, !isRefreshingInstalledGames else { return }
+            isRefreshingInstalledGames = true
+            installedGamesScanError = nil
+            installedGamesRefreshTimeout?.cancel()
+            installedGamesRefreshTimeout = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.isRefreshingInstalledGames = false
+            }
+            runtime.requestInstalledGames()
+            return
+        }
+        guard !busy, !isRefreshingInstalledGames else { return }
+        guard let diskPath, !diskPath.isEmpty else {
+            cancelOfflineGamesScan()
+            installedGames = []
+            installedGamesSyncedAt = nil
+            installedGamesKnownNames = [:]
+            installedGamesSource = .none
+            return
+        }
+        offlineGamesScanTask?.cancel()
+        offlineGamesScanGeneration &+= 1
+        let generation = offlineGamesScanGeneration
+        isRefreshingInstalledGames = true
+        installedGamesScanError = nil
+        offlineGamesScanTask = Task { @MainActor [weak self] in
+            let outcome: Result<OfflineGamesScanResult, Error> = await Task.detached(priority: .userInitiated) {
+                Result { try OfflineSteamGameScanner.scan(diskImagePath: diskPath, sharedFolder: sharedFolder) }
+            }.value
+            guard let self, !Task.isCancelled, self.offlineGamesScanGeneration == generation, !self.busy else { return }
+            self.offlineGamesScanTask = nil
+            self.isRefreshingInstalledGames = false
+            switch outcome {
+            case .success(let result):
+                self.offlineDiskNeedsRecovery = result.diskNeedsRecovery
+                self.offlineInaccessibleLibraries = result.inaccessibleLibraries
+                self.installedGamesScanError = nil
+                self.recordInstalledGames(result.games, diskPath: diskPath, source: .diskImage)
+            case .failure(let error):
+                self.offlineDiskNeedsRecovery = false
+                self.offlineInaccessibleLibraries = []
+                self.installedGamesScanError = error.localizedDescription
+            }
+        }
+    }
+
+    func clearGraphicsOverridesError() { graphicsOverridesError = nil }
 
     private func recordAdminSnapshot(_ snapshot: VMAdminSnapshot, diskID: String?) {
         adminSnapshot = snapshot
@@ -259,6 +416,34 @@ final class VMProcess: ObservableObject {
         }
     }
 
+    /// Live per-game backend overrides applied on the next game launch.
+    @discardableResult
+    func setGameGraphicsBackends(_ overrides: [UInt32: GraphicsBackend]) -> Bool {
+        guard state == .running, let runtime else { return false }
+        do {
+            try runtime.setGameGraphicsBackends(overrides)
+            currentGameGraphicsBackends = overrides
+            if let directory = runDirectory {
+                try? GameGraphicsBackendCodec.write(
+                    overrides, to: directory.appendingPathComponent("game-graphics-backends.json")
+                )
+            }
+            graphicsOverridesError = nil
+            graphicsOverridesRequested = overrides
+            graphicsOverridesTimeout?.cancel()
+            graphicsOverridesTimeout = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let self, !Task.isCancelled, self.state == .running,
+                      self.graphicsOverridesRequested == overrides else { return }
+                self.graphicsOverridesError = String(localized: "The guest did not confirm the per-game graphics backend change.")
+            }
+            return true
+        } catch {
+            graphicsOverridesError = error.localizedDescription
+            return false
+        }
+    }
+
     private func updateRebootGraphicsBackend(_ backend: GraphicsBackend) {
         if let index = launchArguments.firstIndex(of: "--graphics-backend") {
             launchArguments[index + 1] = backend.rawValue
@@ -272,6 +457,8 @@ final class VMProcess: ObservableObject {
         let token = session.beginBoot()
         error = nil
         let diskID = runningDiskID
+        let diskPath = runningDiskPath
+        availableGraphicsBackends = rt.availableGraphicsBackends
         rt.onAdminUpdate = { [weak self] update in
             Task { @MainActor in
                 guard let self, self.session.accepts(token), !self.session.requestedStop else { return }
@@ -310,6 +497,19 @@ final class VMProcess: ObservableObject {
                 self.graphicsTimeout = nil
             }
         }
+        rt.onGraphicsOverridesApplied = { [weak self] overrides in
+            guard let self, self.session.accepts(token) else { return }
+            self.graphicsOverridesError = nil
+            if overrides == self.graphicsOverridesRequested {
+                self.graphicsOverridesTimeout?.cancel()
+                self.graphicsOverridesTimeout = nil
+                self.graphicsOverridesRequested = nil
+            }
+        }
+        rt.onInstalledGames = { [weak self] games in
+            guard let self, self.session.accepts(token) else { return }
+            self.recordInstalledGames(games, diskPath: diskPath, source: .liveVM)
+        }
         runtime = rt
         preservedWindow = nil
         willLaunch?()
@@ -342,7 +542,15 @@ final class VMProcess: ObservableObject {
         resetGraphics()
         resetAdminConnection()
         runningDiskID = nil
+        runningDiskPath = nil
+        if installedGamesSource == .liveVM {
+            installedGamesSource = .cache
+        }
+        isRefreshingInstalledGames = false
+        installedGamesRefreshTimeout?.cancel()
+        installedGamesRefreshTimeout = nil
         syncAdminDiskContext(diskPath: configuredDiskPath)
+        syncInstalledGamesDiskContext(diskPath: configuredDiskPath)
         reportHandler = nil
         runtimeLog?.close()
         runtimeLog = nil
@@ -363,6 +571,11 @@ final class VMProcess: ObservableObject {
         graphicsRequested = nil
         graphicsApplied = nil
         graphicsError = nil
+        availableGraphicsBackends = []
+        graphicsOverridesTimeout?.cancel()
+        graphicsOverridesTimeout = nil
+        graphicsOverridesRequested = nil
+        graphicsOverridesError = nil
     }
 
     private func receive(_ line: String, generation token: UInt64) {
@@ -421,6 +634,12 @@ final class VMProcess: ObservableObject {
             }
             preservedWindow = rt.detachWindowForRestart()
             resetAdminConnection()
+            if installedGamesSource == .liveVM {
+                installedGamesSource = .cache
+            }
+            isRefreshingInstalledGames = false
+            installedGamesRefreshTimeout?.cancel()
+            installedGamesRefreshTimeout = nil
             runtime = nil
             reportHandler = nil
             runtimeLog?.close()
@@ -439,12 +658,15 @@ final class VMProcess: ObservableObject {
                     guard let previousDirectory else { throw Failure("Previous run directory unavailable") }
                     let network = directory.appendingPathComponent("network.json")
                     try FileManager.default.copyItem(at: previousDirectory.appendingPathComponent("network.json"), to: network)
+                    let gameBackends = directory.appendingPathComponent("game-graphics-backends.json")
+                    try GameGraphicsBackendCodec.write(currentGameGraphicsBackends, to: gameBackends)
                     runDirectory = directory
                     runtimeLog = try RuntimeLog(url: directory.appendingPathComponent("host.log"))
                     report("BRINEWELL reboot \(previousDirectory.lastPathComponent) -> \(directory.lastPathComponent)")
                     var arguments = launchArguments
                     if let index = arguments.firstIndex(of: "--run-directory") { arguments[index + 1] = directory.path }
                     if let index = arguments.firstIndex(of: "--network-config") { arguments[index + 1] = network.path }
+                    if let index = arguments.firstIndex(of: "--game-graphics-backends") { arguments[index + 1] = gameBackends.path }
                     let options = try RuntimeOptions(arguments: arguments, retainingDiskFD: sessionDiskFD)
                     try launch(options: options, existingWindow: preservedWindow)
                 } catch { startFailed(error) }

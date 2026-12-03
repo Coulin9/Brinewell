@@ -375,7 +375,7 @@ def prepare(profile, command, environment, cmdline):
         live_mode = ""
     mode = graphics.effective_mode(live_mode, appid, exe_path=value, install_dir=install_value)
     if appid == "782330":
-        if live_mode not in ("automatic", "venus") or mode != "venus":
+        if live_mode not in graphics.LIVE_MODES or mode != "venus":
             return command, environment, None
         try:
             target = (install / "DOOMEternalx64vk.exe").resolve()

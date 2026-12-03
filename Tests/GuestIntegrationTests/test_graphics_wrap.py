@@ -1329,5 +1329,49 @@ class GraphicsWrapTests(unittest.TestCase):
         self.assertFalse(self._nvngx(compat).exists())
         self.assertFalse(self._ngx_marker(compat).exists())
 
+    def test_per_game_override_takes_precedence_over_global_backend(self):
+        overrides = self.root / "graphics-overrides.json"
+        compat = self._make_prefix()
+        self._ngx_payload()
+        with patch.object(graphics, "OVERRIDES_FILE", str(overrides)):
+            # Global venus, per-game neptune -> runs Neptune D3DMetal.
+            overrides.write_text(json.dumps({"814380": "neptune"}))
+            argv = self.game(mode="venus", env=self._ngx_env(compat))
+            self.assertEqual(self._setenvs(argv)["BRINEWELL_NEPTUNE_BACKEND"], "d3dmetal")
+            self.assertCandidate(argv)
+
+            # Unspecified game still follows global venus.
+            other = self.game(mode="venus", env=self._ngx_env(compat, {"STEAM_COMPAT_APP_ID": "1091500"}))
+            self.assertNotIn("BRINEWELL_NEPTUNE_BACKEND", self._setenvs(other))
+            self.assertEqual(self._setenvs(other)["ENABLE_GAMESCOPE_WSI"], "1")
+
+            # Global neptune, per-game venus -> runs Venus and cleans NGX.
+            overrides.write_text(json.dumps({"814380": "venus"}))
+            argv = self.game(mode="neptune", env=self._ngx_env(compat))
+            self.assertNotIn("BRINEWELL_NEPTUNE_BACKEND", self._setenvs(argv))
+            self.assertEqual(self._setenvs(argv)["ENABLE_GAMESCOPE_WSI"], "1")
+            self.assertFalse(self._nvngx(compat).exists())
+
+            # Global venus, per-game automatic -> resolves via host.
+            overrides.write_text(json.dumps({"814380": "automatic"}))
+            with patch.object(graphics, "resolve_backend_for_app", return_value="mullion") as resolve:
+                argv = self.game(mode="venus", env=self._ngx_env(compat))
+            resolve.assert_called_once()
+            self.assertEqual(self._setenvs(argv)["BRINEWELL_NEPTUNE_BACKEND"], "mullion")
+
+            # Global automatic, per-game mullion -> skips host resolver.
+            overrides.write_text(json.dumps({"814380": "mullion"}))
+            with patch.object(graphics, "resolve_backend_for_app", side_effect=AssertionError("should not resolve")):
+                argv = self.game(mode="automatic", env=self._ngx_env(compat))
+            self.assertEqual(self._setenvs(argv)["BRINEWELL_NEPTUNE_BACKEND"], "mullion")
+
+            # Symlinked overrides file is ignored safely.
+            target = self.root / "override-target.json"
+            target.write_text(json.dumps({"814380": "neptune"}))
+            overrides.unlink()
+            overrides.symlink_to(target)
+            argv = self.game(mode="venus", env=self._ngx_env(compat))
+            self.assertNotIn("BRINEWELL_NEPTUNE_BACKEND", self._setenvs(argv))
+
 if __name__ == "__main__":
     unittest.main()

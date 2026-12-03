@@ -694,4 +694,86 @@ final class ConfigurationTests: XCTestCase {
         XCTAssertThrowsError(try VMConfiguration(cpuCount: 4, memoryGiB: 8, gpuMemoryBudgetMiB: 511).validate(for: mac16))
         XCTAssertThrowsError(try VMConfiguration(cpuCount: 4, memoryGiB: 8, gpuMemoryBudgetMiB: 4609).validate(for: mac16))
     }
+
+    func testGameGraphicsBackendsRoundTripValidationAndPersistence() throws {
+        try withTemporaryDirectory { directory in
+            let store = ConfigurationStore(url: directory.appendingPathComponent("configuration.json"))
+            let capabilities = host()
+            let empty = VMConfiguration(cpuCount: 2, memoryGiB: 4, graphicsBackend: .venus)
+            XCTAssertFalse(empty.requiresD3DMetalSetup)
+            XCTAssertFalse(empty.usesNeptune)
+            let emptyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: try JSONEncoder().encode(empty)) as? [String: Any])
+            XCTAssertNil(emptyJSON["gameGraphicsBackends"])
+
+            var config = VMConfiguration(
+                cpuCount: 3, memoryGiB: 5, graphicsBackend: .venus,
+                gameGraphicsBackends: [814380: .neptune, 782330: .venus, 1091500: .mullion, 223850: .automatic]
+            )
+            XCTAssertTrue(config.requiresD3DMetalSetup)
+            XCTAssertTrue(config.usesNeptune)
+            let encoded = try JSONEncoder().encode(config)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+            let rawOverrides = try XCTUnwrap(json["gameGraphicsBackends"] as? [String: String])
+            XCTAssertEqual(rawOverrides, ["814380": "neptune", "782330": "venus", "1091500": "mullion", "223850": "automatic"])
+            XCTAssertEqual(try JSONDecoder().decode(VMConfiguration.self, from: encoded), config)
+
+            try store.save(config, for: capabilities)
+            try store.setGameGraphicsBackends([1091500: .mullion], for: capabilities)
+            config.gameGraphicsBackends = [1091500: .mullion]
+            let reloaded = try store.load(for: capabilities)
+            XCTAssertEqual(reloaded, config)
+            XCTAssertFalse(reloaded.requiresD3DMetalSetup)
+            XCTAssertTrue(reloaded.usesNeptune)
+
+            for invalid in [
+                #"{"cpuCount":2,"memoryGiB":4,"gameGraphicsBackends":{"0":"venus"}}"#,
+                #"{"cpuCount":2,"memoryGiB":4,"gameGraphicsBackends":{"01":"venus"}}"#,
+                #"{"cpuCount":2,"memoryGiB":4,"gameGraphicsBackends":{"-1":"venus"}}"#,
+                #"{"cpuCount":2,"memoryGiB":4,"gameGraphicsBackends":{"4294967296":"venus"}}"#,
+                #"{"cpuCount":2,"memoryGiB":4,"gameGraphicsBackends":{"abc":"venus"}}"#,
+                #"{"cpuCount":2,"memoryGiB":4,"gameGraphicsBackends":{"814380":"unknown"}}"#,
+            ] {
+                let data = Data(invalid.utf8)
+                try data.write(to: store.url)
+                XCTAssertThrowsError(try store.load(for: capabilities), invalid)
+                XCTAssertEqual(try Data(contentsOf: store.url), data)
+            }
+        }
+    }
+
+    func testInstalledGamesStorePersistsPerDiskAndPreservesKnownNames() throws {
+        try withTemporaryDirectory { directory in
+            let store = InstalledGamesStore(url: directory.appendingPathComponent("installed-games.json"))
+            let diskA = directory.appendingPathComponent("diskA.img").path
+            let diskB = directory.appendingPathComponent("diskB.img").path
+            XCTAssertNil(store.load(forDiskPath: diskA))
+
+            let first = try store.save(
+                games: [
+                    InstalledSteamGame(appID: 1091500, name: "Cyberpunk 2077"),
+                    InstalledSteamGame(appID: 814380, name: "Sekiro"),
+                ],
+                syncedAt: Date(timeIntervalSince1970: 1000),
+                forDiskPath: diskA
+            )
+            XCTAssertEqual(first.games.map(\.appID), [1091500, 814380])
+            XCTAssertEqual(store.load(forDiskPath: diskA), first)
+            XCTAssertNil(store.load(forDiskPath: diskB))
+
+            // After uninstalling Sekiro, its name stays known while still referenced by an override.
+            let second = try store.save(
+                games: [InstalledSteamGame(appID: 1091500, name: "Cyberpunk 2077")],
+                syncedAt: Date(timeIntervalSince1970: 2000),
+                forDiskPath: diskA,
+                preservingOverrides: [814380]
+            )
+            XCTAssertEqual(second.games.map(\.appID), [1091500])
+            XCTAssertEqual(second.name(for: 814380), "Sekiro")
+            XCTAssertEqual(store.load(forDiskPath: diskA)?.name(for: 814380), "Sekiro")
+
+            // Corrupt cache files degrade safely instead of throwing on load.
+            try Data("corrupt".utf8).write(to: store.url)
+            XCTAssertNil(store.load(forDiskPath: diskA))
+        }
+    }
 }

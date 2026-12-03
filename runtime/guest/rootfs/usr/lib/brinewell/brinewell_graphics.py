@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
 import struct
 import subprocess
 import time
@@ -18,6 +19,8 @@ LIVE_MODES = ("automatic", "venus", "neptune", "mullion")
 CONCRETE_MODES = ("venus", "neptune", "mullion")
 RESOLUTION_TOKENS = CONCRETE_MODES + ("probe", "probe_nomullion")
 DEFAULT_RESOLVE_SOCK = "/run/brinewell/graphics-resolve.sock"
+OVERRIDES_FILE = "/run/brinewell/graphics-overrides.json"
+MAX_OVERRIDES_BYTES = 262144
 
 
 def valid_app_id(app_id):
@@ -25,6 +28,28 @@ def valid_app_id(app_id):
             and app_id[0] in "123456789"
             and all("0" <= c <= "9" for c in app_id)
             and int(app_id) <= 4294967295)
+
+
+def override_mode(app_id, overrides_path=None):
+    """Return the per-game backend override for app_id, or None."""
+    if not valid_app_id(app_id):
+        return None
+    path = overrides_path or os.environ.get("BRINEWELL_GRAPHICS_OVERRIDES") or OVERRIDES_FILE
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None
+            raw = handle.read(MAX_OVERRIDES_BYTES + 1)
+            if len(raw) > MAX_OVERRIDES_BYTES:
+                return None
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    mode = data.get(app_id)
+    return mode if isinstance(mode, str) and mode in LIVE_MODES else None
 
 
 def resolve_backend_for_app(app_id, sock_path=None, timeout=6.0):
@@ -98,10 +123,13 @@ def probe_local_backend(exe_path=None, install_dir=None, allow_mullion=True,
 
 
 def effective_mode(live_mode, app_id=None, sock_path=None, timeout=6.0,
-                   exe_path=None, install_dir=None, probe_bin=None, probe_timeout=3.0):
-    if live_mode in CONCRETE_MODES:
-        return live_mode
-    if live_mode == "automatic" and valid_app_id(app_id):
+                   exe_path=None, install_dir=None, probe_bin=None, probe_timeout=3.0,
+                   overrides_path=None):
+    override = override_mode(app_id, overrides_path=overrides_path)
+    selected = override if override is not None else live_mode
+    if selected in CONCRETE_MODES:
+        return selected
+    if selected == "automatic" and valid_app_id(app_id):
         mode = resolve_backend_for_app(app_id, sock_path=sock_path, timeout=timeout)
         if mode in ("probe", "probe_nomullion"):
             return probe_local_backend(exe_path, install_dir, mode == "probe",

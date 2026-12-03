@@ -635,6 +635,32 @@ class GamePatchTests(unittest.TestCase):
         self.assertIn("wineserver", game_launch.WINE_SERVICES)
         self.assertIn("services.exe", game_launch.WINE_SERVICES)
 
+    def test_per_game_override_controls_doom_and_cyberpunk_patches(self):
+        overrides = self.root / "graphics-overrides.json"
+        with patch.object(game_patches.graphics, "OVERRIDES_FILE", str(overrides)):
+            # Global neptune + DOOM Eternal overridden to venus -> applies Venus patch.
+            command, environment = self.doom_launch()
+            target = self.install / "DOOMEternalx64vk.exe"
+            target.touch()
+            self.mode.write_text("neptune\n")
+            overrides.write_text(json.dumps({"782330": "venus"}))
+            changed, _, identity = game_patches.prepare("doom-eternal", command, environment, "")
+            self.assertIsNotNone(identity)
+            self.assertEqual(changed[-3], str(target.resolve()))
+
+            # Global venus + DOOM Eternal overridden to neptune -> does not apply Venus patch.
+            self.mode.write_text("venus\n")
+            overrides.write_text(json.dumps({"782330": "neptune"}))
+            self.assertEqual(game_patches.prepare("doom-eternal", command, environment, ""),
+                             (command, environment, None))
+
+            # Global venus + Cyberpunk overridden to neptune -> applies --launcher-skip.
+            cp_command = self.command("REDprelauncher.exe")
+            overrides.write_text(json.dumps({"1091500": "neptune"}))
+            changed, _, identity = game_patches.prepare("cyberpunk2077", cp_command, self.environment, "")
+            self.assertIsNotNone(identity)
+            self.assertIn("--launcher-skip", changed)
+
 
 if __name__ == "__main__":
     unittest.main()
