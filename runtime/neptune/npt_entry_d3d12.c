@@ -9,8 +9,10 @@
 #include "npt_api_trace.h"
 #include "npt_blob.h"
 #include "npt_com.h"
+#include "npt_d3d12_sdk.h"
 #include "npt_device.h"
 #include "npt_env.h"
+#include "npt_overrides.h"
 
 #include "neptune-protocol/npt_protocol_guest_id3d12device.h"
 #include "neptune-protocol/npt_protocol_guest_toplevel.h"
@@ -102,6 +104,86 @@ npt_d3d12_create_device_internal(IUnknown *pAdapter,
                                  REFIID riid,
                                  void **ppDevice);
 
+static UINT
+npt_d3d12_query_app_sdk_version(void)
+{
+#if defined(_WIN32)
+   HMODULE exe = GetModuleHandleW(NULL);
+   if (exe) {
+      const UINT *ver =
+         (const UINT *)(void *)GetProcAddress(exe, "D3D12SDKVersion");
+      if (ver && *ver)
+         return *ver;
+   }
+#endif
+   return 0;
+}
+
+static HRESULT
+npt_d3d12_sdk_create_device_cb(IUnknown *adapter, D3D_FEATURE_LEVEL min_fl,
+                               REFIID riid, void **pp_device);
+static HRESULT
+npt_d3d12_sdk_serialize_versioned_rs_cb(
+   const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *desc,
+   ID3DBlob **pp_blob, ID3DBlob **pp_error);
+static HRESULT
+npt_d3d12_sdk_create_versioned_rs_deserializer_cb(
+   const void *src, SIZE_T size, REFIID riid, void **pp_deserializer);
+
+static const struct npt_d3d12_sdk_ops g_npt_d3d12_sdk_ops = {
+   .create_device = npt_d3d12_sdk_create_device_cb,
+   .serialize_versioned_rs = npt_d3d12_sdk_serialize_versioned_rs_cb,
+   .create_versioned_rs_deserializer =
+      npt_d3d12_sdk_create_versioned_rs_deserializer_cb,
+   .query_app_sdk_version = npt_d3d12_query_app_sdk_version,
+};
+
+static long
+npt_d3d12_device_config_qi_hook(void *self, const struct _GUID *riid,
+                                void **ppv)
+{
+   return (long)npt_d3d12_sdk_device_config_qi(
+      &g_npt_d3d12_sdk_ops, self, (REFIID)riid, ppv);
+}
+
+#if defined(_WIN32)
+static BOOL CALLBACK
+npt_d3d12_init_sdk_hook_once(PINIT_ONCE init_once, PVOID param, PVOID *context)
+{
+   (void)init_once;
+   (void)param;
+   (void)context;
+   npt_d3d12_device_set_config_qi_hook(npt_d3d12_device_config_qi_hook);
+   /* Ensure system32\d3d12core.dll is loaded so GetModuleHandle("D3D12Core.dll")
+    * and GetProcAddress(..., "D3D12SDKVersion") succeed without statically
+    * importing d3d12core.dll from d3d12.dll (which could resolve a game-local
+    * Microsoft D3D12Core.dll lacking D3D12CreateDevice). */
+   if (!GetModuleHandleW(L"d3d12core.dll")) {
+      WCHAR sysdir[MAX_PATH];
+      UINT len = GetSystemDirectoryW(sysdir, MAX_PATH);
+      static const WCHAR suffix[] = L"\\d3d12core.dll";
+      if (len > 0 && len + (sizeof(suffix) / sizeof(suffix[0])) <= MAX_PATH) {
+         memcpy(sysdir + len, suffix, sizeof(suffix));
+         LoadLibraryW(sysdir);
+      }
+   }
+   return TRUE;
+}
+#endif
+
+static void
+npt_d3d12_ensure_sdk_hook(void)
+{
+#if defined(_WIN32)
+   static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+   InitOnceExecuteOnce(&once, npt_d3d12_init_sdk_hook_once, NULL, NULL);
+#else
+   static _Atomic bool inited = false;
+   if (!atomic_exchange_explicit(&inited, true, memory_order_acq_rel))
+      npt_d3d12_device_set_config_qi_hook(npt_d3d12_device_config_qi_hook);
+#endif
+}
+
 static HRESULT
 npt_d3d12_create_device_internal_impl(IUnknown *pAdapter,
                                  D3D_FEATURE_LEVEL MinimumFeatureLevel,
@@ -109,6 +191,7 @@ npt_d3d12_create_device_internal_impl(IUnknown *pAdapter,
                                  void **ppDevice)
 {
    npt_com_init();
+   npt_d3d12_ensure_sdk_hook();
 
    struct npt_device *dev = npt_device_acquire();
    if (!dev)
@@ -395,9 +478,11 @@ D3D12EnableExperimentalFeatures(UINT NumFeatures,
          npt_api_trace_guid("D3D12EnableExperimentalFeatures", "iid", &pIIDs[i]);
       }
    }
+   HRESULT hr = npt_d3d12_sdk_enable_experimental_features(
+      NumFeatures, pIIDs, pConfigurationStructs, pConfigurationStructSizes);
    NPT_API_TRACE("api=D3D12EnableExperimentalFeatures phase=leave hr=0x%08x",
-                 (unsigned)(NumFeatures == 0 ? NPT_S_OK : NPT_E_NOINTERFACE));
-   return NumFeatures == 0 ? NPT_S_OK : NPT_E_NOINTERFACE;
+                 (unsigned)hr);
+   return hr;
 }
 
 HRESULT NPT_API
@@ -407,11 +492,13 @@ D3D12GetInterface(REFIID rclsid, REFIID riid, void **ppvDebug)
    npt_api_trace_guid("D3D12GetInterface", "riid", riid);
    NPT_API_TRACE("api=D3D12GetInterface phase=enter ppvDebug=%p",
                  (void *)ppvDebug);
-   if (ppvDebug)
-      *ppvDebug = NULL;
-   NPT_API_TRACE("api=D3D12GetInterface phase=leave hr=0x%08x out=NULL",
-                 (unsigned)NPT_E_NOINTERFACE);
-   return NPT_E_NOINTERFACE;
+   npt_d3d12_ensure_sdk_hook();
+   HRESULT hr = npt_d3d12_sdk_get_interface(&g_npt_d3d12_sdk_ops, rclsid, riid,
+                                            ppvDebug);
+   NPT_API_TRACE("api=D3D12GetInterface phase=leave hr=0x%08x out=%p",
+                 (unsigned)hr,
+                 (NPT_SUCCEEDED(hr) && ppvDebug) ? *ppvDebug : NULL);
+   return hr;
 }
 
 HRESULT NPT_API
@@ -452,4 +539,27 @@ D3D12CreateVersionedRootSignatureDeserializer(
    NPT_API_TRACE("api=D3D12CreateVersionedRootSignatureDeserializer phase=leave hr=0x%08x out=NULL",
                  (unsigned)NPT_E_NOTIMPL);
    return NPT_E_NOTIMPL;
+}
+
+static HRESULT
+npt_d3d12_sdk_create_device_cb(IUnknown *adapter, D3D_FEATURE_LEVEL min_fl,
+                               REFIID riid, void **pp_device)
+{
+   return npt_d3d12_create_device_internal(adapter, min_fl, riid, pp_device);
+}
+
+static HRESULT
+npt_d3d12_sdk_serialize_versioned_rs_cb(
+   const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *desc,
+   ID3DBlob **pp_blob, ID3DBlob **pp_error)
+{
+   return npt_D3D12SerializeVersionedRootSignature(desc, pp_blob, pp_error);
+}
+
+static HRESULT
+npt_d3d12_sdk_create_versioned_rs_deserializer_cb(
+   const void *src, SIZE_T size, REFIID riid, void **pp_deserializer)
+{
+   return D3D12CreateVersionedRootSignatureDeserializer(src, size, riid,
+                                                        pp_deserializer);
 }

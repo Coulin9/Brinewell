@@ -137,13 +137,13 @@ CROSS
     -Dmesa:shader-cache=disabled -Dmesa:xmlconfig=disabled -Dmesa:expat=disabled \
     -Dmesa:zstd=disabled -Dmesa:zlib=disabled -Dmesa:display-info=disabled
     local -a ninja_targets=(
-        d3d11.dll d3d12.dll
+        d3d11.dll d3d12.dll d3d12core.dll
         dxgi.dll d3d10core.dll
         nptunix/nptunix.dll
         nvngx.dll nvapi64.dll)
     ninja -C "$build" -j3 "${ninja_targets[@]}"
     mkdir -p "$payload/$arch-windows" "$payload/$arch-unix"
-    cp "$build/"{d3d11,d3d12,dxgi,d3d10core}.dll \
+    cp "$build/"{d3d11,d3d12,d3d12core,dxgi,d3d10core}.dll \
         "$build/nptunix/nptunix.dll" "$payload/$arch-windows/"
     local dll expected
     for dll in d3d10core d3d11; do
@@ -177,9 +177,38 @@ CROSS
         $1 == "Ordinal:" { ordinal = $2 }
         $1 == "Name:" && $2 == "D3D12CreateDevice" { create = (ordinal == 101) }
         $1 == "Name:" && $2 == "D3D12GetDebugInterface" { debug = (ordinal == 102) }
-        END { exit !(create && debug) }
+        $1 == "Name:" && $2 == "D3D12GetInterface" { get_iface = 1 }
+        $1 == "Forwarder:" { forwarder = 1 }
+        END { exit !(create && debug && get_iface && !forwarder) }
     '; then
-        echo "Neptune $pe_target d3d12.dll has incorrect device or debug export ordinals" >&2
+        echo "Neptune $pe_target d3d12.dll has incorrect D3D12 exports, ordinals, or forwarders" >&2
+        return 1
+    fi
+    if ! llvm-readobj --coff-exports "$payload/$arch-windows/d3d12core.dll" | awk '
+        $1 == "Name:" && $2 == "D3D12GetInterface" { get_iface = 1 }
+        $1 == "Name:" && $2 == "D3D12SDKVersion" { sdk_ver = 1 }
+        $1 == "Forwarder:" { forwarder = 1 }
+        END { exit !(get_iface && sdk_ver && !forwarder) }
+    '; then
+        echo "Neptune $pe_target d3d12core.dll missing D3D12GetInterface or D3D12SDKVersion export" >&2
+        return 1
+    fi
+    if ! llvm-readobj --coff-imports "$payload/$arch-windows/d3d12core.dll" | awk '
+        $1 == "Name:" && tolower($2) ~ /\.dll$/ {
+            dll = tolower($2)
+            if (dll ~ /^(libstdc\+\+|libgcc|libc\+\+|libunwind|libwinpthread)/) bad = 1
+        }
+        $1 == "Symbol:" && dll == "d3d12.dll" && $2 == "D3D12GetInterface" { found_iface = 1 }
+        END { exit !(found_iface && !bad) }
+    '; then
+        echo "Neptune $pe_target d3d12core.dll has incorrect d3d12.dll imports" >&2
+        return 1
+    fi
+    if llvm-readobj --coff-imports "$payload/$arch-windows/d3d12.dll" | awk '
+        $1 == "Name:" && tolower($2) == "d3d12core.dll" { found = 1 }
+        END { exit !found }
+    '; then
+        echo "Neptune $pe_target d3d12.dll must not statically import d3d12core.dll" >&2
         return 1
     fi
     cp "$build/"{nvngx,nvapi64}.dll \
@@ -297,7 +326,7 @@ from pathlib import Path
 root = Path(sys.argv[1])
 files = {}
 for arch, elf_machine in [('x86_64', 62), ('aarch64', 183)]:
-    names = ['d3d11', 'd3d12', 'dxgi', 'd3d10core', 'nptunix', 'nvngx', 'nvapi64']
+    names = ['d3d11', 'd3d12', 'd3d12core', 'dxgi', 'd3d10core', 'nptunix', 'nvngx', 'nvapi64']
     for name in names:
         relative = f'{arch}-windows/{name}.dll'
         data = (root / relative).read_bytes()

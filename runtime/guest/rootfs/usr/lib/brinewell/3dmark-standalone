@@ -127,7 +127,7 @@ def wine_command(root, backend):
         WINEDEBUG="-all",
         WINEDLLPATH="/run/host" + str(bridge) + ":" + str(proton / "lib/wine"),
         LD_LIBRARY_PATH=f"{proton}/lib/x86_64-linux-gnu:{proton}/lib",
-        WINEDLLOVERRIDES="d3d12,dxgi,d3d11=n;nptunix=b", PROTON_USE_ARM64="0",
+        WINEDLLOVERRIDES="d3d12,d3d12core,dxgi,d3d11=n;nptunix=b", PROTON_USE_ARM64="0",
         BRINEWELL_NEPTUNE_BACKEND=backend,
         FEX_NEEDSSECCOMP="1",
     )
@@ -203,7 +203,7 @@ def open_desktop(root, game, wine, env, browser):
         repair_window_metrics(wine, env)
         system32 = root / "pfx/drive_c/windows/system32"
         payload = NEPTUNE / "x86_64-windows"
-        for name in ("d3d11.dll", "d3d12.dll", "dxgi.dll", "nptunix.dll"):
+        for name in ("d3d11.dll", "d3d12.dll", "d3d12core.dll", "dxgi.dll", "nptunix.dll"):
             copy_if_changed(payload / name, system32 / name)
         with (root / "launch.log").open("wb") as log:
             child = subprocess.Popen([*wine, "./3DMark.exe", *three_dmark_arguments([])], cwd=game,

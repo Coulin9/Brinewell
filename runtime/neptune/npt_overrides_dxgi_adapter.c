@@ -644,7 +644,7 @@ WINAPI brinewell_dxgi_refresh_hags_hooks(void)
       }
    }
    if (vis_gdi) {
-      static const WCHAR *const skip[] = {L"ntdll.dll", L"kernel32.dll", L"kernelbase.dll", L"gdi32.dll", L"win32u.dll", L"user32.dll", L"nvapi64.dll", L"nvngx.dll", L"_nvngx.dll", L"d3d12.dll", L"d3d11.dll", L"dxgi.dll"};
+      static const WCHAR *const skip[] = {L"ntdll.dll", L"kernel32.dll", L"kernelbase.dll", L"gdi32.dll", L"win32u.dll", L"user32.dll", L"nvapi64.dll", L"nvngx.dll", L"_nvngx.dll", L"d3d12.dll", L"d3d12core.dll", L"d3d11.dll", L"dxgi.dll"};
       HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, 0);
       if (snapshot != INVALID_HANDLE_VALUE) {
          MODULEENTRY32W entry = {0};

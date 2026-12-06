@@ -50,6 +50,10 @@ for d in "$HOME"/dx12-lab/*/; do
     for name in d3d11 dxgi d3d12; do
         [[ -f "$d$name.dll" ]] && { cp -f "$win/$name.dll" "$d$name.dll"; n=$((n + 1)); }
     done
+    if [[ -f "${d}d3d12.dll" || -f "${d}d3d12core.dll" ]] && [[ -f "$win/d3d12core.dll" ]]; then
+        cp -f "$win/d3d12core.dll" "${d}d3d12core.dll"
+        n=$((n + 1))
+    fi
     # Only explicitly opted-in harnesses participate in the fourth DLL sync.
     if [[ -f "${d}.brinewell-sync-d3d10core" ]]; then
         core="${d}d3d10core.dll"

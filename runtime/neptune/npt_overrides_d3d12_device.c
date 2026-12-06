@@ -1626,9 +1626,32 @@ dev12_CheckDriverMatchingIdentifier_override(void *self, D3D12_SERIALIZED_DATA_T
    return status;
 }
 
+static _Atomic(npt_d3d12_device_config_qi_fn) g_dev12_config_qi_hook;
+
+void
+npt_d3d12_device_set_config_qi_hook(npt_d3d12_device_config_qi_fn hook)
+{
+   atomic_store_explicit(&g_dev12_config_qi_hook, hook, memory_order_release);
+}
+
+static HRESULT NPT_STDMETHODCALLTYPE
+dev12_QueryInterface_override(void *self, REFIID riid, void **ppvObject)
+{
+   npt_d3d12_device_config_qi_fn hook =
+      atomic_load_explicit(&g_dev12_config_qi_hook, memory_order_acquire);
+   if (hook && riid) {
+      HRESULT hr = (HRESULT)hook(self, (const struct _GUID *)riid, ppvObject);
+      if (hr != NPT_E_NOINTERFACE)
+         return hr;
+   }
+   return npt_id3d12device_default_QueryInterface(self, riid, ppvObject);
+}
+
 void
 npt_overrides_d3d12_device_init(void)
 {
+   NPT_REGISTER_OVERRIDE(id3d12device, QueryInterface,
+                         dev12_QueryInterface_override);
    NPT_REGISTER_OVERRIDE(id3d12device5, CheckDriverMatchingIdentifier,
                           dev12_CheckDriverMatchingIdentifier_override);
    NPT_REGISTER_OVERRIDE(id3d12device5, CreateStateObject,

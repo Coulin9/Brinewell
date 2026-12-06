@@ -1,0 +1,5 @@
+LIBRARY d3d12core.dll
+EXPORTS
+    ; Companion Agility SDK core runtime exports (matches Windows / vkd3d-proton).
+    D3D12GetInterface = npt_core_D3D12GetInterface
+    D3D12SDKVersion DATA PRIVATE

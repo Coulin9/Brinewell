@@ -29,6 +29,12 @@ struct npt_device;
 void npt_dxgi_on_factory_created(void *factory_unk);
 void npt_overrides_d3d12_device_init(void);
 void npt_d3d12_shader_identifier_init(void);
+
+struct _GUID;
+typedef long (*npt_d3d12_device_config_qi_fn)(void *self,
+                                              const struct _GUID *riid,
+                                              void **ppv);
+void npt_d3d12_device_set_config_qi_hook(npt_d3d12_device_config_qi_fn hook);
 void npt_overrides_d3d12_resource_init(void);
 void npt_overrides_d3d12_fence_init(void);
 void npt_overrides_d3d12_queue_init(void);

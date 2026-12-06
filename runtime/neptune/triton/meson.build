@@ -45,7 +45,7 @@ libneptune_umd = shared_library(
   'neptune_umd',
   [npt_common_src, triton_src, umd_version_rc,
    files('../npt_entry_d3d11.c', '../npt_entry_dxgi.c',
-         '../npt_entry_d3d12.c')],
+         '../npt_entry_d3d12.c', '../npt_d3d12_sdk.c')],
   include_directories : triton_incs,
   dependencies : npt_deps,
   c_args : npt_c_args,

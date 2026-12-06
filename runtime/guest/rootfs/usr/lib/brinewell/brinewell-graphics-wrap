@@ -860,7 +860,7 @@ def _neptune_injection(mode, cmd, env, tool):
             and bridge.joinpath("nptunix.so").is_file()):
         return inject
     providers = {"d3d11": "dxvk", "dxgi": "dxvk", "d3d12": "vkd3d-proton",
-                 "d3d10core": "dxvk"}
+                 "d3d12core": "vkd3d-proton", "d3d10core": "dxvk"}
     binds = []
     unsafe = False
     for name in GRAPHICS_DLLS:

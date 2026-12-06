@@ -342,6 +342,17 @@ if not npt_is_windows and with_tests
     build_by_default : false,
   )
   test('npt-ngx-identity', npt_ngx_identity_test, suite : ['neptune'])
+
+  npt_d3d12_sdk_test = executable(
+    'npt-d3d12-sdk-test',
+    files('tests/d3d12_sdk_test.c', 'npt_d3d12_sdk.c'),
+    include_directories : npt_incs + [include_directories('.')],
+    c_args : npt_c_args + ['-O1', '-UNDEBUG'],
+    dependencies : [dep_thread],
+    install : false,
+    build_by_default : false,
+  )
+  test('npt-d3d12-sdk', npt_d3d12_sdk_test, suite : ['neptune'])
 endif
 
 if not npt_is_windows or get_option('npt_wine')
@@ -392,13 +403,27 @@ if npt_is_windows
     install : true,
   )
 
+  d3d12_rc = import('windows').compile_resources(files('d3d12.rc'))
+  d3d12core_rc = import('windows').compile_resources(files('d3d12core.rc'))
+
   libd3d12_npt = shared_library(
     'd3d12',
-    [npt_common_src, files('npt_entry_d3d12.c')],
+    [npt_common_src, files('npt_entry_d3d12.c', 'npt_d3d12_sdk.c'), d3d12_rc],
     include_directories : npt_incs,
     dependencies : npt_deps,
     c_args : npt_c_args,
     vs_module_defs : 'd3d12.def',
+    name_prefix : '',
+    gnu_symbol_visibility : 'hidden',
+    install : true,
+  )
+
+  libd3d12core_npt = shared_library(
+    'd3d12core',
+    [files('npt_entry_d3d12core.c'), d3d12core_rc],
+    link_with : [libd3d12_npt],
+    c_args : npt_c_args,
+    vs_module_defs : 'd3d12core.def',
     name_prefix : '',
     gnu_symbol_visibility : 'hidden',
     install : true,
