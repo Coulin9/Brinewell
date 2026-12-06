@@ -1097,6 +1097,72 @@ static void test_raytracing(void)
    CHECK(dev.refs == 1 && cmd.refs == 1 && dev.calls == 6 && cmd.calls == 5);
 }
 
+typedef struct {
+   void **vtable;
+   unsigned indexed_calls;
+   unsigned instanced_calls;
+   void *last_buffer;
+   uint32_t offsets[8];
+} d3d11_draw_mock;
+
+static void
+mock_draw_indexed_indirect(void *self, void *buffer, uint32_t offset)
+{
+   d3d11_draw_mock *m = self;
+   CHECK(m->indexed_calls < 8);
+   m->last_buffer = buffer;
+   m->offsets[m->indexed_calls++] = offset;
+}
+
+static void
+mock_draw_instanced_indirect(void *self, void *buffer, uint32_t offset)
+{
+   d3d11_draw_mock *m = self;
+   CHECK(m->instanced_calls < 8);
+   m->last_buffer = buffer;
+   m->offsets[m->instanced_calls++] = offset;
+}
+
+static void
+test_d3d11_extensions(void)
+{
+   typedef int32_t (*multi_draw_fn)(void *, uint32_t, void *, uint32_t, uint32_t);
+   typedef int32_t (*uav_overlap_fn)(void *);
+   multi_draw_fn draw_indexed = (multi_draw_fn)nvapi_QueryInterface(0x59e890f9);
+   multi_draw_fn draw_instanced = (multi_draw_fn)nvapi_QueryInterface(0xd4e26bbf);
+   uav_overlap_fn begin_uav = (uav_overlap_fn)nvapi_QueryInterface(0x65b93ca8);
+   uav_overlap_fn end_uav = (uav_overlap_fn)nvapi_QueryInterface(0x2216a357);
+   CHECK(draw_indexed && draw_instanced && begin_uav && end_uav);
+
+   void *vtbl[41] = {0};
+   vtbl[39] = (void *)mock_draw_indexed_indirect;
+   vtbl[40] = (void *)mock_draw_instanced_indirect;
+   d3d11_draw_mock ctx = { .vtable = vtbl };
+   int dummy_buf = 0;
+
+   /* Argument validation and zero-count no-op. */
+   CHECK(draw_indexed(NULL, 1, &dummy_buf, 0, 20) == -5);
+   CHECK(draw_indexed(&ctx, 1, NULL, 0, 20) == -5);
+   CHECK(draw_indexed(&ctx, 0, &dummy_buf, 16, 20) == 0 && ctx.indexed_calls == 0);
+   CHECK(draw_indexed(&ctx, 3, &dummy_buf, 0xfffffff0u, 16) == -5 && ctx.indexed_calls == 0);
+
+   /* Indexed multi-draw forwards drawCount calls to slot 39 with offset + i * stride. */
+   CHECK(draw_indexed(&ctx, 3, &dummy_buf, 16, 20) == 0);
+   CHECK(ctx.indexed_calls == 3 && ctx.last_buffer == &dummy_buf);
+   CHECK(ctx.offsets[0] == 16 && ctx.offsets[1] == 36 && ctx.offsets[2] == 56);
+
+   /* Non-indexed multi-draw forwards drawCount calls to slot 40. */
+   memset(ctx.offsets, 0, sizeof(ctx.offsets));
+   ctx.last_buffer = NULL;
+   CHECK(draw_instanced(&ctx, 2, &dummy_buf, 8, 16) == 0);
+   CHECK(ctx.instanced_calls == 2 && ctx.last_buffer == &dummy_buf);
+   CHECK(ctx.offsets[0] == 8 && ctx.offsets[1] == 24);
+
+   /* UAV overlap hints validate non-null pointer and succeed. */
+   CHECK(begin_uav(NULL) == -5 && end_uav(NULL) == -5);
+   CHECK(begin_uav(&ctx) == 0 && end_uav(&ctx) == 0);
+}
+
 int
 main()
 {
@@ -1105,6 +1171,7 @@ main()
    test_visibility_gates();
    test_nvapi();
    test_raytracing();
+   test_d3d11_extensions();
    test_nvapi_extra();
    test_reflex();
    test_kmt();

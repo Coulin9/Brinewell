@@ -719,6 +719,7 @@ typedef int32_t (NVAPI_STDCALL *nvapi_com_qi)(void *, const nvapi_guid *, void *
 typedef uint32_t (NVAPI_STDCALL *nvapi_com_release)(void *);
 typedef void (NVAPI_STDCALL *nvapi_prebuild_fn)(void *, const nvapi_d3d12_build_rt_as_inputs *, nvapi_rt_prebuild_info *);
 typedef void (NVAPI_STDCALL *nvapi_build_fn)(void *, const nvapi_d3d12_build_rt_as_desc *, uint32_t, const void *);
+typedef void (NVAPI_STDCALL *nvapi_draw_indirect_fn)(void *, void *, NvU32);
 
 static void **nvapi_vtable(void *object) { return *(void ***)object; }
 static void nvapi_release(void *object) { ((nvapi_com_release)nvapi_vtable(object)[2])(object); }
@@ -824,12 +825,70 @@ NvAPI_D3D12_BuildRaytracingAccelerationStructureEx(void *command_list, const nva
    return status;
 }
 
+static NvAPI_Status
+nvapi_d3d11_multi_draw_indirect(void *context, NvU32 draw_count, void *buffer,
+                                NvU32 offset, NvU32 stride, unsigned vtbl_slot)
+{
+   if (!context || !buffer)
+      return NVAPI_INVALID_ARGUMENT;
+   if (!draw_count)
+      return NVAPI_OK;
+   if (draw_count > 1 && stride > (UINT32_MAX - offset) / (draw_count - 1))
+      return NVAPI_INVALID_ARGUMENT;
+   nvapi_draw_indirect_fn draw = (nvapi_draw_indirect_fn)nvapi_vtable(context)[vtbl_slot];
+   for (NvU32 i = 0; i < draw_count; ++i)
+      draw(context, buffer, offset + i * stride);
+   return NVAPI_OK;
+}
+
+static NvAPI_Status
+NvAPI_D3D11_MultiDrawIndexedInstancedIndirect(void *pDevContext11, NvU32 drawCount,
+                                              void *pBuffer, NvU32 alignedByteOffsetForArgs,
+                                              NvU32 alignedByteStrideForArgs)
+{
+   /* ID3D11DeviceContext::DrawIndexedInstancedIndirect is vtable slot 39. */
+   return nvapi_d3d11_multi_draw_indirect(pDevContext11, drawCount, pBuffer,
+                                          alignedByteOffsetForArgs,
+                                          alignedByteStrideForArgs, 39);
+}
+
+static NvAPI_Status
+NvAPI_D3D11_MultiDrawInstancedIndirect(void *pDevContext11, NvU32 drawCount,
+                                       void *pBuffer, NvU32 alignedByteOffsetForArgs,
+                                       NvU32 alignedByteStrideForArgs)
+{
+   /* ID3D11DeviceContext::DrawInstancedIndirect is vtable slot 40. */
+   return nvapi_d3d11_multi_draw_indirect(pDevContext11, drawCount, pBuffer,
+                                          alignedByteOffsetForArgs,
+                                          alignedByteStrideForArgs, 40);
+}
+
+static NvAPI_Status
+NvAPI_D3D11_BeginUAVOverlap(void *pDeviceOrContext)
+{
+   if (!pDeviceOrContext)
+      return NVAPI_INVALID_ARGUMENT;
+   return NVAPI_OK;
+}
+
+static NvAPI_Status
+NvAPI_D3D11_EndUAVOverlap(void *pDeviceOrContext)
+{
+   if (!pDeviceOrContext)
+      return NVAPI_INVALID_ARGUMENT;
+   return NVAPI_OK;
+}
+
 void *nvapi_QueryInterface(NvU32 id);
 
 void *
 nvapi_QueryInterface(NvU32 id)
 {
    switch (id) {
+   case 0x59e890f9: return (void *)&NvAPI_D3D11_MultiDrawIndexedInstancedIndirect;
+   case 0xd4e26bbf: return (void *)&NvAPI_D3D11_MultiDrawInstancedIndirect;
+   case 0x65b93ca8: return (void *)&NvAPI_D3D11_BeginUAVOverlap;
+   case 0x2216a357: return (void *)&NvAPI_D3D11_EndUAVOverlap;
    case 0x85a6c2a0: return (void *)&NvAPI_D3D12_GetRaytracingCaps;
    case 0x8d025b77: return (void *)&NvAPI_D3D12_GetRaytracingAccelerationStructurePrebuildInfoEx;
    case 0xe24ead45: return (void *)&NvAPI_D3D12_BuildRaytracingAccelerationStructureEx;
