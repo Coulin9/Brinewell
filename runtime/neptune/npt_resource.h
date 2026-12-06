@@ -292,6 +292,9 @@ void npt_d3d11_buffer_set_external_current(struct npt_d3d11_buffer *b,
  * slot cap or on any failure, after which it keeps whatever it has. */
 bool npt_d3d11_buffer_add_external_slot(struct npt_d3d11_buffer *b,
                                         struct npt_ring *ring);
+/* True once after a fresh external slot is bound, allowing an immediate
+ * NO_OVERWRITE Map to promote onto it even if the app never DISCARDs. */
+bool npt_d3d11_buffer_take_external_promote(struct npt_d3d11_buffer *b);
 void *npt_d3d11_buffer_external_slot_ptr(const struct npt_d3d11_buffer *b,
                                          uint32_t cookie);
 /* The open Map is a NO_OVERWRITE on the current shmem: its Unmap sends
@@ -509,6 +512,7 @@ struct npt_d3d11_buffer_aux {
    _Atomic bool external_eligible;
    _Atomic bool external_retiring;
    bool external_claimed;
+   bool external_promote_pending;
    uint32_t external_current;
 };
 

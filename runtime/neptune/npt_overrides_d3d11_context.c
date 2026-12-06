@@ -89,43 +89,46 @@ npt_d3d11_map_to_access_flags(D3D11_MAP map_type)
 }
 
 /*
- * The immediate context's DISCARD on a buffer with host-shared storage
- * (npt_resource.h): the slot-0 round trip, whose reply names the shmem
- * the host renamed onto.  The app writes it in place, and the UNMAP this
- * pairs with copies nothing.  A Map the host served from its own memory
- * (every shmem still in use) is written to slot 0 and copied by the host
- * at Unmap; it offers the host one more shmem, and at the buffer's slot
- * cap ends the in-place path.
+ * The immediate context's sync Map on a buffer with host-shared storage
+ * (npt_resource.h): either a WRITE_DISCARD rename (slot 0) or a one-shot
+ * WRITE_NO_OVERWRITE promotion (current slot, preserving prior writes on
+ * fallback) whose reply names the shmem the host landed on.  The app writes
+ * it in place, and the UNMAP this pairs with copies nothing.  A DISCARD the
+ * host served from its own memory (every shmem still in use) is written to
+ * slot 0 and copied by the host at Unmap; it offers the host one more shmem,
+ * and at the buffer's slot cap ends the in-place path.
  */
 static HRESULT
-ctx_Map_buffer_shared_discard(void *self, struct npt_d3d11_buffer *b,
-                              UINT Subresource, UINT MapFlags,
-                              D3D11_MAPPED_SUBRESOURCE *pMappedResource)
+ctx_Map_buffer_shared_sync(void *self, struct npt_d3d11_buffer *b,
+                           UINT Subresource, D3D11_MAP MapType, UINT MapFlags,
+                           D3D11_MAPPED_SUBRESOURCE *pMappedResource)
 {
    struct npt_ring *ring = npt_com_self_ring(self);
    const uint64_t context_id = ((struct npt_com_base *)self)->base.id;
    const uint64_t buffer_id = ((struct npt_com_base *)b)->base.id;
    const void *key = self;
+   const bool is_discard = (MapType == D3D11_MAP_WRITE_DISCARD);
 
    uint32_t slot;
-   if (!npt_d3d11_buffer_map_open(b, key, NPT_D3D_MAP_SLOT_ZERO,
-                                  /*access_flags=*/0, /*in_place=*/false,
-                                  &slot))
+   if (!npt_d3d11_buffer_map_open(
+          b, key,
+          is_discard ? NPT_D3D_MAP_SLOT_ZERO : NPT_D3D_MAP_SLOT_CURRENT,
+          /*access_flags=*/0, /*in_place=*/false, &slot))
       return NPT_E_OUTOFMEMORY;
 
-   npt_d3d11_buffer_slot_visible(b, 0, ring);
+   npt_d3d11_buffer_slot_visible(b, slot, ring);
    /* D3D11_MAP_FLAG_DO_NOT_WAIT is invalid with WRITE_DISCARD, and the
     * map ring this Map stands in for never waits. */
    uint32_t row_pitch = 0, depth_pitch = 0;
    uint32_t cookie = NPT_EXTERNAL_COOKIE_NONE;
    HRESULT hr = npt_dispatch_resource_map(
       ring, context_id, buffer_id, Subresource,
-      npt_d3d11_map_to_access_flags(D3D11_MAP_WRITE_DISCARD),
+      npt_d3d11_map_to_access_flags(MapType),
       MapFlags & ~(UINT)D3D11_MAP_FLAG_DO_NOT_WAIT,
-      npt_d3d11_buffer_get_map_shmem_res_id(b),
+      npt_d3d11_buffer_get_slot_shmem_res_id(b, slot),
       npt_d3d11_buffer_get_byte_width(b),
       /*mip_height=*/0, /*mip_depth=*/0,
-      npt_d3d11_buffer_slot_offset(b, 0),
+      npt_d3d11_buffer_slot_offset(b, slot),
       &row_pitch, &depth_pitch, &cookie);
    if (NPT_FAILED(hr)) {
       npt_d3d11_buffer_map_close(b, key, NULL, 0);
@@ -137,12 +140,12 @@ ctx_Map_buffer_shared_discard(void *self, struct npt_d3d11_buffer *b,
       npt_d3d11_buffer_set_external_current(b, cookie);
    } else {
       npt_d3d11_buffer_set_external_current(b, NPT_EXTERNAL_COOKIE_NONE);
-      if (!npt_d3d11_buffer_add_external_slot(b, ring))
+      if (is_discard && !npt_d3d11_buffer_add_external_slot(b, ring))
          npt_d3d11_buffer_drop_external(b);
       /* An Unmap on another context's ring may still be copying out of
-       * slot 0; the reply above orders only this ring. */
-      npt_d3d11_buffer_wait_slot(b, 0);
-      ptr = npt_d3d11_buffer_slot_ptr(b, 0);
+       * this slot; the reply above orders only this ring. */
+      npt_d3d11_buffer_wait_slot(b, slot);
+      ptr = npt_d3d11_buffer_slot_ptr(b, slot);
    }
 
    pMappedResource->pData = ptr;
@@ -174,12 +177,19 @@ ctx_Map_buffer_shared(void *self, struct npt_d3d11_buffer *b,
          npt_d3d11_buffer_drop_external(b);
          return false;
       }
-      /* This NO_OVERWRITE itself still takes the map ring: the host's
-       * current contents are not in a shmem yet. */
-      if (MapType == D3D11_MAP_WRITE_NO_OVERWRITE &&
-          npt_d3d11_buffer_claim_external(b))
-         npt_d3d11_buffer_add_external_slot(b, npt_com_self_ring(self));
-      return false;
+      if (MapType != D3D11_MAP_WRITE_NO_OVERWRITE ||
+          !npt_d3d11_buffer_claim_external(b))
+         return false;
+      if (!npt_d3d11_buffer_add_external_slot(b, npt_com_self_ring(self)))
+         return false;
+      /* Promote immediately on this NO_OVERWRITE so buffers that manage ring
+       * wraparound internally without ever issuing WRITE_DISCARD switch onto
+       * zero-copy storage on first append. */
+      (void)npt_d3d11_buffer_take_external_promote(b);
+      *phr = ctx_Map_buffer_shared_sync(self, b, Subresource,
+                                        D3D11_MAP_WRITE_NO_OVERWRITE,
+                                        MapFlags, pMappedResource);
+      return true;
    }
 
    if (MapType == D3D11_MAP_WRITE_DISCARD) {
@@ -187,15 +197,24 @@ ctx_Map_buffer_shared(void *self, struct npt_d3d11_buffer *b,
          npt_d3d11_buffer_drop_external(b);
          return false;
       }
-      *phr = ctx_Map_buffer_shared_discard(self, b, Subresource, MapFlags,
-                                           pMappedResource);
+      (void)npt_d3d11_buffer_take_external_promote(b);
+      *phr = ctx_Map_buffer_shared_sync(self, b, Subresource,
+                                        D3D11_MAP_WRITE_DISCARD,
+                                        MapFlags, pMappedResource);
       return true;
    }
 
    void *ptr = npt_d3d11_buffer_external_slot_ptr(
       b, npt_d3d11_buffer_external_current(b));
-   if (!ptr)
+   if (!ptr) {
+      if (!retiring && npt_d3d11_buffer_take_external_promote(b)) {
+         *phr = ctx_Map_buffer_shared_sync(self, b, Subresource,
+                                           D3D11_MAP_WRITE_NO_OVERWRITE,
+                                           MapFlags, pMappedResource);
+         return true;
+      }
       return false;
+   }
    uint32_t slot;
    if (!npt_d3d11_buffer_map_open(b, self,
                                   NPT_D3D_MAP_SLOT_CURRENT,

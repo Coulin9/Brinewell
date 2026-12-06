@@ -716,6 +716,7 @@ npt_d3d11_buffer_drop_external(struct npt_d3d11_buffer *b)
    if (!aux)
       return;
    aux->external_current = NPT_EXTERNAL_COOKIE_NONE;
+   aux->external_promote_pending = false;
    atomic_store_explicit(&aux->external_eligible, false,
                          memory_order_relaxed);
 }
@@ -818,6 +819,17 @@ npt_d3d11_buffer_add_external_slot(struct npt_d3d11_buffer *b,
          npt_d3d11_buffer_drop_external(b);
       return false;
    }
+   aux->external_promote_pending = true;
+   return true;
+}
+
+bool
+npt_d3d11_buffer_take_external_promote(struct npt_d3d11_buffer *b)
+{
+   struct npt_d3d11_buffer_aux *aux = buf_aux(b);
+   if (!aux || !aux->external_promote_pending)
+      return false;
+   aux->external_promote_pending = false;
    return true;
 }
 

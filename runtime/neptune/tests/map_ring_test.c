@@ -36,6 +36,19 @@ static size_t next_offset;
 static _Atomic uint32_t destroyed;
 static unsigned waits, ensured_visible;
 
+static struct npt_renderer_shmem *
+fake_shmem_create(struct npt_renderer *r, size_t size)
+{
+   struct npt_renderer_shmem *s = calloc(1, sizeof(*s));
+   if (!s)
+      return NULL;
+   npt_refcount_init(&s->refcount);
+   s->res_id = ++next_res_id;
+   s->size = size;
+   s->mmap_ptr = calloc(1, size);
+   return s;
+}
+
 static void
 fake_shmem_destroy(struct npt_renderer *r,
                    struct npt_renderer_shmem *shmem)
@@ -76,8 +89,10 @@ npt_ring_ensure_shmem_visible(struct npt_ring *ring,
    return true;
 }
 
-/* Kept globals of npt_resource.c reference these; the ring tests never
- * reach them. */
+static HRESULT g_bind_hr = NPT_E_FAIL;
+static unsigned g_bind_calls;
+static uint32_t g_last_bind_cookie;
+
 HRESULT
 npt_dispatch_bind_d3d11_buffer_shmem(struct npt_ring *ring,
                                      uint64_t buffer_id,
@@ -85,8 +100,9 @@ npt_dispatch_bind_d3d11_buffer_shmem(struct npt_ring *ring,
                                      uint32_t cookie,
                                      uint64_t byte_size)
 {
-   CHECK(false);
-   return E_FAIL;
+   ++g_bind_calls;
+   g_last_bind_cookie = cookie;
+   return g_bind_hr;
 }
 
 bool
@@ -283,10 +299,73 @@ test_base_lru(void)
    fprintf(stderr, "ok base_lru\n");
 }
 
+/* (g) External slot bind arms one-shot NO_OVERWRITE promotion and drops
+ * cleanly on E_NOTIMPL. */
+static void
+test_external_promote_state(void)
+{
+   struct npt_com_base bcom;
+   struct npt_d3d11_buffer_aux *aux = calloc(1, sizeof(*aux));
+   CHECK(aux);
+   memset(&bcom, 0, sizeof(bcom));
+   bcom.base.device = &device;
+   bcom.base.id = 0x1234;
+   bcom.aux = aux;
+   npt_d3d11_buffer_aux_init(&bcom, &device, bcom.base.id);
+   struct npt_d3d11_buffer *b = (struct npt_d3d11_buffer *)&bcom;
+
+   D3D11_BUFFER_DESC desc = {
+      .ByteWidth = 2u << 20,
+      .Usage = D3D11_USAGE_DYNAMIC,
+      .BindFlags = D3D11_BIND_CONSTANT_BUFFER,
+      .CPUAccessFlags = D3D11_CPU_ACCESS_WRITE,
+   };
+   npt_d3d11_buffer_set_desc(b, &desc);
+   npt_d3d11_buffer_set_external_eligible(b);
+   CHECK(!npt_d3d11_buffer_take_external_promote(b));
+
+   /* Successful bind arms promotion once; take consumes it. */
+   g_bind_hr = NPT_S_OK;
+   g_bind_calls = 0;
+   CHECK(npt_d3d11_buffer_claim_external(b));
+   CHECK(npt_d3d11_buffer_add_external_slot(b, &dev_ring));
+   CHECK(g_bind_calls == 1 && g_last_bind_cookie == 0);
+   CHECK(npt_d3d11_buffer_external_slot_ptr(b, 0) != NULL);
+   CHECK(npt_d3d11_buffer_take_external_promote(b));
+   CHECK(!npt_d3d11_buffer_take_external_promote(b));
+
+   /* Adding a second slot re-arms promotion; drop clears it. */
+   CHECK(npt_d3d11_buffer_add_external_slot(b, &dev_ring));
+   CHECK(g_bind_calls == 2 && g_last_bind_cookie == 1);
+   npt_d3d11_buffer_drop_external(b);
+   CHECK(!npt_d3d11_buffer_external_eligible(b));
+   CHECK(!npt_d3d11_buffer_take_external_promote(b));
+   bcom.aux_destroy(bcom.aux);
+
+   /* Failed bind on slot 0 drops external eligibility and does not arm promote. */
+   aux = calloc(1, sizeof(*aux));
+   CHECK(aux);
+   memset(&bcom, 0, sizeof(bcom));
+   bcom.base.device = &device;
+   bcom.base.id = 0x5678;
+   bcom.aux = aux;
+   npt_d3d11_buffer_aux_init(&bcom, &device, bcom.base.id);
+   npt_d3d11_buffer_set_desc(b, &desc);
+   npt_d3d11_buffer_set_external_eligible(b);
+   g_bind_hr = NPT_E_NOTIMPL;
+   CHECK(npt_d3d11_buffer_claim_external(b));
+   CHECK(!npt_d3d11_buffer_add_external_slot(b, &dev_ring));
+   CHECK(!npt_d3d11_buffer_external_eligible(b));
+   CHECK(!npt_d3d11_buffer_take_external_promote(b));
+   bcom.aux_destroy(bcom.aux);
+   fprintf(stderr, "ok external_promote_state\n");
+}
+
 int
 main(void)
 {
    memset(&renderer, 0, sizeof(renderer));
+   renderer.shmem_ops.create = fake_shmem_create;
    renderer.shmem_ops.destroy = fake_shmem_destroy;
    memset(&device, 0, sizeof(device));
    device.renderer = &renderer;
@@ -301,6 +380,7 @@ main(void)
    test_base_eviction_at_cap();
    test_zero_drops_base();
    test_base_lru();
+   test_external_promote_state();
 
    /* Let the reaper drain before reporting. */
    for (unsigned i = 0; i < 1000 &&
