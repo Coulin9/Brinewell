@@ -1,4 +1,5 @@
 import AppKit
+import BrinewellCore
 import SwiftUI
 
 struct DiskDeploymentView: View {
@@ -27,7 +28,10 @@ struct DiskDeploymentView: View {
                         Text("Use an existing Brinewell system disk.").font(.callout).foregroundStyle(.secondary)
                     }
                     Section {
-                        Button("Fresh Install") { installing = true }
+                        Button("Fresh Install") {
+                            deployment.refreshAvailableCapacities()
+                            installing = true
+                        }
                         Text("Create a new disk and install SteamOS.").font(.callout).foregroundStyle(.secondary)
                     }
                 } else {
@@ -46,9 +50,18 @@ struct DiskDeploymentView: View {
                         }
                     }.disabled(deployment.busy)
                     Section("New System Disk") {
-                        Picker("Capacity", selection: $deployment.capacityGiB) {
-                            ForEach([64, 128, 256, 512, 1024], id: \.self) { size in
-                                Text(size == 1024 ? "1 TiB" : "\(size) GiB").tag(size)
+                        if deployment.availableCapacitiesGiB.isEmpty {
+                            Text("Not enough available space at this location. At least \(SteamOSDisk.minimumInitialCapacityGiB) GiB is required.")
+                                .font(.callout).foregroundStyle(.orange)
+                        } else {
+                            Picker("Capacity", selection: $deployment.capacityGiB) {
+                                ForEach(deployment.availableCapacitiesGiB, id: \.self) { size in
+                                    Text(size == 1024 ? "1 TiB" : "\(size) GiB").tag(size)
+                                }
+                            }
+                            if let maxGiB = deployment.maximumCapacityGiB {
+                                Text("Up to \(maxGiB) GiB available at this location.")
+                                    .font(.callout).foregroundStyle(.secondary)
                             }
                         }
                         LabeledContent("Location") {
@@ -93,7 +106,7 @@ struct DiskDeploymentView: View {
                         Button(deployment.phase == .paused ? String(localized: "Resume Installation") : String(localized: "Install")) { deployment.install() }
                             .buttonStyle(.borderedProminent)
                             .keyboardShortcut(.defaultAction)
-                            .disabled(deployment.source == .local && deployment.installerURL == nil)
+                            .disabled((deployment.source == .local && deployment.installerURL == nil) || deployment.availableCapacitiesGiB.isEmpty)
                     }
                 }
             }.padding(16)
@@ -101,6 +114,7 @@ struct DiskDeploymentView: View {
         .frame(width: 540, height: installing ? 640 : 350)
         .background(.regularMaterial)
         .interactiveDismissDisabled(deployment.busy)
+        .onAppear { deployment.refreshAvailableCapacities() }
     }
 
     private var progressTitle: String {

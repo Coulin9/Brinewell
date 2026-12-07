@@ -10,8 +10,14 @@ final class DiskDeployment: ObservableObject {
 
     @Published var source: Source = .valve
     @Published var installerURL: URL?
-    @Published var destination: URL
+    @Published var destination: URL {
+        didSet {
+            if destination != oldValue { refreshAvailableCapacities() }
+        }
+    }
     @Published var capacityGiB: Int = 128
+    @Published private(set) var maximumCapacityGiB: Int?
+    @Published private(set) var availableCapacitiesGiB: [Int] = []
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var progress: Double?
     @Published private(set) var receivedBytes: Int64 = 0
@@ -31,6 +37,18 @@ final class DiskDeployment: ObservableObject {
         let support = (try? ConfigurationStore.defaultURL().deletingLastPathComponent()) ??
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Brinewell")
         destination = support.appendingPathComponent("VirtualMachines", isDirectory: true)
+        refreshAvailableCapacities()
+    }
+
+    func refreshAvailableCapacities() {
+        let maximum = try? SteamOSDisk.maximumInitialCapacityGiB(in: destination)
+        maximumCapacityGiB = maximum
+        let options = maximum.map { SteamOSDisk.initialCapacitiesGiB(maximumGiB: $0) } ?? []
+        availableCapacitiesGiB = options
+        if let clamped = options.last(where: { $0 <= capacityGiB }) ?? options.first,
+           !options.contains(capacityGiB) {
+            capacityGiB = clamped
+        }
     }
 
     func install() {
@@ -83,8 +101,13 @@ final class DiskDeployment: ObservableObject {
     }
 
     private func deploy(source: Source, installer: URL?, destination: URL, capacity: Int) async throws -> URL {
-        guard SteamOSDisk.capacitiesGiB.contains(capacity) else {
-            throw SteamOSDeploymentError(String(localized: "Choose a valid disk capacity."))
+        let maximum = try SteamOSDisk.maximumInitialCapacityGiB(in: destination)
+        let allowed = SteamOSDisk.initialCapacitiesGiB(maximumGiB: maximum)
+        guard let allowedMax = allowed.last else {
+            throw SteamOSDeploymentError(String(localized: "There is not enough disk space. Free some space or choose another location."))
+        }
+        guard capacity >= SteamOSDisk.minimumInitialCapacityGiB, capacity <= allowedMax else {
+            throw SteamOSDeploymentError(String(localized: "Choose a capacity between \(SteamOSDisk.minimumInitialCapacityGiB) and \(allowedMax) GB."))
         }
         if source == .local, installer == nil { throw SteamOSDeploymentError(String(localized: "Choose an installation image first.")) }
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)

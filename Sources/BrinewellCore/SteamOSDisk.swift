@@ -38,7 +38,10 @@ public struct SystemDiskUsage: Equatable, Sendable {
 
 /// The raw GPT layout consumed by Brinewell's SteamOS initramfs.
 public enum SteamOSDisk {
+    public static let minimumInitialCapacityGiB = 64
     public static let capacitiesGiB = [64, 128, 256, 512, 1024]
+    /// Reserve on the host volume so filling the virtual disk cannot hit APFS ENOSPC.
+    public static let volumeHeadroomBytes: UInt64 = 4 * (1 << 30)
     private static let systemNames = ["esp", "efi-A", "efi-B", "rootfs-A", "rootfs-B", "var-A", "var-B", "home"]
     private static let recoveryNames = ["esp", "efi-A", "rootfs-A", "var-A", "home"]
     private static let starts: [UInt64] = [2048, 526336, 657408, 788480, 21760000, 42731520, 44828672, 46925824]
@@ -79,13 +82,70 @@ public enum SteamOSDisk {
         try disk.validateBtrfs(partitions[2])
     }
 
+    /// Maximum safe virtual capacity (GiB) for an image on `volume` that already
+    /// occupies `allocatedBytes` on disk: `min(total, allocated + available)`
+    /// minus host volume headroom so guest writes cannot exhaust the volume.
+    internal static func maximumCapacityGiB(volume: statfs, allocatedBytes: UInt64) -> Int {
+        let gib = UInt64(1) << 30
+        let (totalBytes, totalOverflow) = UInt64(volume.f_blocks).multipliedReportingOverflow(by: UInt64(volume.f_bsize))
+        let (availBytes, availOverflow) = UInt64(volume.f_bavail).multipliedReportingOverflow(by: UInt64(volume.f_bsize))
+        let total = totalOverflow ? UInt64.max : totalBytes
+        let available = availOverflow ? UInt64.max : availBytes
+        let (combined, addOverflow) = allocatedBytes.addingReportingOverflow(available)
+        let usable = min(total, addOverflow ? UInt64.max : combined)
+        let safe = usable > volumeHeadroomBytes ? usable - volumeHeadroomBytes : 0
+        return Int(min(safe / gib, UInt64(Int.max)))
+    }
+
+    private static func existingVolumeURL(for directory: URL) -> URL {
+        var candidate = directory.standardizedFileURL
+        while !FileManager.default.fileExists(atPath: candidate.path) {
+            let parent = candidate.deletingLastPathComponent()
+            if parent == candidate { break }
+            candidate = parent
+        }
+        return candidate
+    }
+
+    /// Maximum safe virtual capacity (GiB) for a new system disk created in `directory`.
+    public static func maximumInitialCapacityGiB(in directory: URL) throws -> Int {
+        let existing = existingVolumeURL(for: directory)
+        var volume = statfs()
+        guard statfs(existing.path, &volume) == 0 else {
+            throw SteamOSDeploymentError(String(localized: "Could not read available space for the selected location."))
+        }
+        return maximumCapacityGiB(volume: volume, allocatedBytes: 0)
+    }
+
+    /// Selectable initial capacities capped at `maximumGiB` (and never above the largest preset).
+    /// Returns an empty list when `maximumGiB` is below `minimumInitialCapacityGiB`.
+    public static func initialCapacitiesGiB(maximumGiB: Int) -> [Int] {
+        guard maximumGiB >= minimumInitialCapacityGiB else { return [] }
+        let ceiling = min(maximumGiB, capacitiesGiB.last ?? maximumGiB)
+        var options = capacitiesGiB.filter { $0 <= ceiling }
+        if options.last != ceiling {
+            options.append(ceiling)
+        }
+        return options
+    }
+
+    public static func initialCapacitiesGiB(in directory: URL) -> [Int] {
+        guard let maximum = try? maximumInitialCapacityGiB(in: directory) else { return [] }
+        return initialCapacitiesGiB(maximumGiB: maximum)
+    }
+
     /// Creates only a new sparse file. Existing files and symlinks are never opened for writing.
     @discardableResult
     public static func createBlank(at url: URL, capacityGiB: Int) throws -> UUID {
-        guard capacitiesGiB.contains(capacityGiB) else {
-            throw SteamOSDeploymentError(String(localized: "Choose a disk capacity of 64, 128, 256, 512, or 1024 GB."))
-        }
         let parent = url.deletingLastPathComponent()
+        let maximumGiB = try maximumInitialCapacityGiB(in: parent)
+        guard maximumGiB >= minimumInitialCapacityGiB else {
+            throw SteamOSDeploymentError(String(localized: "There is not enough disk space. Free some space or choose another location."))
+        }
+        let allowedMax = min(maximumGiB, capacitiesGiB.last ?? maximumGiB)
+        guard capacityGiB >= minimumInitialCapacityGiB, capacityGiB <= allowedMax else {
+            throw capacityBoundsError(minimum: minimumInitialCapacityGiB, maximum: allowedMax)
+        }
         guard try parent.resourceValues(forKeys: [.volumeSupportsSparseFilesKey]).volumeSupportsSparseFiles == true else {
             throw SteamOSDeploymentError(String(localized: "This location does not support sparse disk images. Choose a folder on an APFS volume."))
         }
@@ -189,8 +249,7 @@ public enum SteamOSDisk {
         }
         let gib = UInt64(1) << 30
         let allocated = UInt64(max(0, info.st_blocks)) * 512
-        let (totalBytes, overflow) = UInt64(volume.f_blocks).multipliedReportingOverflow(by: UInt64(volume.f_bsize))
-        let maximum = Int(overflow ? UInt64.max / gib : totalBytes / gib)
+        let maximum = maximumCapacityGiB(volume: volume, allocatedBytes: allocated)
         let allocatedMinimum = (allocated + 10 * gib + gib - 1) / gib
         return SystemDiskUsage(capacityBytes: disk.size, allocatedBytes: allocated,
                                minimumCapacityGiB: Int(max(allocatedMinimum, UInt64(layoutMinimumGiB(homeStart: partitions[7].start)))),
@@ -385,10 +444,14 @@ public enum SteamOSDisk {
             guard statfs(url.path, &volume) == 0 else {
                 throw SteamOSDeploymentError(String(localized: "Not enough free space on this volume to grow the disk safely."))
             }
-            let (totalBytes, overflow) = UInt64(volume.f_blocks).multipliedReportingOverflow(by: UInt64(volume.f_bsize))
-            let maximumGiB = Int(overflow ? UInt64.max / (1 << 30) : totalBytes / (1 << 30))
+            let allocated = UInt64(max(0, info.st_blocks)) * 512
+            let maximumGiB = maximumCapacityGiB(volume: volume, allocatedBytes: allocated)
+            let minimumGrowGiB = Int(oldSize / (1 << 30)) + 1
+            guard maximumGiB >= minimumGrowGiB else {
+                throw SteamOSDeploymentError(String(localized: "Not enough free space on this volume to grow the disk safely."))
+            }
             guard toCapacityGiB <= maximumGiB else {
-                throw capacityBoundsError(minimum: Int(oldSize / (1 << 30)) + 1, maximum: maximumGiB)
+                throw capacityBoundsError(minimum: minimumGrowGiB, maximum: maximumGiB)
             }
             guard UInt64(volume.f_bavail) * UInt64(volume.f_bsize) >= 64 * 1_048_576 else {
                 throw SteamOSDeploymentError(String(localized: "Not enough free space on this volume to grow the disk safely."))

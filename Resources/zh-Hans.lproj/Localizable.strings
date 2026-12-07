@@ -604,3 +604,8 @@
 "The update was cancelled." = "更新已取消。";
 "%@ / %@" = "%@ / %@";
 "%lld%%" = "%lld%%";
+"Could not read available space for the selected location." = "无法读取所选位置的可用空间。";
+"Not enough available space at this location. At least %lld GiB is required." = "此位置可用空间不足，至少需要 %lld GiB。";
+"Up to %lld GiB available at this location." = "此位置最大可用容量为 %lld GiB。";
+"This disk’s configured capacity exceeds the available space on its volume (%lld GB). Shrink the disk or free host space to avoid write errors." = "此磁盘配置的容量已超出所在卷的可用空间（%lld GB）。请缩小磁盘容量或释放宿主机空间，以免触发写入错误。";
+"Not enough free space on this volume to resize the disk." = "此卷剩余空间不足，无法调整磁盘容量。";

@@ -388,7 +388,7 @@ final class SteamOSDeploymentTests: XCTestCase {
             var volume = statfs()
             XCTAssertEqual(statfs(disk.path, &volume), 0)
             XCTAssertEqual(usage.maximumCapacityGiB,
-                           Int(UInt64(volume.f_blocks) * UInt64(volume.f_bsize) / gib))
+                           SteamOSDisk.maximumCapacityGiB(volume: volume, allocatedBytes: usage.allocatedBytes))
             // A few MiB of real data raises allocatedBytes but stays under the
             // layout floor, so the minimum is unchanged.
             let file = try FileHandle(forUpdating: disk)
@@ -622,6 +622,60 @@ final class SteamOSDeploymentTests: XCTestCase {
             XCTAssertThrowsError(try SteamOSDisk.growSystem(at: disk, toCapacityGiB: 100))
             XCTAssertEqual(try metadata(disk), before)
             try assertNoStagingFiles(in: directory)
+        }
+    }
+
+    func testInitialCapacitiesClampedToMaximumAvailable() {
+        XCTAssertEqual(SteamOSDisk.initialCapacitiesGiB(maximumGiB: 1500), [64, 128, 256, 512, 1024])
+        XCTAssertEqual(SteamOSDisk.initialCapacitiesGiB(maximumGiB: 1024), [64, 128, 256, 512, 1024])
+        XCTAssertEqual(SteamOSDisk.initialCapacitiesGiB(maximumGiB: 927), [64, 128, 256, 512, 927])
+        XCTAssertEqual(SteamOSDisk.initialCapacitiesGiB(maximumGiB: 514), [64, 128, 256, 512, 514])
+        XCTAssertEqual(SteamOSDisk.initialCapacitiesGiB(maximumGiB: 512), [64, 128, 256, 512])
+        XCTAssertEqual(SteamOSDisk.initialCapacitiesGiB(maximumGiB: 200), [64, 128, 200])
+        XCTAssertEqual(SteamOSDisk.initialCapacitiesGiB(maximumGiB: 64), [64])
+        XCTAssertEqual(SteamOSDisk.initialCapacitiesGiB(maximumGiB: 63), [])
+        XCTAssertEqual(SteamOSDisk.initialCapacitiesGiB(maximumGiB: 0), [])
+    }
+
+    func testMaximumCapacityAccountsForAvailableSpaceAllocatedAndHeadroom() {
+        let blockSize: UInt32 = 4096
+        let blocksPerGiB: UInt64 = (1 << 30) / UInt64(blockSize)
+        func makeVolume(totalGiB: UInt64, availGiB: UInt64) -> statfs {
+            var volume = statfs()
+            volume.f_bsize = blockSize
+            volume.f_blocks = totalGiB * blocksPerGiB
+            volume.f_bavail = availGiB * blocksPerGiB
+            return volume
+        }
+        let gib = UInt64(1) << 30
+        // Empty 1 TB (931 GiB) SSD: reserves 4 GiB headroom -> 927 GiB max.
+        XCTAssertEqual(SteamOSDisk.maximumCapacityGiB(volume: makeVolume(totalGiB: 931, availGiB: 931), allocatedBytes: 0), 927)
+        // Existing 864 GiB image on 931 GiB SSD with 67 GiB free -> 927 GiB max.
+        XCTAssertEqual(SteamOSDisk.maximumCapacityGiB(volume: makeVolume(totalGiB: 931, availGiB: 67), allocatedBytes: 864 * gib), 927)
+        // Shared 1860 GiB internal SSD with only 300 GiB free -> capped by available space (296 GiB), not total.
+        XCTAssertEqual(SteamOSDisk.maximumCapacityGiB(volume: makeVolume(totalGiB: 1860, availGiB: 300), allocatedBytes: 0), 296)
+        // Existing 50 GiB image on same shared SSD -> 346 GiB max.
+        XCTAssertEqual(SteamOSDisk.maximumCapacityGiB(volume: makeVolume(totalGiB: 1860, availGiB: 300), allocatedBytes: 50 * gib), 346)
+        // Volume below headroom floor -> 0 GiB.
+        XCTAssertEqual(SteamOSDisk.maximumCapacityGiB(volume: makeVolume(totalGiB: 931, availGiB: 2), allocatedBytes: 0), 0)
+    }
+
+    func testCreateBlankEnforcesAvailableCapacityBoundsAndAllowsClampedSizes() throws {
+        try withDirectory { directory in
+            let nested = directory.appendingPathComponent("not-yet-created/sub", isDirectory: true)
+            let maxGiB = try SteamOSDisk.maximumInitialCapacityGiB(in: nested)
+            let directMaxGiB = try SteamOSDisk.maximumInitialCapacityGiB(in: directory)
+            XCTAssertEqual(maxGiB, directMaxGiB)
+            let allowedMax = min(maxGiB, SteamOSDisk.capacitiesGiB.last ?? maxGiB)
+            XCTAssertThrowsError(try SteamOSDisk.createBlank(at: directory.appendingPathComponent("too-small.img"), capacityGiB: 32))
+            XCTAssertThrowsError(try SteamOSDisk.createBlank(at: directory.appendingPathComponent("too-large.img"), capacityGiB: allowedMax + 1))
+            if allowedMax >= 100 {
+                let custom = directory.appendingPathComponent("custom.img")
+                try SteamOSDisk.createBlank(at: custom, capacityGiB: 100)
+                var attributes = stat()
+                XCTAssertEqual(stat(custom.path, &attributes), 0)
+                XCTAssertEqual(attributes.st_size, 100 * 1_073_741_824)
+            }
         }
     }
 

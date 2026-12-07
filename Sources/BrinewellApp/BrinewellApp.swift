@@ -206,6 +206,7 @@ final class AppModel: ObservableObject {
     func volumeChanged() {
         guard !deployment.busy, !d3dMetalDeployment.isActive else { return }
         refreshDiskAvailability()
+        deployment.refreshAvailableCapacities()
         if isShowingSetupSheet { reconcileActiveSetupSheet() }
         else { offerSetupIfNeeded() }
     }
@@ -990,6 +991,10 @@ private struct SettingsView: View {
                     if let usage = model.diskUsage {
                         LabeledContent("Current Capacity", value: capacityLabel(usage.capacityBytes))
                         LabeledContent("Used on Mac", value: ByteCountFormatter.string(fromByteCount: Int64(usage.allocatedBytes), countStyle: .file))
+                        if usage.capacityBytes > UInt64(max(0, usage.maximumCapacityGiB)) * 1_073_741_824 {
+                            Text("This disk’s configured capacity exceeds the available space on its volume (\(usage.maximumCapacityGiB) GB). Shrink the disk or free host space to avoid write errors.")
+                                .font(.callout).foregroundStyle(.orange)
+                        }
                         if let pending = model.pendingDiskShrink {
                             Text(pending.bootStarted
                                  ? String(localized: "Shrinking to \(pending.capacityGiB) GB will finish the next time Brinewell opens or before the next startup.")
@@ -997,7 +1002,7 @@ private struct SettingsView: View {
                                 .font(.callout).foregroundStyle(.secondary)
                             Button("Cancel Shrink") { model.cancelDiskShrink() }
                                 .disabled(graphicsDeployment.isActive)
-                        } else {
+                        } else if usage.minimumCapacityGiB <= usage.maximumCapacityGiB {
                             HStack {
                                 TextField("New Capacity", value: $requestedGiB, format: .number)
                                     .disabled(graphicsDeployment.isActive)
@@ -1007,6 +1012,9 @@ private struct SettingsView: View {
                                 .font(.callout).foregroundStyle(.secondary)
                             Button("Apply…") { confirmApply = true }
                                 .disabled(!capacityValid || vm.busy || deployment.busy || model.diskResizing || graphicsDeployment.isActive)
+                        } else {
+                            Text("Not enough free space on this volume to resize the disk.")
+                                .font(.callout).foregroundStyle(.secondary)
                         }
                     }
                     if model.diskResizing {

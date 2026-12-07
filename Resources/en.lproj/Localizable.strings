@@ -315,3 +315,8 @@
 "The update was cancelled." = "The update was cancelled.";
 "%@ / %@" = "%@ / %@";
 "%lld%%" = "%lld%%";
+"Could not read available space for the selected location." = "Could not read available space for the selected location.";
+"Not enough available space at this location. At least %lld GiB is required." = "Not enough available space at this location. At least %lld GiB is required.";
+"Up to %lld GiB available at this location." = "Up to %lld GiB available at this location.";
+"This disk’s configured capacity exceeds the available space on its volume (%lld GB). Shrink the disk or free host space to avoid write errors." = "This disk’s configured capacity exceeds the available space on its volume (%lld GB). Shrink the disk or free host space to avoid write errors.";
+"Not enough free space on this volume to resize the disk." = "Not enough free space on this volume to resize the disk.";
