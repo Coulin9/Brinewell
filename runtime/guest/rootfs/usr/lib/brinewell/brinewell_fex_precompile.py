@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,35 @@ import threading
 import time
 import uuid
 
-ASSETS = set(".pak .ucas .utoc .pck .ba2 .bsa .vpk .mp4 .webm .bk2 .wem .bnk .dds .png .jpg .jpeg .ogg .wav .mp3 .ttf .otf .txt .json .xml .ini .cfg .lua .py .hlsl .cso .spv .dxbc .dxil .pdb .dmp .log".split())
+NON_BINARY_SUFFIXES = frozenset((
+    ".py", ".pyc", ".pyo", ".pyi", ".pxd", ".pyx",
+    ".txt", ".md", ".rst", ".json", ".xml", ".ini", ".cfg", ".conf",
+    ".yaml", ".yml", ".toml", ".csv", ".tsv", ".log",
+    ".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".map",
+    ".h", ".hpp", ".hxx", ".hh", ".c", ".cc", ".cpp", ".cxx", ".inc",
+    ".pc", ".la", ".a", ".cmake", ".in", ".am", ".ac", ".m4",
+    ".lua", ".sh", ".bash", ".zsh", ".bat", ".cmd", ".ps1",
+    ".hlsl", ".glsl", ".cso", ".spv", ".dxbc", ".dxil",
+    ".pdb", ".dmp", ".def", ".idl", ".rc", ".manifest",
+    ".mo", ".po", ".pot", ".qm", ".ts",
+    ".pem", ".crt", ".cer", ".key", ".pub", ".sig", ".cat",
+    ".ttf", ".otf", ".ttc", ".woff", ".woff2", ".eot", ".fnt",
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".svg", ".webp", ".tga", ".tif", ".tiff", ".dds",
+    ".ogg", ".wav", ".mp3", ".flac", ".aac", ".m4a", ".wma", ".opus",
+    ".mp4", ".webm", ".mkv", ".avi", ".mov", ".bk2", ".bik", ".usm",
+    ".pdf", ".rtf", ".zip", ".7z", ".gz", ".bz2", ".xz", ".zst", ".tar", ".cab",
+))
+ASSETS = NON_BINARY_SUFFIXES | frozenset((
+    ".pak", ".ucas", ".utoc", ".pck", ".ba2", ".bsa", ".vpk",
+    ".wem", ".bnk", ".fsb", ".bank",
+    ".archive", ".rpf", ".bdt", ".bhd", ".dcx",
+    ".uasset", ".uexp", ".ubulk", ".assets", ".ress", ".bundle",
+    ".cas", ".sb", ".toc", ".forge", ".cpk", ".sarc", ".vdf",
+    ".sav", ".sl2", ".hkx", ".nif", ".fbx", ".glb", ".gltf",
+    ".loc", ".locres", ".shader", ".vtt", ".srt",
+))
+SCAN_PROGRESS_DELAY = 0.4
+PERSIST_INTERVAL = 1.0
 
 
 def _compiler_json(stdout):
@@ -66,28 +95,65 @@ def _environment(root, env, directory):
     return result
 
 
-def _scan(root, paths, assets=False):
-    files, seen = {}, set()
+def _scan(root, paths, assets=False, cancelled=None):
+    files, seen, seen_dirs = {}, set(), set()
+    skip_suffixes = ASSETS if assets else NON_BINARY_SUFFIXES
+    root_str = str(root)
     for part in paths:
+        if cancelled and cancelled[0]:
+            break
         start = root / part
-        for base, dirs, names in os.walk(start):
-            dirs[:] = sorted(d for d in dirs if d not in ("share", "include") and not d.startswith(("i386-", "aarch64-")))
-            for name in sorted(names):
-                path = Path(base) / name
-                if assets and path.suffix.lower() in ASSETS:
-                    continue
+        try:
+            st = start.stat()
+            if not stat.S_ISDIR(st.st_mode):
+                continue
+            key = (st.st_dev, st.st_ino)
+            if key in seen_dirs:
+                continue
+            seen_dirs.add(key)
+        except OSError:
+            continue
+        stack = [str(start)]
+        while stack:
+            if cancelled and cancelled[0]:
+                break
+            directory = stack.pop()
+            try:
+                with os.scandir(directory) as entries:
+                    items = sorted(entries, key=lambda entry: entry.name)
+            except OSError:
+                continue
+            subdirs = []
+            for entry in items:
+                if cancelled and cancelled[0]:
+                    break
+                name = entry.name
                 try:
-                    st = path.stat()
-                    if not path.is_file() or st.st_size < 64 or (st.st_dev, st.st_ino) in seen:
+                    if entry.is_dir(follow_symlinks=False):
+                        if name in ("share", "include") or name.startswith(("i386-", "aarch64-")):
+                            continue
+                        dir_st = entry.stat(follow_symlinks=False)
+                        dir_key = (dir_st.st_dev, dir_st.st_ino)
+                        if dir_key not in seen_dirs:
+                            seen_dirs.add(dir_key)
+                            subdirs.append(entry.path)
                         continue
-                    with path.open("rb") as stream:
+                    _, ext = os.path.splitext(name)
+                    if ext and ext.lower() in skip_suffixes:
+                        continue
+                    file_st = entry.stat(follow_symlinks=True)
+                    if not stat.S_ISREG(file_st.st_mode) or file_st.st_size < 64 or (file_st.st_dev, file_st.st_ino) in seen:
+                        continue
+                    with open(entry.path, "rb") as stream:
                         magic = stream.read(4)
                     if not (magic.startswith(b"MZ") or magic == b"\x7fELF"):
                         continue
-                    seen.add((st.st_dev, st.st_ino))
-                    files[str(path.relative_to(root))] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
+                    seen.add((file_st.st_dev, file_st.st_ino))
+                    files[os.path.relpath(entry.path, root_str)] = {"size": file_st.st_size, "mtime_ns": file_st.st_mtime_ns}
                 except OSError:
                     continue
+            for subdir in reversed(subdirs):
+                stack.append(subdir)
     return files
 
 
@@ -108,6 +174,56 @@ def _valid(tier, record, metadata):
             return stream.read(4) == b"FXCC"
     except (OSError, KeyError, TypeError, ValueError):
         return False
+
+
+def _load_previous(tier_dir, git, fingerprint):
+    try:
+        previous = json.loads((tier_dir / "completeness.json").read_text())
+        if (isinstance(previous, dict)
+                and previous.get("fex_git_hash") == git
+                and previous.get("fingerprint") == fingerprint
+                and isinstance(previous.get("files"), dict)):
+            return previous
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {}
+
+
+def _acquire_lock(lock, cancelled):
+    while True:
+        if cancelled[0]:
+            return False
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            time.sleep(0.05)
+
+
+def _validate_records(tier_dir, files, old, pool, cancelled):
+    candidates = [(name, old[name], meta) for name, meta in files.items() if name in old]
+    if not candidates:
+        return {}
+    if len(candidates) <= 32 or pool is None:
+        records = {}
+        for name, record, meta in candidates:
+            if cancelled[0]:
+                break
+            if _valid(tier_dir, record, meta):
+                records[name] = record
+        return records
+
+    def check(entry):
+        name, record, meta = entry
+        if cancelled[0]:
+            return None
+        return (name, record) if _valid(tier_dir, record, meta) else None
+
+    records = {}
+    for result in pool.map(check, candidates):
+        if result is not None:
+            records[result[0]] = result[1]
+    return records
 
 
 class _Progress:
@@ -194,38 +310,67 @@ def prepare_launch(fex_tool, proton_root, neptune_root, env):
             tiers.append(tier("games", game, ["."], app + "-", True))
         locks = []
         progress = None
+        progress_timer = None
+        progress_enabled = True
+        progress_lock = threading.Lock()
         active = set()
         active_lock = threading.Lock()
         old_handlers = {}
         cancelled = [False]
         errors = False
+
+        def start_progress():
+            nonlocal progress
+            with progress_lock:
+                if not progress_enabled or progress is not None or cancelled[0]:
+                    return
+                progress = _Progress(app)
+                progress.send(force=True)
+                progress.start()
+
+        def stop_progress_timer(disable=False):
+            nonlocal progress_timer, progress_enabled
+            with progress_lock:
+                if disable:
+                    progress_enabled = False
+                timer = progress_timer
+                progress_timer = None
+            if timer is not None:
+                timer.cancel()
+
+        def persist(item):
+            tmp = item["dir"] / "completeness.json.tmp"
+            complete = len(item["records"]) == len(item["files"]) and not cancelled[0]
+            tmp.write_text(json.dumps({"fex_git_hash": git, "fingerprint": fingerprint, "complete": complete, "files": item["records"]}, sort_keys=True))
+            os.replace(tmp, item["dir"] / "completeness.json")
+
+        def cached_tiers():
+            return [tier_item["dir"] for tier_item in tiers if (tier_item["dir"] / "cache").is_dir()]
+
         try:
-            for item in tiers:
-                item["dir"].mkdir(parents=True, exist_ok=True)
-                lock = (item["dir"] / ".lock").open("a+")
-                locks.append(lock)
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                item["files"] = _scan(item["root"], item["paths"], item["assets"])
-                try:
-                    previous = json.loads((item["dir"] / "completeness.json").read_text())
-                    if previous.get("fex_git_hash") != git or previous.get("fingerprint") != fingerprint or not isinstance(previous.get("files"), dict):
-                        previous = {}
-                except (OSError, ValueError, AttributeError):
-                    previous = {}
-                old = previous.get("files", {})
-                item["records"] = {name: old[name] for name, meta in item["files"].items() if name in old and _valid(item["dir"], old[name], meta)}
-                item["todo"] = [(name, meta) for name, meta in item["files"].items() if name not in item["records"]]
-                item["complete"] = not item["todo"]
-            if all(item["complete"] for item in tiers):
-                return [item["dir"] for item in tiers]
-            progress = _Progress(app)
-            progress.send(force=True)
-            progress.start()
             def handle(signum, frame):
                 cancelled[0] = True
             if threading.current_thread() is threading.main_thread():
                 for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
                     old_handlers[sig] = signal.signal(sig, handle)
+
+            for item in tiers:
+                item["dir"].mkdir(parents=True, exist_ok=True)
+                lock = (item["dir"] / ".lock").open("a+")
+                locks.append(lock)
+                if not _acquire_lock(lock, cancelled):
+                    return cached_tiers()
+                item["previous"] = _load_previous(item["dir"], git, fingerprint)
+
+            if any(not item["previous"].get("complete") for item in tiers):
+                start_progress()
+            else:
+                timer = threading.Timer(SCAN_PROGRESS_DELAY, start_progress)
+                timer.daemon = True
+                with progress_lock:
+                    progress_timer = timer
+                timer.start()
+
             def compile_file(item, name, metadata):
                 try:
                     with active_lock:
@@ -255,22 +400,54 @@ def prepare_launch(fex_tool, proton_root, neptune_root, env):
                 except (OSError, ValueError, KeyError, TypeError) as exc:
                     print(f"brinewell-fex-precompile: {name}: {exc}", file=sys.stderr)
                     return None
-            overall_total = sum(len(item["todo"]) for item in tiers)
-            completed = 0
+
             workers = min(6, os.cpu_count() or 4)
-            def persist(item):
-                tmp = item["dir"] / "completeness.json.tmp"
-                complete = len(item["records"]) == len(item["files"]) and not cancelled[0]
-                tmp.write_text(json.dumps({"fex_git_hash": git, "fingerprint": fingerprint, "complete": complete, "files": item["records"]}, sort_keys=True))
-                os.replace(tmp, item["dir"] / "completeness.json")
             with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                for item in tiers:
+                    if cancelled[0]:
+                        return cached_tiers()
+                    item["files"] = _scan(item["root"], item["paths"], item["assets"], cancelled=cancelled)
+                    if cancelled[0]:
+                        return cached_tiers()
+                    old = item["previous"].get("files", {})
+                    item["records"] = _validate_records(item["dir"], item["files"], old, pool, cancelled)
+                    if cancelled[0]:
+                        return cached_tiers()
+                    item["todo"] = sorted(
+                        [(name, meta) for name, meta in item["files"].items() if name not in item["records"]],
+                        key=lambda entry: (-entry[1]["size"], entry[0]),
+                    )
+                    item["complete"] = not item["todo"]
+
+                if all(item["complete"] for item in tiers):
+                    for item in tiers:
+                        if not item["previous"].get("complete"):
+                            persist(item)
+                    stop_progress_timer(disable=True)
+                    return [item["dir"] for item in tiers]
+
+                stop_progress_timer(disable=False)
+                start_progress()
+                if progress is None:
+                    return cached_tiers()
+
+                overall_total = sum(len(item["todo"]) for item in tiers)
+                completed = 0
                 for item in tiers:
                     if not item["todo"]:
                         continue
-                    progress.send(phase="game" if item["name"] == "games" else item["name"], completed=completed, total=overall_total, current="")
+                    phase_name = "game" if item["name"] == "games" else item["name"]
+                    progress.send(
+                        phase=phase_name,
+                        completed=completed,
+                        total=overall_total,
+                        current=Path(item["todo"][0][0]).name,
+                    )
                     todo = iter(item["todo"])
                     futures = {}
                     cancel_started = None
+                    last_persist = time.monotonic()
+                    dirty = False
                     while True:
                         while len(futures) < workers and not cancelled[0]:
                             entry = next(todo, None)
@@ -301,17 +478,25 @@ def prepare_launch(fex_tool, proton_root, neptune_root, env):
                                     errors = True
                             else:
                                 item["records"][name] = record
+                                dirty = True
                             completed += 1
+                            active_name = next(iter(futures.values()), name)
+                            progress.send(completed=completed, current=Path(active_name).name)
+                        if dirty and time.monotonic() - last_persist >= PERSIST_INTERVAL:
                             persist(item)
-                            progress.send(completed=completed, current=Path(name).name)
+                            last_persist = time.monotonic()
+                            dirty = False
                     persist(item)
                     if cancelled[0]:
                         break
-            return [item["dir"] for item in tiers if (item["dir"] / "cache").is_dir()]
+            return cached_tiers()
         finally:
-            if progress:
-                progress.close()
-                progress.send(force=True, phase="cancelled" if cancelled[0] else "failed" if errors or sys.exc_info()[0] else "done")
+            stop_progress_timer(disable=True)
+            with progress_lock:
+                active_progress = progress
+            if active_progress:
+                active_progress.close()
+                active_progress.send(force=True, phase="cancelled" if cancelled[0] else "failed" if errors or sys.exc_info()[0] else "done")
             for sig, handler in old_handlers.items():
                 signal.signal(sig, handler)
             for lock in reversed(locks):

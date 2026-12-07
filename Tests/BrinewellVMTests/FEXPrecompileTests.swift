@@ -75,4 +75,35 @@ final class FEXPrecompileTests: XCTestCase {
         overlay.frame = NSRect(x: 0, y: 0, width: 420, height: 100)
         XCTAssertNil(overlay.hitTest(NSPoint(x: 10, y: 10)))
     }
+
+    func testScanningOnlyRunDismissesOnDone() {
+        var state = FEXPrecompileState()
+        state.receive(message("scanning", completed: 0, total: 0, current: ""))
+        XCTAssertEqual(state.runId, "run-1")
+        XCTAssertNil(state.fractionCompleted)
+        state.receive(message("done", completed: 0, total: 0, current: ""))
+        XCTAssertNil(state.runId)
+    }
+
+    @MainActor func testScanningOverlayLaysOutImmediately() {
+        var state = FEXPrecompileState()
+        state.receive(message("scanning", completed: 0, total: 0, current: ""))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800))
+        let overlay = FEXPrecompileOverlayView(state: state)
+        container.addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.widthAnchor.constraint(equalToConstant: 420),
+            overlay.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            overlay.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -32),
+        ])
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(overlay.frame.width, 420, accuracy: 0.5)
+        XCTAssertGreaterThan(overlay.frame.height, 40)
+        // Heartbeat with identical state and transition to compiling both succeed cleanly.
+        overlay.update(state)
+        state.receive(message("game", completed: 0, total: 5, current: "game.exe"))
+        overlay.update(state)
+        container.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(overlay.frame.height, 40)
+    }
 }

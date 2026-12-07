@@ -6,6 +6,7 @@ import socket
 import signal
 import threading
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -224,3 +225,121 @@ print(json.dumps({'status':'compiled','cache_relpath':cache,'manifest_relpath':m
             self.assertEqual(wrap._precompile_injection('neptune', cmd[1:], self.env, (self.proton, 1), []), [])
         with mock.patch.object(wrap.graphics, 'select_arch', return_value='aarch64'):
             self.assertEqual(wrap._precompile_injection('neptune', cmd, self.env, info, []), [])
+
+    def test_scanning_emitted_before_directory_walk_on_incomplete_tier(self):
+        # Warm proton + neptune first, then launch a new cold game tier.
+        self.run_prepare()
+        self.events()
+        game2 = self.root / 'game2'
+        game2.mkdir()
+        (game2 / 'new.dll').write_bytes(b'MZ' + b'x' * 64)
+        self.env['STEAM_COMPAT_INSTALL_PATH'] = str(game2)
+        self.env['STEAM_COMPAT_APP_ID'] = '456'
+
+        seen_before_scan = []
+        real_scan = precompile._scan
+
+        def spy_scan(*args, **kwargs):
+            if not seen_before_scan:
+                seen_before_scan.extend(self.events())
+            return real_scan(*args, **kwargs)
+
+        with mock.patch.object(precompile, '_scan', side_effect=spy_scan):
+            self.run_prepare()
+
+        self.assertTrue(seen_before_scan)
+        self.assertEqual(seen_before_scan[0]['phase'], 'scanning')
+        remaining = self.events()
+        self.assertEqual(remaining[-1]['phase'], 'done')
+
+    def test_slow_warm_scan_emits_scanning_and_done(self):
+        self.run_prepare()
+        self.events()
+        before = self.calls_list()
+        real_scan = precompile._scan
+
+        def slow_scan(*args, **kwargs):
+            time.sleep(0.12)
+            return real_scan(*args, **kwargs)
+
+        with mock.patch.object(precompile, 'SCAN_PROGRESS_DELAY', 0.03), \
+             mock.patch.object(precompile, '_scan', side_effect=slow_scan):
+            self.run_prepare()
+
+        self.assertEqual(self.calls_list(), before)
+        phases = [e['phase'] for e in self.events()]
+        self.assertEqual(phases[0], 'scanning')
+        self.assertEqual(phases[-1], 'done')
+        # Fast warm scan still emits no overlay flash.
+        self.run_prepare()
+        self.assertEqual(self.events(), [])
+
+    def test_cancel_during_scan_emits_cancelled_without_compiling(self):
+        real_scan = precompile._scan
+        signaled = []
+
+        def cancelling_scan(*args, **kwargs):
+            if not signaled:
+                signaled.append(True)
+                os.kill(os.getpid(), signal.SIGTERM)
+            return real_scan(*args, **kwargs)
+
+        with mock.patch.object(precompile, '_scan', side_effect=cancelling_scan):
+            self.run_prepare()
+
+        self.assertEqual(self.calls_list(), [])
+        events = self.events()
+        self.assertEqual(events[0]['phase'], 'scanning')
+        self.assertEqual([e['phase'] for e in events if e['phase'] in ('done', 'failed', 'cancelled')], ['cancelled'])
+
+    def test_scan_deduplicates_overlapping_dirs_and_skips_non_binaries(self):
+        win_dir = self.proton / 'files/lib/wine/x86_64-windows'
+        win_dir.mkdir(parents=True, exist_ok=True)
+        (win_dir / 'kernel32.dll').write_bytes(b'MZ' + b'x' * 64)
+        py_dir = self.proton / 'files/lib/python3.11'
+        py_dir.mkdir(parents=True, exist_ok=True)
+        (py_dir / 'module.py').write_bytes(b'MZ' + b'x' * 64)
+        (self.proton / 'files/lib64').symlink_to('lib')
+        (self.game / 'pack.archive').write_bytes(b'MZ' + b'x' * 64)
+        (self.game / 'custom.bin').write_bytes(b'MZ' + b'x' * 64)
+
+        visited = []
+        real_scandir = precompile.os.scandir
+
+        def spy_scandir(path):
+            visited.append(os.path.realpath(path))
+            return real_scandir(path)
+
+        with mock.patch.object(precompile.os, 'scandir', side_effect=spy_scandir):
+            proton_files = precompile._scan(
+                self.proton,
+                ['files/bin', 'files/lib/wine/x86_64-windows', 'files/lib/wine/x86_64-unix',
+                 'files/lib/x86_64-linux-gnu', 'files/lib', 'files/lib64'],
+                assets=False,
+            )
+            game_files = precompile._scan(self.game, ['.'], assets=True)
+
+        self.assertEqual(visited.count(os.path.realpath(win_dir)), 1)
+        self.assertEqual(visited.count(os.path.realpath(self.proton / 'files/lib')), 1)
+        self.assertIn('files/lib/wine/x86_64-windows/kernel32.dll', proton_files)
+        self.assertNotIn('files/lib/python3.11/module.py', proton_files)
+        self.assertIn('game.dll', game_files)
+        self.assertIn('custom.bin', game_files)
+        self.assertNotIn('pack.archive', game_files)
+
+    def test_compile_phase_reports_largest_active_module_immediately(self):
+        self.run_prepare()
+        self.events()
+        game2 = self.root / 'game_sizes'
+        game2.mkdir()
+        (game2 / 'a_small.dll').write_bytes(b'MZ' + b'x' * 128)
+        (game2 / 'z_big.exe').write_bytes(b'MZ' + b'x' * 4096)
+        self.env['STEAM_COMPAT_INSTALL_PATH'] = str(game2)
+        self.env['STEAM_COMPAT_APP_ID'] = '789'
+
+        self.run_prepare()
+        game_events = [e for e in self.events() if e['phase'] == 'game']
+        self.assertTrue(game_events)
+        self.assertEqual(game_events[0]['completed'], 0)
+        self.assertEqual(game_events[0]['total'], 2)
+        self.assertEqual(game_events[0]['current'], 'z_big.exe')

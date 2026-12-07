@@ -506,13 +506,14 @@ final class VMDisplay: @unchecked Sendable {
                 Task { @MainActor in
                     guard let self else { return }
                     self.fexState.expire()
-                    self.updateFEXOverlay()
+                    if self.fexState.runId == nil { self.updateFEXOverlay() }
                 }
             }
             fexTimer = timer
             RunLoop.main.add(timer, forMode: .common)
+        } else {
+            fexOverlay?.update(fexState)
         }
-        fexOverlay?.update(fexState)
     }
 
     @MainActor private func placeFEXOverlay() {

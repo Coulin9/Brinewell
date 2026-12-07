@@ -4,9 +4,11 @@ import SwiftUI
 @MainActor
 final class FEXPrecompileOverlayView: NSVisualEffectView {
     private let hosting: NSHostingView<FEXPrecompileCard>
+    private var rendered: (FEXPrecompileMessage.Phase, Int, Int, String)
 
     init(state: FEXPrecompileState) {
         hosting = NSHostingView(rootView: FEXPrecompileCard(state: state))
+        rendered = (state.phase, state.completed, state.total, state.currentModule)
         super.init(frame: .zero)
         identifier = NSUserInterfaceItemIdentifier("fex-precompile-overlay")
         translatesAutoresizingMaskIntoConstraints = false
@@ -31,7 +33,12 @@ final class FEXPrecompileOverlayView: NSVisualEffectView {
 
     required init?(coder: NSCoder) { nil }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    func update(_ state: FEXPrecompileState) { hosting.rootView = FEXPrecompileCard(state: state) }
+    func update(_ state: FEXPrecompileState) {
+        let next = (state.phase, state.completed, state.total, state.currentModule)
+        guard next != rendered else { return }
+        rendered = next
+        hosting.rootView = FEXPrecompileCard(state: state)
+    }
 }
 
 struct FEXPrecompileCard: View {
