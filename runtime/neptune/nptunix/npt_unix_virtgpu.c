@@ -187,8 +187,9 @@ NTSTATUS npt_do_virtgpu_doorbell_create(void *args)
    if (dc.fd < 0)
       return STATUS_SUCCESS;
 
-   void *ptr = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED,
-                    dc.fd, 0);
+   /* The doorbell is a write-only MMIO slot: omit PROT_READ so FEX VMA
+    * tracking does not treat it as readable memory to probe. */
+   void *ptr = mmap(NULL, 4096, PROT_WRITE, MAP_SHARED, dc.fd, 0);
    close(dc.fd);
    if (ptr == MAP_FAILED)
       return STATUS_SUCCESS;
