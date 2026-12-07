@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodically discard unused guest blocks to reclaim host disk space
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=10min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

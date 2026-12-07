@@ -343,3 +343,26 @@ print(json.dumps({'status':'compiled','cache_relpath':cache,'manifest_relpath':m
         self.assertEqual(game_events[0]['completed'], 0)
         self.assertEqual(game_events[0]['total'], 2)
         self.assertEqual(game_events[0]['current'], 'z_big.exe')
+
+    def test_cleans_stale_tmp_files_under_tier_lock(self):
+        tiers = self.run_prepare()
+        stale_cache = tiers[-1] / 'cache/d3d12core.dll-deadbeef.tmp.2886'
+        stale_manifest = tiers[-1] / 'pe-manifest/d3d12core.manifest.tmp.2886'
+        stale_cache.write_bytes(b'partial')
+        stale_manifest.parent.mkdir(exist_ok=True)
+        stale_manifest.write_text('partial')
+
+        self.run_prepare()
+        self.assertFalse(stale_cache.exists())
+        self.assertFalse(stale_manifest.exists())
+
+    def test_skips_new_compilations_when_free_space_below_threshold(self):
+        tiers = self.run_prepare()
+        self.assertTrue((tiers[-1] / 'cache').is_dir())
+        (self.game / 'new_module.dll').write_bytes(b'MZ' + b'x' * 128)
+        self.env['BRINEWELL_FEX_PRECOMPILE_MIN_FREE_BYTES'] = str(1 << 60)
+
+        before_calls = len(self.calls_list())
+        returned = self.run_prepare()
+        self.assertEqual(len(self.calls_list()), before_calls)
+        self.assertEqual(returned, tiers)

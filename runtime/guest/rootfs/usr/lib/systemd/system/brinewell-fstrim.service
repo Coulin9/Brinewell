@@ -1,0 +1,11 @@
+[Unit]
+Description=Brinewell sparse disk TRIM (/home and /var)
+After=local-fs.target home.mount
+ConditionPathExists=/usr/bin/fstrim
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=-/usr/bin/fstrim -v /home
+ExecStart=-/usr/bin/fstrim -v /var

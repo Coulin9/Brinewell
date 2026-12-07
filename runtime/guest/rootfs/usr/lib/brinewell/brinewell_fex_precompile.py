@@ -45,6 +45,40 @@ ASSETS = NON_BINARY_SUFFIXES | frozenset((
 ))
 SCAN_PROGRESS_DELAY = 0.4
 PERSIST_INTERVAL = 1.0
+MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024
+
+
+def _cleanup_stale_tmps(tier_dir):
+    for subdir in ("cache", "pe-manifest", "elf-manifest"):
+        directory = tier_dir / subdir
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if ".tmp." in entry.name:
+                        try:
+                            os.unlink(entry.path)
+                        except OSError:
+                            pass
+        except OSError:
+            pass
+
+
+def _available_bytes(path):
+    try:
+        st = os.statvfs(path)
+        return st.f_bavail * st.f_frsize
+    except OSError:
+        return None
+
+
+def _min_free_bytes(env):
+    raw = env.get("BRINEWELL_FEX_PRECOMPILE_MIN_FREE_BYTES")
+    if raw is None:
+        return MIN_FREE_BYTES
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return MIN_FREE_BYTES
 
 
 def _compiler_json(stdout):
@@ -360,6 +394,7 @@ def prepare_launch(fex_tool, proton_root, neptune_root, env):
                 locks.append(lock)
                 if not _acquire_lock(lock, cancelled):
                     return cached_tiers()
+                _cleanup_stale_tmps(item["dir"])
                 item["previous"] = _load_previous(item["dir"], git, fingerprint)
 
             if any(not item["previous"].get("complete") for item in tiers):
@@ -425,6 +460,13 @@ def prepare_launch(fex_tool, proton_root, neptune_root, env):
                             persist(item)
                     stop_progress_timer(disable=True)
                     return [item["dir"] for item in tiers]
+
+                min_free = _min_free_bytes(env)
+                avail = _available_bytes(data)
+                if avail is not None and avail < min_free:
+                    print(f"brinewell-fex-precompile: skipping new compilations (free {avail} < {min_free} bytes)", file=sys.stderr)
+                    stop_progress_timer(disable=True)
+                    return cached_tiers()
 
                 stop_progress_timer(disable=False)
                 start_progress()
