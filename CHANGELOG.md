@@ -1,5 +1,37 @@
 # 更新日志
 
+## 0.3.3
+
+### 图形与兼容性
+
+- **Direct3D 12 Agility SDK 与 `d3d12core.dll` 支持**：Neptune 实现来宾侧 D3D12 Agility SDK
+  COM 接口（`D3D12GetInterface`、`ID3D12SDKConfiguration{,1}`、`ID3D12DeviceFactory`、
+  `ID3D12DeviceConfiguration{,1}`、DRED 设置及实验性着色器模型），并随载荷分发导出
+  `D3D12GetInterface` 与 `D3D12SDKVersion`（619）的伴随 `d3d12core.dll`，由
+  `brinewell-graphics-wrap` 原子绑定，修复《GTA V 增强版》等依赖 Agility SDK 游戏的启动失败
+  问题。
+- **D3D11 零拷贝外部动态缓冲区与 NVAPI 扩展**：`virglrenderer`、D3DMetal 适配层与 Mullion
+  适配层新增零拷贝外部动态缓冲区支持，Neptune 将 `NO_OVERWRITE` 动态缓冲区提升至外部共享槽位以
+  降低提交开销；Neptune / NGX 的 `nvapi64` 实现 D3D11 多重间接绘制（Multi-Draw Indirect）与
+  UAV 重叠扩展。
+
+### FEX 稳定性与预编译体验
+
+- **FEX 静态代码缓存稳定性加固**：修复静态代码缓存探测在只写 MMIO 映射（如 `virtgpu-doorbell`）
+  上触发 ARM64 Stage-2 数据中止的问题，并使静态代码缓存互斥锁与探测路径满足 MMIO 安全、信号延迟
+  安全与 fork 安全；重构静态代码缓存出口链接的生命周期跟踪与失效去链逻辑，防止静态块错误直连到
+  临时动态 `CodeBuffer`。
+- **预编译扫描加速、实时进度与空间保护**：在扫描/校验阶段即提前显示预编译进度叠层，加速目录扫描
+  并并发校验缓存，按模块体积优先编译并实时显示当前模块；在分层锁内清理异常遗留的 `.tmp.` 文件，
+  并在剩余空间不足 2 GiB 时跳过新编译。
+
+### 磁盘与存储改进
+
+- **基于宿主机可用空间的虚拟磁盘容量上限与预警**：按宿主机所在卷的可用空间（计入现有镜像已用块
+  并保留安全余量）动态约束新建和扩容容量上限；在设置中对已超出宿主机可用空间的虚拟磁盘显示警告。
+- **来宾定期 `fstrim` 稀疏磁盘回收**：来宾侧新增低优先级定时服务（`brinewell-fstrim.timer`），
+  定期对 `/home` 与 `/var` 执行块丢弃以自动回收宿主机稀疏镜像占用空间。
+
 ## 0.3.2
 
 ### 新功能
