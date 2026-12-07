@@ -1,0 +1,320 @@
+diff --git a/FEXCore/Source/Interface/Context/Context.h b/FEXCore/Source/Interface/Context/Context.h
+index eab0841fd..2b74976cc 100644
+--- a/FEXCore/Source/Interface/Context/Context.h
++++ b/FEXCore/Source/Interface/Context/Context.h
+@@ -94,6 +94,29 @@ public:
+ 
+   void FinalizeCodePages(MappedCodeCacheFile&, std::span<std::byte> CodeRange) override;
+ 
++  void AddStaticBlockLink(uint64_t GuestDestination, std::span<const uint64_t> CodePages,
++                          FEXCore::Context::ExitFunctionLinkData* HostLink, BlockDelinkerFunc Delinker);
++  bool InvalidateStaticBlockLinks(uint64_t Start, uint64_t Length);
++
++protected:
++  void OnMappedCodeBufferUnregistered(std::span<std::byte> Buffer) override;
++
++public:
++  struct StaticBlockLinkTag {
++    uint64_t GuestDestination;
++    FEXCore::Context::ExitFunctionLinkData* HostLink;
++
++    bool operator<(const StaticBlockLinkTag& Other) const {
++      if (GuestDestination != Other.GuestDestination) {
++        return GuestDestination < Other.GuestDestination;
++      }
++      return HostLink < Other.HostLink;
++    }
++  };
++  std::mutex StaticBlockLinksMutex;
++  fextl::map<StaticBlockLinkTag, BlockDelinkerFunc> StaticBlockLinks;
++  fextl::map<uint64_t, fextl::set<uint64_t>> StaticLinkCodePages;
++
+   /**
+    * Performs expensive extra validation on the loaded code cache data.
+    *
+diff --git a/FEXCore/Source/Interface/Core/CodeCache.cpp b/FEXCore/Source/Interface/Core/CodeCache.cpp
+index a9d045a19..80c0b8653 100644
+--- a/FEXCore/Source/Interface/Core/CodeCache.cpp
++++ b/FEXCore/Source/Interface/Core/CodeCache.cpp
+@@ -59,20 +59,41 @@ MappedCodeCacheFile::~MappedCodeCacheFile() {
+ #endif
+ }
+ 
++AbstractCodeCache::~AbstractCodeCache() {
++  auto* Node = MappedCodeBuffers.exchange(nullptr, std::memory_order_acq_rel);
++  while (Node) {
++    auto* Next = Node->Next;
++    Node->~MappedCodeBufferNode();
++    FEXCore::Allocator::aligned_free(Node);
++    Node = Next;
++  }
++}
++
+ void AbstractCodeCache::RegisterMappedCodeBuffer(MappedCodeCacheFile& Code) {
+-  MappedCodeBuffers.push_back(Code.CodeBuffer);
++  const auto Begin = reinterpret_cast<uintptr_t>(Code.CodeBuffer.data());
++  const auto End = Begin + Code.CodeBuffer.size_bytes();
++  auto* Storage = FEXCore::Allocator::aligned_alloc(alignof(MappedCodeBufferNode), sizeof(MappedCodeBufferNode));
++  auto* Node = new (Storage) MappedCodeBufferNode(Begin, End);
++  Node->Next = MappedCodeBuffers.load(std::memory_order_relaxed);
++  while (!MappedCodeBuffers.compare_exchange_weak(Node->Next, Node, std::memory_order_release, std::memory_order_relaxed)) {}
+   // Unregister on destruction of Code
+   Code.CacheManager = this;
+ }
+ 
+ void AbstractCodeCache::UnregisterMappedCodeBuffer(MappedCodeCacheFile& Code) {
+-  std::erase_if(MappedCodeBuffers, [&](const auto& Elem) { return Elem.data() == Code.CodeBuffer.data(); });
++  const auto Begin = reinterpret_cast<uintptr_t>(Code.CodeBuffer.data());
++  const auto End = Begin + Code.CodeBuffer.size_bytes();
++  for (auto* Node = MappedCodeBuffers.load(std::memory_order_acquire); Node; Node = Node->Next) {
++    if (Node->Begin == Begin && Node->End == End) {
++      Node->Active.store(false, std::memory_order_release);
++    }
++  }
++  OnMappedCodeBufferUnregistered(Code.CodeBuffer);
+ }
+ 
+ bool AbstractCodeCache::IsAddressInMappedCodeBuffer(uintptr_t Address) const {
+-  for (const auto& Range : MappedCodeBuffers) {
+-    auto Start = reinterpret_cast<uintptr_t>(Range.data());
+-    if (Address >= Start && Address < Start + Range.size_bytes()) {
++  for (auto* Node = MappedCodeBuffers.load(std::memory_order_acquire); Node; Node = Node->Next) {
++    if (Address >= Node->Begin && Address < Node->End && Node->Active.load(std::memory_order_acquire)) {
+       return true;
+     }
+   }
+@@ -1174,4 +1195,61 @@ void CodeCache::FinalizeCodePages(MappedCodeCacheFile& Code, std::span<std::byte
+   }
+ }
+ 
++void CodeCache::AddStaticBlockLink(uint64_t GuestDestination, std::span<const uint64_t> CodePages,
++                                   FEXCore::Context::ExitFunctionLinkData* HostLink, BlockDelinkerFunc Delinker) {
++  std::lock_guard lk {StaticBlockLinksMutex};
++  auto [It, Inserted] = StaticBlockLinks.emplace(StaticBlockLinkTag {GuestDestination, HostLink}, Delinker);
++  if (!Inserted) {
++    It->second = Delinker;
++    return;
++  }
++  if (CodePages.empty()) {
++    StaticLinkCodePages[GuestDestination >> 12].insert(GuestDestination);
++  } else {
++    for (uint64_t Page : CodePages) {
++      StaticLinkCodePages[Page >> 12].insert(GuestDestination);
++    }
++  }
++}
++
++bool CodeCache::InvalidateStaticBlockLinks(uint64_t Start, uint64_t Length) {
++  if (Length == 0) {
++    return false;
++  }
++  const uint64_t FirstPage = Start >> 12;
++  const uint64_t LastAddr = (Length - 1 > UINT64_MAX - Start) ? UINT64_MAX : (Start + Length - 1);
++  const uint64_t LastPage = LastAddr >> 12;
++
++  std::lock_guard lk {StaticBlockLinksMutex};
++  auto lower = StaticLinkCodePages.lower_bound(FirstPage);
++  auto upper = StaticLinkCodePages.upper_bound(LastPage);
++  bool Found = false;
++  for (auto it = lower; it != upper; ++it) {
++    for (uint64_t GuestDest : it->second) {
++      auto link_lower = StaticBlockLinks.lower_bound({GuestDest, nullptr});
++      auto link_upper = StaticBlockLinks.upper_bound({GuestDest, reinterpret_cast<FEXCore::Context::ExitFunctionLinkData*>(UINTPTR_MAX)});
++      for (auto lit = link_lower; lit != link_upper; lit = StaticBlockLinks.erase(lit)) {
++        lit->second(lit->first.HostLink);
++        Found = true;
++      }
++    }
++  }
++  StaticLinkCodePages.erase(lower, upper);
++  return Found;
++}
++
++void CodeCache::OnMappedCodeBufferUnregistered(std::span<std::byte> Buffer) {
++  const auto Begin = reinterpret_cast<uintptr_t>(Buffer.data());
++  const auto End = Begin + Buffer.size_bytes();
++  std::lock_guard lk {StaticBlockLinksMutex};
++  for (auto it = StaticBlockLinks.begin(); it != StaticBlockLinks.end();) {
++    const auto LinkAddr = reinterpret_cast<uintptr_t>(it->first.HostLink);
++    if (LinkAddr >= Begin && LinkAddr < End) {
++      it = StaticBlockLinks.erase(it);
++    } else {
++      ++it;
++    }
++  }
++}
++
+ } // namespace FEXCore::Context
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+index 722238bbc..19c2fcb81 100644
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -1133,8 +1133,8 @@ bool ContextImpl::InvalidateCodeBuffersCodeRange(uint64_t Start, uint64_t Length
+   FEXCORE_PROFILE_SCOPED("InvalidateCodeBuffersCodeRange");
+ 
+   LOGMAN_THROW_A_FMT(CodeInvalidationMutex.try_lock() == false, "CodeInvalidationMutex needs to be unique_locked here");
++  bool Found = CodeCache.InvalidateStaticBlockLinks(Start, Length);
+   std::scoped_lock lk {CodeBufferListLock};
+-  bool Found = false;
+   auto it = CodeBufferList.begin();
+   while (it != CodeBufferList.end()) {
+     if (auto Strong = it->lock()) {
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+index 80eadab59..5f5e89b84 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -565,6 +565,7 @@ static void IndirectBlockDelinker(FEXCore::Context::ExitFunctionLinkData* Record
+ 
+ uint64_t Arm64JITCore::ExitFunctionLink(FEXCore::Core::CpuStateFrame* Frame, FEXCore::Context::ExitFunctionLinkData* Record) {
+   auto Thread = Frame->Thread;
++  auto* CTX = static_cast<Context::ContextImpl*>(Thread->CTX);
+   bool TFSet = Thread->CurrentFrame->State.flags[X86State::RFLAG_TF_RAW_LOC];
+   uintptr_t HostCode {};
+   auto GuestRip = Record->GuestRIP;
+@@ -576,22 +577,48 @@ uint64_t Arm64JITCore::ExitFunctionLink(FEXCore::Core::CpuStateFrame* Frame, FEX
+   } else {
+     {
+       // Guard the LookupCache lock with the code invalidation mutex, to avoid issues with forking
+-      auto lk_inval =
+-        GuardSignalDeferringSection<std::shared_lock>(static_cast<Context::ContextImpl*>(Thread->CTX)->CodeInvalidationMutex, Thread);
++      auto lk_inval = GuardSignalDeferringSection<std::shared_lock>(CTX->CodeInvalidationMutex, Thread);
+       HostCode = Thread->LookupCache->FindBlock(Thread, GuestRip);
+     }
+     if (!HostCode) {
+       // Hold a reference to the code buffer, to avoid linking unmapped code if compilation triggers a recreation.
+       auto CodeBuffer = static_cast<Arm64JITCore*>(Thread->CPUBackend.get())->CurrentCodeBuffer;
+-      HostCode = static_cast<Context::ContextImpl*>(Thread->CTX)->CompileBlock(Frame, GuestRip, 0);
++      HostCode = CTX->CompileBlock(Frame, GuestRip, 0);
+       if (Thread->LookupCache->Shared != CodeBuffer->LookupCache.get()) {
+         return HostCode;
+       }
+     }
+   }
+ 
++  if (!HostCode) {
++    Frame->State.rip = GuestRip;
++    return Frame->Pointers.DispatcherLoopTop;
++  }
++
++  const uintptr_t RecordAddr = reinterpret_cast<uintptr_t>(Record);
++  const bool CallerIsStatic = CTX->CodeCache.IsAddressInMappedCodeBuffer(RecordAddr);
++  const bool TargetIsStatic = CTX->CodeCache.IsAddressInMappedCodeBuffer(HostCode);
++
++  if (CallerIsStatic) {
++    // Static code-cache blocks persist across dynamic CodeBuffer generations and are shared by
++    // threads that may not hold a reference to the target's dynamic CodeBuffer. Never patch a
++    // static block to branch directly into an ephemeral dynamic CodeBuffer.
++    if (!TargetIsStatic) {
++      return HostCode;
++    }
++  } else {
++    // Only link dynamic callers that belong to this thread's active CodeBuffer so that
++    // BlockLinks lifetime matches the caller's CodeBuffer.
++    auto* CurBuf = static_cast<Arm64JITCore*>(Thread->CPUBackend.get())->CurrentCodeBuffer.get();
++    const uintptr_t BufStart = reinterpret_cast<uintptr_t>(CurBuf->GetBufferBase());
++    const uintptr_t BufEnd = BufStart + CurBuf->UsableSize();
++    if (RecordAddr < BufStart || RecordAddr >= BufEnd) {
++      return HostCode;
++    }
++  }
++
+   // See ExitFunction in BranchOps.cpp for an assembly level view of the handled cases.
+-  uintptr_t JumpThunkStartAddress = reinterpret_cast<uintptr_t>(Record) - 0x10;
++  uintptr_t JumpThunkStartAddress = RecordAddr - 0x10;
+   uintptr_t CallerAddress = JumpThunkStartAddress + Record->CallerOffset;
+   auto BranchOffset = HostCode / 4 - CallerAddress / 4;
+ 
+@@ -600,11 +627,26 @@ uint64_t Arm64JITCore::ExitFunctionLink(FEXCore::Core::CpuStateFrame* Frame, FEX
+   ExpectedKnownCallMarkerEmit.adr(TMP1, 0xC);
+ 
+   // Guard the LookupCache lock with the code invalidation mutex, to avoid issues with forking
+-  auto lk_inval = GuardSignalDeferringSection<std::shared_lock>(static_cast<Context::ContextImpl*>(Thread->CTX)->CodeInvalidationMutex, Thread);
++  auto lk_inval = GuardSignalDeferringSection<std::shared_lock>(CTX->CodeInvalidationMutex, Thread);
+ 
+   // Lock here is necessary to prevent simultaneous linking and delinking
+   auto lk = Thread->LookupCache->AcquireWriteLock();
+ 
++  // Re-verify the target block wasn't invalidated while CodeInvalidationMutex was released.
++  auto TargetIt = Thread->LookupCache->Shared->BlockList.find(GuestRip);
++  if (TargetIt == Thread->LookupCache->Shared->BlockList.end() || TargetIt->second.HostCode != HostCode) {
++    Frame->State.rip = GuestRip;
++    return Frame->Pointers.DispatcherLoopTop;
++  }
++
++  auto RegisterLink = [&](FEXCore::Context::BlockDelinkerFunc Delinker) {
++    if (CallerIsStatic) {
++      CTX->CodeCache.AddStaticBlockLink(GuestRip, TargetIt->second.CodePages, Record, Delinker);
++    } else {
++      Thread->LookupCache->AddBlockLink(GuestRip, Record, Delinker, lk);
++    }
++  };
++
+   // For non-calls, this would extend into the block's code, however that's fine as an out-of-range adr would never
+   // be generated avoiding any false positives.
+   uintptr_t KnownCallMarkerAddr = CallerAddress - 0x8;
+@@ -616,17 +658,17 @@ uint64_t Arm64JITCore::ExitFunctionLink(FEXCore::Core::CpuStateFrame* Frame, FEX
+ 
+     if (KnownCallMarkerInst == ExpectedKnownCallMarkerInst) {
+       BranchEmit.bl(BranchOffset);
+-      Thread->LookupCache->AddBlockLink(
+-        GuestRip, Record, [](FEXCore::Context::ExitFunctionLinkData* Record) { DirectBlockDelinker(Record, true); }, lk);
++      RegisterLink([](FEXCore::Context::ExitFunctionLinkData* Record) { DirectBlockDelinker(Record, true); });
+     } else {
+       BranchEmit.b(BranchOffset);
+-      Thread->LookupCache->AddBlockLink(
+-        GuestRip, Record, [](FEXCore::Context::ExitFunctionLinkData* Record) { DirectBlockDelinker(Record, false); }, lk);
++      RegisterLink([](FEXCore::Context::ExitFunctionLinkData* Record) { DirectBlockDelinker(Record, false); });
+     }
+ 
+     std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(CallerAddress)).store(BranchInst, std::memory_order::relaxed);
+     ARMEmitter::Emitter::ClearICache(reinterpret_cast<void*>(CallerAddress), 4);
+   } else {
++    RegisterLink(IndirectBlockDelinker);
++
+     // This case is common between calls and jumps as the thunk callsite can be left untouched.
+     std::atomic_ref<uint64_t>(Record->HostCode).store(HostCode, std::memory_order::seq_cst);
+ #ifdef ARCHITECTURE_arm64
+@@ -639,8 +681,6 @@ uint64_t Arm64JITCore::ExitFunctionLink(FEXCore::Core::CpuStateFrame* Frame, FEX
+     LdrEmit.ldr(TMP1, reinterpret_cast<uint64_t>(&Record->HostCode) - JumpThunkStartAddress);
+     std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(JumpThunkStartAddress)).store(LdrInst, std::memory_order::relaxed);
+     ARMEmitter::Emitter::ClearICache(reinterpret_cast<void*>(JumpThunkStartAddress), 4);
+-
+-    Thread->LookupCache->AddBlockLink(GuestRip, Record, IndirectBlockDelinker, lk);
+   }
+ 
+   return HostCode;
+diff --git a/FEXCore/include/FEXCore/Core/CodeCache.h b/FEXCore/include/FEXCore/Core/CodeCache.h
+index dad4c4e3a..c47bccdf8 100644
+--- a/FEXCore/include/FEXCore/Core/CodeCache.h
++++ b/FEXCore/include/FEXCore/Core/CodeCache.h
+@@ -238,10 +238,28 @@ struct MappedCodeCacheFile {
+ };
+ 
+ class AbstractCodeCache {
+-  fextl::vector<std::span<std::byte>> MappedCodeBuffers;
++  struct MappedCodeBufferNode {
++    uintptr_t Begin;
++    uintptr_t End;
++    std::atomic<bool> Active;
++    MappedCodeBufferNode* Next;
++
++    MappedCodeBufferNode(uintptr_t B, uintptr_t E)
++      : Begin(B)
++      , End(E)
++      , Active(true)
++      , Next(nullptr) {}
++  };
++  static_assert(std::atomic<MappedCodeBufferNode*>::is_always_lock_free);
++  static_assert(std::atomic<bool>::is_always_lock_free);
++
++  std::atomic<MappedCodeBufferNode*> MappedCodeBuffers {nullptr};
++
++protected:
++  virtual void OnMappedCodeBufferUnregistered(std::span<std::byte>) {}
+ 
+ public:
+-  virtual ~AbstractCodeCache() = default;
++  virtual ~AbstractCodeCache();
+ 
+   /**
+    * Bundles the current Core state (CodeBuffer, GuestToHostMapping, ...) to a code cache and writes it to the given file descriptor.
