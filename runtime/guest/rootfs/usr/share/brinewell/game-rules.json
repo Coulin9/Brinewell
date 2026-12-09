@@ -11,6 +11,12 @@
         "shaderBufferInt64Atomics",
         "shaderImageInt64Atomics"
       ]
+    },
+    "2358720": {
+      "compat_tool": "proton-experimental-arm64"
+    },
+    "3132990": {
+      "compat_tool": "proton-experimental-arm64"
     }
   }
 }
