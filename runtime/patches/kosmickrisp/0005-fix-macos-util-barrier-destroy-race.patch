@@ -1,0 +1,60 @@
+diff --git a/src/util/u_thread.c b/src/util/u_thread.c
+--- a/src/util/u_thread.c
++++ b/src/util/u_thread.c
+@@ -237,6 +237,7 @@
+ 
+    assert(barrier->waiters < barrier->count);
+    barrier->waiters++;
++   bool serial = false;
+ 
+    if (barrier->waiters < barrier->count) {
+       uint64_t sequence = barrier->sequence;
+@@ -245,6 +246,7 @@
+          cnd_wait(&barrier->condvar, &barrier->mutex);
+       } while (sequence == barrier->sequence);
+    } else {
++      serial = true;
+       barrier->waiters = 0;
+       barrier->sequence++;
+       cnd_broadcast(&barrier->condvar);
+@@ -252,7 +254,7 @@
+ 
+    mtx_unlock(&barrier->mutex);
+ 
+-   return true;
+-}
+-
+-#endif
++   return serial;
++}
++
++#endif
+diff --git a/src/util/u_queue.c b/src/util/u_queue.c
+--- a/src/util/u_queue.c
++++ b/src/util/u_queue.c
+@@ -530,8 +530,12 @@
+ util_queue_finish_execute(void *data, void *gdata, int num_thread)
+ {
+    util_barrier *barrier = data;
+-   if (util_barrier_wait(barrier))
+-      util_barrier_destroy(barrier);
++   /* Every thread waits here and returns. The finisher destroys the barrier once
++    * all of the queue's fences are signalled, which is after every thread has
++    * left it: destroying it here, in whichever thread arrived last, destroyed the
++    * barrier's mutex while the woken threads were still leaving cnd_wait.
++    */
++   util_barrier_wait(barrier);
+ }
+ 
+ void
+@@ -744,6 +748,10 @@
+       util_queue_fence_wait(&fences[i]);
+       util_queue_fence_destroy(&fences[i]);
+    }
++   /* Every worker's fence is signalled after its job returned, so every thread
++    * has left the barrier by now and it can be destroyed.
++    */
++   util_barrier_destroy(&barrier);
+    simple_mtx_unlock(&queue->finish_lock);
+ 
+    free(fences);
