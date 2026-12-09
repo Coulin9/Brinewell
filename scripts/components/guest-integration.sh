@@ -13,8 +13,10 @@ import stat
 
 paths = ['.']
 for dirpath, dirnames, filenames in os.walk('.'):
-    dirnames.sort()
+    dirnames[:] = [d for d in sorted(dirnames) if d != '__pycache__']
     for name in sorted(dirnames + filenames):
+        if name.endswith('.pyc') or name.endswith('.pyo'):
+            continue
         paths.append(os.path.join(dirpath, name))
 
 h = hashlib.sha256()
@@ -51,6 +53,9 @@ fi
 rm -rf "$OUTDIR"
 mkdir -p "$OUTDIR"
 cp -R "$SRC" "$OUTDIR/rootfs"
+# Packaging hygiene: never ship Python bytecode caches into the guest rootfs.
+find "$OUTDIR/rootfs" -type d -name '__pycache__' -prune -exec rm -rf {} +
+find "$OUTDIR/rootfs" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 # The guest integration tree contains no private credentials; normalize copied
 # permissions so a restrictive host umask cannot make guest files inaccessible.
 chmod -R a+rX "$OUTDIR/rootfs"
