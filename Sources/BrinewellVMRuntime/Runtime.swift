@@ -62,6 +62,8 @@ public final class Runtime {
     private let input: VMInput
     private let network: RuntimeNetwork
     private let workContext = WorkContextService()
+    /// Host power assertions for the session (M4-BUG-01/M4-BUG-06).
+    private let power = VMPowerAssertion()
     private let memoryReliefQueue = DispatchQueue(label: "brinewell.memory.relief", qos: .utility)
     private var memoryPressureSource: DispatchSourceMemoryPressure?
     private var memoryReliefTimer: DispatchSourceTimer?
@@ -159,6 +161,7 @@ public final class Runtime {
         do {
             try Task.checkCancellation()
             guard !stopping else { throw CancellationError() }
+            power.setVMRunning(true)
             Task.detached(priority: .utility) {
                 _ = ShaderCacheManager().pruneStaleGPUArchiverFolders(minimumAge: 300)
             }
@@ -342,6 +345,9 @@ public final class Runtime {
                 try ports.setGameGraphicsBackends(options.gameGraphicsBackends)
             }
             ports.startTelemetry(sampler: telemetrySampler)
+            display.onFullScreenActive = { [weak self] active in self?.power.setFullScreen(active) }
+            display.onGameActive = { [weak self] active in self?.power.setGameActive(active) }
+            ports.onPhysicalGamepadActive = { [weak self] active in self?.power.setGamepadActive(active) }
             display.show(input: input, mode: currentDisplayMode, screenID: initialScreenID,
                          onScreenChange: { [weak self] screen in self?.hostScreenChanged(screen) },
                          onActivity: { [weak self] active in
@@ -366,6 +372,7 @@ public final class Runtime {
                     self.stopHostMemoryRelief()
                     self.hdrWork?.cancel(); self.hdrWork = nil
                     self.started = false
+                    self.power.setVMRunning(false)
                     self.workContext.stop()
                     self.context = nil // krun_run consumes the context.
                     self.shutdownEvent.close()
@@ -397,6 +404,7 @@ public final class Runtime {
             thread.start()
         } catch {
             stopping = true
+            power.setVMRunning(false)
             stopHostMemoryRelief()
             hdrWork?.cancel(); hdrWork = nil
             shutdownEvent.close()
@@ -618,6 +626,7 @@ public final class Runtime {
     }
 
     deinit {
+        power.releaseAll()
         if diskFD >= 0 { Darwin.close(diskFD) }
     }
 
@@ -735,6 +744,9 @@ public final class Runtime {
         guard !stopping else { return }
         disconnectAdmin()
         stopping = true
+        // Idempotent, and ahead of the !started exit as well: shutdown may race a start()
+        // that has already begun booting (M4-BUG-01/M4-BUG-06 review).
+        power.setVMRunning(false)
         hdrWork?.cancel(); hdrWork = nil
         // Registration may be awaiting launchd. The startup continuation will
         // clean up without creating a VM when it resumes.

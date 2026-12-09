@@ -145,6 +145,12 @@ final class VMDisplay: @unchecked Sendable {
     @MainActor var hardwareSample: (() -> HostHardwareTelemetry.Snapshot?)?
     @MainActor var displayRefreshRate: Double?
     @MainActor private var reportedGameSource: GameFrameSample.Source?
+    /// Session signals for the display-sleep power assertion (M4-BUG-01/M4-BUG-06).
+    @MainActor var onFullScreenActive: ((Bool) -> Void)?
+    @MainActor var onGameActive: ((Bool) -> Void)?
+    /// The pending game-active staleness release (receiveGameFrame). Not MainActor-isolated
+    /// so deinit can cancel it; only ever touched on the main queue.
+    private var gameActiveStaleness: DispatchWorkItem?
     @MainActor private var windowPixelSize: NSSize = .zero
     @MainActor private var preserveWindowFrame = false
     @MainActor private var fittingWindow = false
@@ -397,6 +403,10 @@ final class VMDisplay: @unchecked Sendable {
             self?.stopInput()
             onClose()
         }
+        window.onFullScreenChange = { [weak self] active in
+            self?.onFullScreenActive?(active)
+        }
+        onFullScreenActive?(window.isFullScreen)
         window.onScreenChange = { [weak self, weak window] in
             guard let self, let window else { return }
             guard let screen = window.screen ?? NSScreen.main else { return }
@@ -445,6 +455,7 @@ final class VMDisplay: @unchecked Sendable {
     }
 
     deinit {
+        gameActiveStaleness?.cancel()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
     }
 
@@ -465,6 +476,7 @@ final class VMDisplay: @unchecked Sendable {
     }
 
     @MainActor func stopInput() {
+        gameActiveStaleness?.cancel(); gameActiveStaleness = nil
         hdrTimer?.invalidate(); hdrTimer = nil
         inputView?.stop()
         fexState.reset()
@@ -536,6 +548,19 @@ final class VMDisplay: @unchecked Sendable {
 
     @MainActor func receiveGameFrame(_ sample: GameFrameSample) {
         gameHUDState.receive(sample, at: DispatchTime.now().uptimeNanoseconds)
+        onGameActive?(sample.focused)
+        gameActiveStaleness?.cancel()
+        gameActiveStaleness = nil
+        if sample.focused {
+            // A game that stops sending frames without reporting unfocused (crash, Alt-Tab
+            // away) must not hold the display-sleep assertion forever: release five seconds
+            // after the last focused frame, whether or not the HUD is enabled.
+            let item = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated { self?.onGameActive?(false) }
+            }
+            gameActiveStaleness = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: item)
+        }
     }
 
     @MainActor private func updateGameHUDVisibility() {

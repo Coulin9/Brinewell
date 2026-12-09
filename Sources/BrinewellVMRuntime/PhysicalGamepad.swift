@@ -8,7 +8,13 @@ final class PhysicalGamepad {
     private var controller: GCController?
     private var observers: [NSObjectProtocol] = []
     private var active = false
+    private var reportedActive = false
     private var savedGestures: [(GCControllerButtonInput, GCControllerElement.SystemGestureState)] = []
+    /// Reports whether this session actively holds a physical gamepad (connected and
+    /// active), so a running session can hold or release its display-sleep power
+    /// assertion (M4-BUG-01/M4-BUG-06). A pad left plugged in while the window is
+    /// backgrounded does not hold it.
+    var onControllerChange: ((Bool) -> Void)?
 
     init(input: GamepadInputState) { self.input = input }
 
@@ -34,6 +40,7 @@ final class PhysicalGamepad {
             input.setActive(false)
             restoreSystemGestures()
         }
+        reportGamepadActive()
     }
 
     func stop() {
@@ -52,6 +59,7 @@ final class PhysicalGamepad {
         controller?.extendedGamepad?.buttonHome?.pressedChangedHandler = nil
         restoreSystemGestures()
         controller = next
+        reportGamepadActive()
         guard let next, let gamepad = next.extendedGamepad else {
             input.select(false)
             return
@@ -84,6 +92,14 @@ final class PhysicalGamepad {
     private func restoreSystemGestures() {
         for (button, state) in savedGestures { button.preferredSystemGestureState = state }
         savedGestures.removeAll()
+    }
+
+    private func reportGamepadActive() {
+        let now = active && controller != nil
+        if now != reportedActive {
+            reportedActive = now
+            onControllerChange?(now)
+        }
     }
 
     private static func snapshot(_ pad: GCExtendedGamepad) -> GamepadState {

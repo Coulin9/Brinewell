@@ -13,6 +13,9 @@ public final class VMWindow: NSWindow, NSWindowDelegate {
     var onExitFullScreen: (() -> Void)?
     var onScreenChange: (() -> Void)?
     var onClose: (() -> Void)?
+    /// Reports the settled fullscreen state so a running session can hold or
+    /// release its display-sleep power assertion (M4-BUG-01/M4-BUG-06).
+    var onFullScreenChange: ((Bool) -> Void)?
 
     init(contentRect: NSRect, screen: NSScreen? = nil) {
         extendsCameraArea = NativeFullScreenSupport.isAvailable
@@ -28,6 +31,17 @@ public final class VMWindow: NSWindow, NSWindowDelegate {
     /// Coalesce requests during AppKit's transition; a repeated "on" or "off"
     /// never toggles the window back to the opposite state.
     func setFullScreen(_ enabled: Bool) {
+        // Diagnose fullscreen refusals on hosts where the transition never starts
+        // (no screen, hidden window, inactive app) — the state at request time is
+        // the only place it can be observed.
+        report("BRINEWELL display fullscreen request \(enabled ? "on" : "off") visible=\(isVisible) key=\(isKeyWindow) active=\(NSApp.isActive) screen=\(screen.map { String(describing: $0.frame.size) } ?? "nil") screens=\(NSScreen.screens.count)")
+        if enabled {
+            // A VM going fullscreen belongs in front: AppKit refuses the transition
+            // while the app is backgrounded (control.fifo automation hits exactly
+            // this case), so activate and make key first.
+            NSApp.activate()
+            makeKeyAndOrderFront(nil)
+        }
         requestedFullScreen = enabled
         applyFullScreenRequest()
     }
@@ -56,42 +70,50 @@ public final class VMWindow: NSWindow, NSWindowDelegate {
     }
 
     public func windowWillEnterFullScreen(_ notification: Notification) {
+        report("BRINEWELL display fullscreen will-enter")
         phase = .entering
     }
 
     public func windowDidEnterFullScreen(_ notification: Notification) {
+        report("BRINEWELL display fullscreen did-enter")
         finishEnteringFullScreen()
     }
 
     private func finishEnteringFullScreen() {
         phase = .fullScreen
+        onFullScreenChange?(true)
         restoreKeyboardFocus()
         updateMenuBar()
         finishFullScreenRequest()
     }
 
     public func windowWillExitFullScreen(_ notification: Notification) {
+        report("BRINEWELL display fullscreen will-exit")
         phase = .exiting
         restoreMenuBar()
     }
 
     public func windowDidExitFullScreen(_ notification: Notification) {
+        report("BRINEWELL display fullscreen did-exit")
         finishExitingFullScreen()
     }
 
     private func finishExitingFullScreen() {
         phase = .windowed
+        onFullScreenChange?(false)
         onExitFullScreen?()
         restoreKeyboardFocus()
         finishFullScreenRequest()
     }
 
     public func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        report("BRINEWELL display fullscreen fail-enter")
         finishExitingFullScreen()
         (contentView as? VMInputView)?.updateActivity()
     }
 
     public func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        report("BRINEWELL display fullscreen fail-exit")
         finishEnteringFullScreen()
         (contentView as? VMInputView)?.updateActivity()
     }

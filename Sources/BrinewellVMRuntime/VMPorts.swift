@@ -207,7 +207,13 @@ final class VMPorts {
         input.onSelectionChange = { [weak self] _ in self?.reconcilePad() }
         return input
     }()
-    private lazy var physicalGamepad = PhysicalGamepad(input: input)
+    private lazy var physicalGamepad: PhysicalGamepad = {
+        let pad = PhysicalGamepad(input: input)
+        pad.onControllerChange = { [weak self] present in
+            self?.onPhysicalGamepadActive?(present)
+        }
+        return pad
+    }()
     private var release: DispatchWorkItem?
     private var closed = false
     private var closing = false
@@ -218,6 +224,9 @@ final class VMPorts {
     private var onShutdown: (() -> Void)?
     private var onFrameDump: ((String) throws -> Void)?
     private var onFullScreen: ((Bool) throws -> Void)?
+    /// Physical gamepad connected state for the display-sleep power assertion
+    /// (M4-BUG-01/M4-BUG-06).
+    @MainActor var onPhysicalGamepadActive: ((Bool) -> Void)?
     private static let maxLine = 65536
     private static let maxPending = 65536
 
