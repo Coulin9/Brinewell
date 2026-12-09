@@ -155,4 +155,25 @@ final class PowerAssertionTests: XCTestCase {
         power.setVMRunning(false)
         XCTAssertEqual(backend.endedIDs, [2, 1])
     }
+
+    func testProcessInfoBackendRoundTripsSystemSleepAssertion() {
+        // M4-W4 DarkWake fix: running-style options (.idleSystemSleepDisabled) pair the
+        // ProcessInfo activity with an IOKit PreventSystemSleep assertion so powerd keeps
+        // an AC host awake during DarkWake / locked screens. begin+end must round-trip
+        // cleanly, and dropping a token without endActivity must not crash
+        // (CombinedActivityToken.deinit releases the IOKit assertion).
+        let backend = ProcessInfoActivityBackend()
+        let runningToken = backend.beginActivity(
+            options: VMPowerAssertion.runningOptions, reason: "unit test running activity")
+        backend.endActivity(token: runningToken)
+
+        // Leak path: the token is released without endActivity; deinit must clean up.
+        _ = backend.beginActivity(
+            options: VMPowerAssertion.runningOptions, reason: "unit test leak path")
+
+        // Display-style options (no .idleSystemSleepDisabled) use the plain ProcessInfo path.
+        let displayToken = backend.beginActivity(
+            options: VMPowerAssertion.displayOptions, reason: "unit test display activity")
+        backend.endActivity(token: displayToken)
+    }
 }

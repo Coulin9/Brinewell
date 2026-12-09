@@ -1,4 +1,5 @@
 import Foundation
+import IOKit.pwr_mgt
 
 /// Opaque token from ProcessInfo.beginActivity, retained until endActivity.
 typealias VMActivityToken = NSObjectProtocol
@@ -10,13 +11,60 @@ protocol VMActivityBackend {
     func endActivity(token: any VMActivityToken)
 }
 
+/// Pairs a ProcessInfo activity token with an IOKit `PreventSystemSleep` assertion.
+///
+/// `ProcessInfo.beginActivity(.idleSystemSleepDisabled)` only creates
+/// `PreventUserIdleSystemSleep`, which powerd ignores during DarkWake (display
+/// asleep / console locked): the machine still cycles Maintenance Sleep
+/// (~15s sleep / ~45s DarkWake), pausing the VM and dropping the network link.
+/// `kIOPMAssertionTypePreventSystemSleep` — the unprivileged assertion
+/// `caffeinate -s` uses — is honoured in DarkWake on AC power, and Apple
+/// ignores it on battery, so holding it alongside the ProcessInfo activity is
+/// safe and keeps the VM (and its SSH link) awake on locked headless hosts.
+private final class CombinedActivityToken: NSObject {
+    let activity: NSObjectProtocol
+    var systemSleepAssertionID: IOPMAssertionID
+
+    init(activity: NSObjectProtocol, systemSleepAssertionID: IOPMAssertionID) {
+        self.activity = activity
+        self.systemSleepAssertionID = systemSleepAssertionID
+    }
+
+    deinit {
+        if systemSleepAssertionID != IOPMAssertionID(kIOPMNullAssertionID) {
+            IOPMAssertionRelease(systemSleepAssertionID)
+            systemSleepAssertionID = IOPMAssertionID(kIOPMNullAssertionID)
+        }
+    }
+}
+
 struct ProcessInfoActivityBackend: VMActivityBackend {
     func beginActivity(options: ProcessInfo.ActivityOptions, reason: String) -> any VMActivityToken {
-        ProcessInfo.processInfo.beginActivity(options: options, reason: reason)
+        let activity = ProcessInfo.processInfo.beginActivity(options: options, reason: reason)
+        guard options.contains(.idleSystemSleepDisabled) else { return activity }
+        var assertionID = IOPMAssertionID(kIOPMNullAssertionID)
+        let result = IOPMAssertionCreateWithName(
+            kIOPMAssertionTypePreventSystemSleep as CFString,
+            IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            reason as CFString,
+            &assertionID
+        )
+        if result != kIOReturnSuccess {
+            assertionID = IOPMAssertionID(kIOPMNullAssertionID)
+        }
+        return CombinedActivityToken(activity: activity, systemSleepAssertionID: assertionID)
     }
 
     func endActivity(token: any VMActivityToken) {
-        ProcessInfo.processInfo.endActivity(token)
+        if let combined = token as? CombinedActivityToken {
+            if combined.systemSleepAssertionID != IOPMAssertionID(kIOPMNullAssertionID) {
+                IOPMAssertionRelease(combined.systemSleepAssertionID)
+                combined.systemSleepAssertionID = IOPMAssertionID(kIOPMNullAssertionID)
+            }
+            ProcessInfo.processInfo.endActivity(combined.activity)
+        } else {
+            ProcessInfo.processInfo.endActivity(token)
+        }
     }
 }
 

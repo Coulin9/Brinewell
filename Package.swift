@@ -32,7 +32,7 @@ let package = Package(
         // own process so game mode binds to its CFBundleExecutable.
         .target(name: "BrinewellVMRuntime", dependencies: ["CKrun", "BrinewellCore", "BrinewellDisplay"],
                 swiftSettings: [.unsafeFlags(["-Xcc", "-I\(include)"])],
-                linkerSettings: [.unsafeFlags(["-L", frameworks, "-lkrun.1", "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks", "-Xlinker", "-rpath", "-Xlinker", frameworks]), .linkedFramework("AppKit"), .linkedFramework("GameController"), .linkedFramework("SystemConfiguration")]),
+                linkerSettings: [.unsafeFlags(["-L", frameworks, "-lkrun.1", "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks", "-Xlinker", "-rpath", "-Xlinker", frameworks]), .linkedFramework("AppKit"), .linkedFramework("GameController"), .linkedFramework("SystemConfiguration"), .linkedFramework("IOKit")]),
         .executableTarget(name: "BrinewellApp", dependencies: ["BrinewellCore", "BrinewellVMRuntime"],
                           swiftSettings: [.unsafeFlags(["-Xcc", "-I\(include)"])],
                           linkerSettings: [.unsafeFlags(["-L", frameworks, "-lkrun.1", "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks", "-Xlinker", "-rpath", "-Xlinker", frameworks]), .linkedFramework("SwiftUI"), .linkedFramework("AppKit"), .linkedFramework("GameController"), .linkedFramework("WebKit")]),
