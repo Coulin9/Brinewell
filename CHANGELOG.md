@@ -1,5 +1,33 @@
 # 更新日志
 
+## 0.3.4
+
+### 宿主机电源与稳定性
+
+- **防止 App Nap 节流与宿主机睡眠**：虚拟机运行期间持有 `ProcessInfo` 活动断言，避免 macOS App Nap
+  将虚拟机进程节流数倍、宿主机空闲睡眠中断会话；全屏、连接实体手柄或游戏画面获得焦点时额外阻止
+  显示器休眠。
+- **锁屏 / 息屏（DarkWake）下保持唤醒**：同时持有 IOKit `PreventSystemSleep` 断言（电池供电时由
+  系统忽略），修复接通电源的 Mac 在锁屏或息屏后反复进入 Maintenance Sleep、导致虚拟机降速与 SSH
+  断连的问题。
+- **修复关闭虚拟机时的 KosmicKrisp 死锁**：修正 Mesa 在 macOS 上 `util_barrier_wait` 对所有线程均
+  返回 `true`、以及 `util_queue_finish` 与屏障销毁之间的竞态，避免 Venus 后端关机时宿主进程挂起。
+
+### 图形与兼容性
+
+- **Mullion DX12 稳定性修复**：防止大量曲面细分负载下命令录制 arena 耗尽，并修复异步提交中失败
+  命令列表的释放后使用（UAF），修复 3DMark Time Spy 等 DX12 负载在 Mullion 后端下进程消失或崩溃
+  的问题。
+- **Mullion 原生 macOS 适配器 LUID 修正**：DXGI / NVAPI 改用未字节翻转的 Metal `registryID` 作为
+  适配器 LUID，避免 LUID 超出 Java `Long` 范围导致 3DMark 在结果整合阶段永久卡住。
+- **按游戏默认兼容工具**：`steam-title-defaults` 支持在 `game-rules.json` 中为特定游戏指定默认
+  兼容工具；《黑神话：悟空 基准测试工具》自动使用 ARM64EC Proton，修复 x86-64 Proton/FEX 下启动
+  即崩溃的问题。
+
+### 构建
+
+- 来宾集成组件打包时排除 `__pycache__` 与 `*.pyc` / `*.pyo` 文件。
+
 ## 0.3.3
 
 ### 图形与兼容性
