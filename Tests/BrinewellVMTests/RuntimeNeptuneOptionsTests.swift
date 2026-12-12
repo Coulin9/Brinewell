@@ -10,6 +10,74 @@ final class RuntimeNeptuneOptionsTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     }
 
+    private func machoData(_ cpuTypes: [UInt32]) -> Data {
+        guard let first = cpuTypes.first else { return Data() }
+        if cpuTypes.count == 1 {
+            var data = Data([0xCF, 0xFA, 0xED, 0xFE])
+            withUnsafeBytes(of: first.littleEndian) { data.append(contentsOf: $0) }
+            return data
+        }
+        var data = Data([0xCA, 0xFE, 0xBA, 0xBE])
+        withUnsafeBytes(of: UInt32(cpuTypes.count).bigEndian) { data.append(contentsOf: $0) }
+        for cpuType in cpuTypes {
+            withUnsafeBytes(of: cpuType.bigEndian) { data.append(contentsOf: $0) }
+            data.append(Data(count: 16))
+        }
+        return data
+    }
+
+    private func withNativeRuntime(
+        frameworkCPU: [UInt32] = [0x0100_000C],
+        adapterCPU: [UInt32] = [0x0100_000C],
+        workerCPU: [UInt32] = [0x0100_000C],
+        arguments: [String] = [],
+        check: (RuntimeOptions) throws -> Void
+    ) throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let contents = root.appendingPathComponent("Contents", isDirectory: true)
+        let resources = contents.appendingPathComponent("Resources/Runtime", isDirectory: true)
+        let helpers = contents.appendingPathComponent("Helpers", isDirectory: true)
+        let frameworks = contents.appendingPathComponent("Frameworks", isDirectory: true)
+        let run = root.appendingPathComponent("run", isDirectory: true)
+        for directory in [resources, helpers, frameworks] {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        try fm.createDirectory(at: run, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        for name in ["Image", "initramfs.cpio.gz", "brinewell-layer.img", "gvproxy"] {
+            let url = resources.appendingPathComponent(name)
+            try Data().write(to: url)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        }
+        let renderer = helpers.appendingPathComponent("virgl_render_server")
+        try machoData(workerCPU).write(to: renderer)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: renderer.path)
+        try machoData(adapterCPU).write(to: frameworks.appendingPathComponent("libd3dmetal-native.dylib"))
+        try Data().write(to: frameworks.appendingPathComponent("libvulkan_kosmickrisp.dylib"))
+
+        let frameworkRoot = root.appendingPathComponent("external", isDirectory: true)
+        let bundle = frameworkRoot.appendingPathComponent("D3DMetal.framework", isDirectory: true)
+        let versionDirectory = bundle.appendingPathComponent("Versions/A", isDirectory: true)
+        try fm.createDirectory(at: versionDirectory, withIntermediateDirectories: true)
+        try machoData(frameworkCPU).write(to: versionDirectory.appendingPathComponent("D3DMetal"))
+
+        let disk = root.appendingPathComponent("disk.img")
+        try Data(count: 1 << 20).write(to: disk)
+        let options = try RuntimeOptions(arguments: [
+            "--resources", resources.path,
+            "--disk", disk.path,
+            "--cpus", "1",
+            "--memory-gib", "1",
+            "--run-directory", run.path,
+            "--graphics-backend", "neptune",
+            "--d3dmetal-framework", bundle.path,
+        ] + arguments)
+        defer { close(options.diskFD) }
+        try check(options)
+    }
+
     private func withPackagedRuntime(_ arguments: [String], check: (RuntimeOptions) throws -> Void) throws {
         let contents = packageRoot.appendingPathComponent("build/Brinewell.app/Contents", isDirectory: true)
         let resources = contents.appendingPathComponent("Resources/Runtime", isDirectory: true)
@@ -37,12 +105,20 @@ final class RuntimeNeptuneOptionsTests: XCTestCase {
         try check(options)
     }
 
-    func testNeptunePreflightAcceptsPackagedUniversalWorkerAndExternalFramework() throws {
+    private func externalFramework() throws -> URL {
+        if let path = ProcessInfo.processInfo.environment["D3DMETAL_FRAMEWORK_PATH"], !path.isEmpty {
+            return URL(fileURLWithPath: path)
+        }
         let framework = packageRoot.deletingLastPathComponent()
             .appendingPathComponent("Frameworks/D3DMetal.framework", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: framework.path) else {
-            throw XCTSkip("D3DMetal framework is unavailable")
+        guard (try? D3DMetalFramework.inspect(at: framework)) != nil else {
+            throw XCTSkip("Set D3DMETAL_FRAMEWORK_PATH to an arm64 D3DMetal framework")
         }
+        return framework
+    }
+
+    func testNeptunePreflightAcceptsPackagedNativeWorkerAndExternalFramework() throws {
+        let framework = try externalFramework()
         try withPackagedRuntime([
             "--graphics-backend", "neptune",
             "--d3dmetal-framework", framework.path,
@@ -55,9 +131,56 @@ final class RuntimeNeptuneOptionsTests: XCTestCase {
             guard case .d3dmetal(_, let version) = support.backend else {
                 return XCTFail("expected the D3DMetal backend")
             }
-            XCTAssertEqual(version, "4.0b3")
-            XCTAssertTrue(try MachOArchitecture.architectures(at: support.adapter).contains("x86_64"))
+            XCTAssertEqual(version, try D3DMetalFramework.inspect(at: framework).version?.displayVersion)
+            XCTAssertEqual(try MachOArchitecture.architectures(at: support.adapter), ["arm64"])
+            XCTAssertEqual(try MachOArchitecture.architectures(at: support.server), ["arm64"])
+        }
+    }
+
+    func testNeptuneAcceptsThinArmAndUniversalWorker() throws {
+        try withNativeRuntime(workerCPU: [0x0100_000C]) { options in
+            let support = try XCTUnwrap(options.neptune)
+            XCTAssertEqual(try MachOArchitecture.architectures(at: support.server), ["arm64"])
+        }
+        try withNativeRuntime(workerCPU: [0x0100_0007, 0x0100_000C]) { options in
+            let support = try XCTUnwrap(options.neptune)
             XCTAssertEqual(try MachOArchitecture.architectures(at: support.server), ["arm64", "x86_64"])
+        }
+    }
+
+    func testNeptuneRejectsIntelOnlyFrameworkAdapterAndWorker() throws {
+        do {
+            try withNativeRuntime(frameworkCPU: [0x0100_0007]) { _ in XCTFail("Intel-only framework accepted") }
+            XCTFail("Intel-only framework accepted")
+        } catch let error as RuntimeError {
+            XCTAssertTrue(error.description.contains("x86_64-only"))
+            XCTAssertTrue(error.description.contains("Game Porting Toolkit 4 beta 4 or later"))
+        }
+        do {
+            try withNativeRuntime(adapterCPU: [0x0100_0007]) { _ in XCTFail("Intel-only adapter accepted") }
+            XCTFail("Intel-only adapter accepted")
+        } catch let error as RuntimeError {
+            XCTAssertEqual(error.description, "Neptune is not available: libd3dmetal-native.dylib is not arm64")
+        }
+        do {
+            try withNativeRuntime(workerCPU: [0x0100_0007]) { _ in XCTFail("Intel-only worker accepted") }
+            XCTFail("Intel-only worker accepted")
+        } catch let error as RuntimeError {
+            XCTAssertEqual(error.description, "Neptune is not available: virgl_render_server has no arm64 slice")
+        }
+    }
+
+    func testNativePreflightPreservesPerGameSettings() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let overrides = root.appendingPathComponent("overrides.json")
+        try GameGraphicsBackendCodec.write([814380: .neptune, 782330: .venus], to: overrides)
+        try withNativeRuntime(arguments: ["--game-graphics-backends", overrides.path]) { options in
+            XCTAssertEqual(options.gameGraphicsBackends, [814380: .neptune, 782330: .venus])
+            XCTAssertEqual(options.graphicsBackend, .neptune)
+            XCTAssertTrue(options.availableBackends.contains(.neptune))
         }
     }
 
@@ -79,11 +202,7 @@ final class RuntimeNeptuneOptionsTests: XCTestCase {
     }
 
     func testUnspecifiedBackendDefaultsToAutomatic() throws {
-        let framework = packageRoot.deletingLastPathComponent()
-            .appendingPathComponent("Frameworks/D3DMetal.framework", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: framework.path) else {
-            throw XCTSkip("D3DMetal framework is unavailable")
-        }
+        let framework = try externalFramework()
         try withPackagedRuntime(["--d3dmetal-framework", framework.path]) { options in
             XCTAssertEqual(options.graphicsBackend, .automatic)
             XCTAssertTrue(options.availableBackends.contains(.automatic))
@@ -108,7 +227,7 @@ final class RuntimeNeptuneOptionsTests: XCTestCase {
     func testVenusCanStillBeSelectedWithoutD3DMetal() throws {
         try withPackagedRuntime(["--graphics-backend", "venus"]) { options in
             XCTAssertEqual(options.graphicsBackend, .venus)
-            // Venus itself never depends on Rosetta or the framework; the
+            // Venus itself never depends on the D3DMetal framework; the
             // initial support is simply any validated Neptune fallback.
             XCTAssertEqual(options.neptune != nil,
                            options.neptuneD3DMetal != nil || options.neptuneMullion != nil)
@@ -158,9 +277,7 @@ final class RuntimeNeptuneOptionsTests: XCTestCase {
             XCTAssertEqual(options.gameGraphicsBackends, [782330: .venus])
         }
 
-        let framework = packageRoot.deletingLastPathComponent()
-            .appendingPathComponent("Frameworks/D3DMetal.framework", isDirectory: true)
-        if FileManager.default.fileExists(atPath: framework.path) {
+        if let framework = try? externalFramework() {
             try GameGraphicsBackendCodec.write([814380: .neptune, 1091500: .automatic], to: file)
             try withPackagedRuntime([
                 "--graphics-backend", "venus",

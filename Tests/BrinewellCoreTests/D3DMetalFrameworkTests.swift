@@ -10,28 +10,75 @@ final class D3DMetalFrameworkTests: XCTestCase {
         return url
     }
 
-    func testResolutionAndVersions() throws {
-        let root = try temporaryDirectory()
+    private func machoData(_ cpuTypes: [UInt32]) -> Data {
+        if cpuTypes.count == 1, let first = cpuTypes.first {
+            var data = Data([0xCF, 0xFA, 0xED, 0xFE])
+            withUnsafeBytes(of: first.littleEndian) { data.append(contentsOf: $0) }
+            return data
+        }
+        var data = Data([0xCA, 0xFE, 0xBA, 0xBE])
+        withUnsafeBytes(of: UInt32(cpuTypes.count).bigEndian) { data.append(contentsOf: $0) }
+        for cpuType in cpuTypes {
+            withUnsafeBytes(of: cpuType.bigEndian) { data.append(contentsOf: $0) }
+            data.append(Data(count: 16))
+        }
+        return data
+    }
+
+    private func makeBundle(_ root: URL, cpuTypes: [UInt32] = [0x0100_000C], version: String = "4.0b4") throws -> URL {
         let bundle = root.appendingPathComponent("D3DMetal.framework")
         let resources = bundle.appendingPathComponent("Versions/A/Resources")
         try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        try machoData(cpuTypes).write(to: bundle.appendingPathComponent("Versions/A/D3DMetal"))
+        let plist = try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": version], format: .xml, options: 0)
+        try plist.write(to: resources.appendingPathComponent("version.plist"))
+        return bundle
+    }
+
+    func testResolutionAndVersions() throws {
+        let root = try temporaryDirectory()
+        let bundle = try makeBundle(root)
         let binary = bundle.appendingPathComponent("Versions/A/D3DMetal")
-        try Data([0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]).write(to: binary)
         XCTAssertEqual(try D3DMetalFramework.resolve(at: bundle).binaryURL, binary.resolvingSymlinksInPath().standardizedFileURL)
         XCTAssertFalse(try D3DMetalFramework.resolve(at: binary).isWholeBundle)
         XCTAssertThrowsError(try D3DMetalFramework.resolve(at: binary, allowBareBinary: false))
-        let version = try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": "4.0b3"], format: .binary, options: 0)
-        try version.write(to: resources.appendingPathComponent("version.plist"))
+        let resources = bundle.appendingPathComponent("Versions/A/Resources")
         let info = try PropertyListSerialization.data(fromPropertyList: ["CFBundleVersion": "42", "SourceVersion": "33039000000000"], format: .xml, options: 0)
         try info.write(to: resources.appendingPathComponent("Info.plist"))
         let inspected = try D3DMetalFramework.inspect(at: bundle)
         XCTAssertEqual(inspected.version?.bundleVersion, "42")
-        XCTAssertTrue(try XCTUnwrap(inspected.version).isRecommendedContextVersion)
-        XCTAssertFalse(D3DMetalVersionInfo(shortVersion: "3.0", bundleVersion: nil, sourceVersion: nil).isRecommendedContextVersion)
-        XCTAssertFalse(D3DMetalVersionInfo(shortVersion: "4.0b4", bundleVersion: nil, sourceVersion: nil).isRecommendedContextVersion)
+        XCTAssertEqual(inspected.version?.shortVersion, "4.0b4")
         try FileManager.default.moveItem(at: binary, to: bundle.appendingPathComponent("D3DMetal"))
         XCTAssertEqual(try D3DMetalFramework.resolve(at: bundle).binaryURL.lastPathComponent, "D3DMetal")
         XCTAssertEqual(try D3DMetalFramework.resolve(at: bundle).binaryURL.deletingLastPathComponent().path, bundle.resolvingSymlinksInPath().standardizedFileURL.path)
+    }
+
+    func testAcceptsThinArm64AndUniversalBinaries() throws {
+        let root = try temporaryDirectory()
+        let thin = try makeBundle(root, cpuTypes: [0x0100_000C])
+        let inspectedThin = try D3DMetalFramework.inspect(at: thin, allowBareBinary: false)
+        XCTAssertEqual(try MachOArchitecture.architectures(at: inspectedThin.binaryURL), ["arm64"])
+
+        let universalRoot = try temporaryDirectory()
+        let universal = try makeBundle(universalRoot, cpuTypes: [0x0100_0007, 0x0100_000C])
+        let inspectedUniversal = try D3DMetalFramework.inspect(at: universal, allowBareBinary: false)
+        XCTAssertEqual(try MachOArchitecture.architectures(at: inspectedUniversal.binaryURL), ["arm64", "x86_64"])
+    }
+
+    func testRejectsIntelOnlyAndMalformedBinaries() throws {
+        let root = try temporaryDirectory()
+        let intel = try makeBundle(root, cpuTypes: [0x0100_0007])
+        XCTAssertThrowsError(try D3DMetalFramework.inspect(at: intel, allowBareBinary: false)) { error in
+            guard case D3DMetalFrameworkError.intelOnly = error else { return XCTFail("\(error)") }
+            XCTAssertEqual((error as? D3DMetalFrameworkError)?.errorDescription?.contains("Game Porting Toolkit 4 beta 4 or later"), true)
+        }
+
+        let malformedRoot = try temporaryDirectory()
+        let malformed = try makeBundle(malformedRoot)
+        try Data([0x00, 0x01, 0x02, 0x03]).write(to: malformed.appendingPathComponent("Versions/A/D3DMetal"))
+        XCTAssertThrowsError(try D3DMetalFramework.inspect(at: malformed, allowBareBinary: false)) { error in
+            guard case D3DMetalFrameworkError.invalidArchitecture = error else { return XCTFail("\(error)") }
+        }
     }
 
     func testEscapingSymlink() throws {
@@ -60,9 +107,9 @@ final class D3DMetalFrameworkTests: XCTestCase {
         }
         try D3DMetalFramework.verifyAppleCodeSignature(bundleURL: bundle, runner: success)
         XCTAssertEqual(calls.values, [
-            ["--verify", "--deep", "--strict", "--architecture", "x86_64", bundle.path],
+            ["--verify", "--deep", "--strict", "--architecture", "arm64", bundle.path],
             ["--verify", "--strict", "-R", D3DMetalFramework.appleSigningRequirement, bundle.path],
-            ["--verify", "--strict", "--architecture", "x86_64", "-R", D3DMetalFramework.appleSigningRequirement, binary.resolvingSymlinksInPath().path],
+            ["--verify", "--strict", "--architecture", "arm64", "-R", D3DMetalFramework.appleSigningRequirement, binary.resolvingSymlinksInPath().path],
         ])
         XCTAssertThrowsError(try D3DMetalFramework.verifyAppleCodeSignature(bundleURL: bundle, runner: { _, _ in (1, "", "bad\nerror") })) { error in
             XCTAssertEqual(error as? D3DMetalFrameworkError, .signatureVerificationFailed("bad error"))
@@ -104,11 +151,41 @@ final class D3DMetalFrameworkTests: XCTestCase {
         XCTAssertEqual(repaired.d3dMetalFrameworkPath, "/tmp/example.framework")
     }
 
-    func testLocalFrameworkIfAvailable() throws {
-        let bundle = URL(fileURLWithPath: "/Users/mi/steamOS_VM_D3DMetal/Frameworks/D3DMetal.framework")
-        guard FileManager.default.fileExists(atPath: bundle.path) else { throw XCTSkip("local framework unavailable") }
-        let inspection = try D3DMetalFramework.inspect(at: bundle, verifyAppleSignature: true)
-        XCTAssertEqual(inspection.version?.shortVersion, "4.0b3")
+    func testLegacySetupWithUsableDiskRequiresOnlyGraphics() throws {
+        var config = VMConfiguration(cpuCount: 1, memoryGiB: 1)
+        let disk = URL(fileURLWithPath: "/tmp/disk.img")
+        let framework = URL(fileURLWithPath: "/tmp/D3DMetal.framework")
+        func evaluate(exists: Bool = true, inspectionResult: Result<D3DMetalInspection, Error> = .success(
+            D3DMetalInspection(resolvedBundleURL: framework, binaryURL: framework.appendingPathComponent("D3DMetal"), version: nil, isWholeBundle: true)
+        )) -> SetupReadiness {
+            SetupReadiness.evaluate(
+                config,
+                diskExists: { _ in exists },
+                validateDisk: { _ in },
+                inspectFramework: { _ in try inspectionResult.get() }
+            )
+        }
+        XCTAssertEqual(evaluate().neededSteps, [.systemDisk, .graphics])
+        config.diskImagePath = disk.path
+        XCTAssertEqual(evaluate().neededSteps, [.graphics])
+        config.d3dMetalFrameworkPath = framework.path
+        XCTAssertTrue(evaluate().isReadyToStart)
+        XCTAssertEqual(evaluate(exists: false).disk, .missingConfigured(disk))
+        XCTAssertEqual(evaluate(exists: false).neededSteps, [.systemDisk])
+        config.diskImagePath = nil
+        XCTAssertEqual(evaluate().neededSteps, [.systemDisk])
+
+        config.d3dMetalFrameworkPath = framework.path
+        XCTAssertEqual(
+            evaluate(inspectionResult: .failure(D3DMetalFrameworkError.intelOnly(framework.path))).graphics,
+            .d3dMetalUpgradeRequired
+        )
+        XCTAssertEqual(
+            evaluate(inspectionResult: .failure(D3DMetalFrameworkError.invalidArchitecture(framework.path))).graphics,
+            .d3dMetalInvalid("D3DMetal requires an arm64 Mach-O binary: \(framework.path)")
+        )
+        config.d3dMetalFrameworkPath = nil
+        XCTAssertEqual(evaluate().nextStep(after: .systemDisk), .graphics)
     }
 
     func testReadinessMatrix() throws {
@@ -116,15 +193,14 @@ final class D3DMetalFrameworkTests: XCTestCase {
         let disk = URL(fileURLWithPath: "/tmp/disk.img")
         let framework = URL(fileURLWithPath: "/tmp/D3DMetal.framework")
         let inspection = D3DMetalInspection(resolvedBundleURL: framework, binaryURL: framework.appendingPathComponent("D3DMetal"), version: nil, isWholeBundle: true)
-        func evaluate(_ exists: Bool = true, rosetta: Bool = true) -> SetupReadiness {
-            SetupReadiness.evaluate(config, diskExists: { _ in exists }, validateDisk: { _ in }, inspectFramework: { _ in inspection }, rosettaAvailable: { rosetta })
+        func evaluate(_ exists: Bool = true) -> SetupReadiness {
+            SetupReadiness.evaluate(config, diskExists: { _ in exists }, validateDisk: { _ in }, inspectFramework: { _ in inspection })
         }
         XCTAssertEqual(evaluate().neededSteps, [.systemDisk, .graphics])
         config.diskImagePath = disk.path
         XCTAssertEqual(evaluate().neededSteps, [.graphics])
         config.d3dMetalFrameworkPath = framework.path
         XCTAssertTrue(evaluate().isReadyToStart)
-        XCTAssertEqual(evaluate(rosetta: false).graphics, .rosettaMissing)
         XCTAssertEqual(evaluate(false).disk, .missingConfigured(disk))
         XCTAssertEqual(evaluate(false).neededSteps, [.systemDisk])
         config.diskImagePath = nil
@@ -135,7 +211,7 @@ final class D3DMetalFrameworkTests: XCTestCase {
             config.graphicsBackend = backend
             XCTAssertEqual(evaluate().graphics, .d3dMetalMissing)
             config.d3dMetalFrameworkPath = framework.path
-            XCTAssertEqual(evaluate(rosetta: false).graphics, .rosettaMissing)
+            XCTAssertEqual(evaluate().graphics, .ready(nil))
             config.d3dMetalFrameworkPath = nil
         }
         for backend in [GraphicsBackend.venus, .mullion] {
@@ -150,8 +226,7 @@ final class D3DMetalFrameworkTests: XCTestCase {
             config.gameGraphicsBackends = [814380: .automatic]
             XCTAssertEqual(evaluate().graphics, .d3dMetalMissing)
             config.d3dMetalFrameworkPath = framework.path
-            XCTAssertEqual(evaluate(rosetta: false).graphics, .rosettaMissing)
-            XCTAssertEqual(evaluate(rosetta: true).graphics, .ready(nil))
+            XCTAssertEqual(evaluate().graphics, .ready(nil))
             config.d3dMetalFrameworkPath = nil
         }
     }

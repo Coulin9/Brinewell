@@ -151,7 +151,7 @@ final class AppModel: ObservableObject {
         } else { diskUsage = nil }
     }
     func evaluateSetupReadiness() {
-        setupReadiness = SetupReadiness.evaluate(configuration, rosettaAvailable: { self.d3dMetalDeployment.rosettaAvailable })
+        setupReadiness = SetupReadiness.evaluate(configuration)
     }
     func offerSetupIfNeeded(startAfterSetup: Bool = false, explicit: Bool = false) {
         guard canAutoPresentOnboarding, !isReloading, !vm.busy, !starting,
@@ -198,10 +198,6 @@ final class AppModel: ObservableObject {
         } else if currentSetupStep == .graphics && setupReadiness.graphics.isReady && !setupReadiness.disk.isReady {
             currentSetupStep = .systemDisk
         }
-    }
-    func recheckRosetta() {
-        d3dMetalDeployment.refreshRosettaStatus()
-        graphicsSetupChanged()
     }
     func volumeChanged() {
         guard !deployment.busy, !d3dMetalDeployment.isActive else { return }
@@ -823,7 +819,10 @@ private struct MainView: View {
             model.presentMigrationAlertIfNeeded()
             model.refreshDisplayCapabilities()
             model.startFromCommandLineIfRequested()
-            if !model.setupReadiness.isReadyToStart { model.offerSetupIfNeeded(startAfterSetup: true) }
+            if !model.setupReadiness.isReadyToStart {
+                let upgrade = model.setupReadiness.disk.isReady && model.setupReadiness.graphics == .d3dMetalUpgradeRequired
+                model.offerSetupIfNeeded(startAfterSetup: !upgrade)
+            }
             updater.onLaunch()
         }
         .sheet(isPresented: $model.isShowingSetupSheet, onDismiss: { model.dismissSetup() }) {
@@ -1140,23 +1139,21 @@ private struct SettingsView: View {
                 Group {
                     if model.configuration.requiresD3DMetalSetup {
                         if let path = model.configuration.d3dMetalFrameworkPath {
-                            if let inspection = try? D3DMetalFramework.inspect(at: URL(fileURLWithPath: path), allowBareBinary: true) {
-                                LabeledContent("Version", value: inspection.version?.displayVersion ?? String(localized: "Unknown"))
-                                Text(inspection.version?.isRecommendedContextVersion == true
-                                     ? String(localized: "4.0b3 context integration (subject to runtime verification)")
-                                     : String(localized: "Standard rendering"))
-                                    .font(.callout).foregroundStyle(.secondary)
-                            } else {
-                                Text(String(localized: "The previously configured D3DMetal framework could not be used:"))
-                                    .foregroundStyle(.red)
-                                if case .d3dMetalInvalid(let reason) = model.setupReadiness.graphics { Text(reason).foregroundStyle(.red) }
+                            switch model.setupReadiness.graphics {
+                            case .ready(let version):
+                                LabeledContent("Version", value: version?.displayVersion ?? String(localized: "Unknown"))
+                                LabeledContent("Architecture", value: "ARM64")
+                            case .d3dMetalUpgradeRequired:
+                                Text("This Intel-only D3DMetal needs an update. Use Game Porting Toolkit 4.0 beta 4 or later.")
+                                    .foregroundStyle(.orange)
+                            case .d3dMetalInvalid(let reason):
+                                Text("The previously configured D3DMetal framework could not be used:").foregroundStyle(.red)
+                                Text(reason).foregroundStyle(.red)
+                            default:
+                                Text("Not configured").foregroundStyle(.secondary)
                             }
                             Text(path).textSelection(.enabled)
                         } else { Text("Not configured").foregroundStyle(.secondary) }
-                        if !graphicsDeployment.rosettaAvailable {
-                            Text("Rosetta 2 is required to run D3DMetal on Apple Silicon.").foregroundStyle(.orange)
-                            Button("Recheck") { model.recheckRosetta() }
-                        }
                         if graphicsDeployment.isActive {
                             if case .downloading(let name, let received, let total) = graphicsDeployment.phase,
                                let total, total > 0 {

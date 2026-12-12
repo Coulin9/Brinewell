@@ -40,7 +40,7 @@ struct SetupView: View {
                 DiskDeploymentView(model: model, deployment: diskDeployment)
             case .graphics:
                 GraphicsSetupView(d3dMetalDeployment: d3dMetalDeployment, readiness: readiness,
-                                  onDismiss: onDismiss, onRecheck: { model.recheckRosetta() })
+                                  onDismiss: onDismiss)
             }
         }
         .background(.regularMaterial)

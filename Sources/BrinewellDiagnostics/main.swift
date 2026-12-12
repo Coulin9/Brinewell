@@ -9,7 +9,6 @@ private struct GraphicsDiagnostics: Encodable {
     let frameworkArchitectures: [String]
     let adapterArchitectures: [String]
     let serverArchitectures: [String]
-    let rosettaAvailable: Bool
     let reason: String?
 }
 
@@ -28,44 +27,13 @@ private func architectureList(_ url: URL) -> [String] {
 
 private func frameworkBinary(_ path: String?) -> URL? {
     guard let path, path.hasPrefix("/") else { return nil }
-    let url = URL(fileURLWithPath: path)
-    var isDirectory: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return nil }
-    if isDirectory.boolValue {
-        for candidate in [url.appendingPathComponent("Versions/A/D3DMetal"), url.appendingPathComponent("D3DMetal")]
-            where FileManager.default.isReadableFile(atPath: candidate.path) {
-            return candidate
-        }
-        return nil
-    }
-    return url
+    return try? D3DMetalFramework.resolve(at: URL(fileURLWithPath: path)).binaryURL
 }
 
 private func frameworkVersion(_ path: String?) -> String? {
     guard let path, path.hasPrefix("/") else { return nil }
-    let url = URL(fileURLWithPath: path)
-    for candidate in [url.appendingPathComponent("Versions/A/Resources/Info.plist"),
-                      url.appendingPathComponent("Resources/Info.plist")]
-        where FileManager.default.isReadableFile(atPath: candidate.path) {
-        if let data = try? Data(contentsOf: candidate),
-           let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
-            return plist["CFBundleShortVersionString"] as? String
-        }
-    }
-    return nil
-}
-
-private func rosettaAvailable() -> Bool {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/arch")
-    process.arguments = ["-x86_64", "/usr/bin/true"]
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-    do {
-        try process.run()
-        process.waitUntilExit()
-        return process.terminationStatus == 0
-    } catch { return false }
+    guard let bundle = try? D3DMetalFramework.resolve(at: URL(fileURLWithPath: path)).bundleURL else { return nil }
+    return D3DMetalFramework.readVersionInfo(from: bundle).map(\.displayVersion)
 }
 
 private let usage = "Usage: brinewell-diagnostics [--help]"
@@ -108,7 +76,6 @@ if arguments == ["--help"] {
             frameworkArchitectures: framework.map(architectureList) ?? [],
             adapterArchitectures: architectureList(adapter),
             serverArchitectures: architectureList(renderer),
-            rosettaAvailable: rosettaAvailable(),
             reason: configuration.graphicsBackend == .venus ? "disabled by configuration" : nil
         )
         let diagnostics = Diagnostics(

@@ -36,8 +36,11 @@ import json, os, sys
 b, src = sys.argv[1], sys.argv[2]
 try:
     dirs = json.load(open(os.path.join(b, "meson-info", "meson-info.json")))["directories"]
+    machines = json.load(open(os.path.join(b, "meson-info", "intro-machines.json")))
     ok = (os.path.realpath(dirs["source"]) == os.path.realpath(src)
-          and os.path.realpath(dirs["build"]) == os.path.realpath(b))
+          and os.path.realpath(dirs["build"]) == os.path.realpath(b)
+          and all(machine.get("cpu_family") == "aarch64"
+                  for machine in machines.values()))
 except Exception:
     ok = False
 sys.exit(0 if ok else 1)
@@ -93,8 +96,7 @@ t_d3dmetal-native() {
     local fw
     fw="$(python3 -c 'import json,os;print(json.load(open(os.path.expanduser("~/Library/Application Support/Brinewell/configuration.json"))).get("d3dMetalFrameworkPath",""))' 2>/dev/null || true)"
     D3DMETAL_FRAMEWORK_PATH="${D3DMETAL_FRAMEWORK_PATH:-$fw}" \
-        meson_suite d3dmetal-native "$WORKSPACE/d3dmetal-native" \
-        --cross-file "$WORKSPACE/d3dmetal-native/build-macos-x86_64.txt" -Dtests=enabled
+        meson_suite d3dmetal-native "$WORKSPACE/d3dmetal-native" -Dtests=enabled
 }
 
 selected=()

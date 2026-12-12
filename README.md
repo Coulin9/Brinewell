@@ -44,7 +44,7 @@ Brinewell was inspired by [steamac](https://github.com/fxgl/steamac).
 - **Guided SteamOS setup.** Download the ARM64 SteamOS recovery image from Valve or use
   a local one, and Brinewell creates and installs the system disk.
 - **Near-native Direct3D performance.** Neptune forwards D3D11/D3D12 calls from Proton to
-  the host, where **D3DMetal** (user-supplied, x86-64) or **Mullion** (bundled, arm64,
+  the host, where **D3DMetal** (user-supplied, arm64) or **Mullion** (bundled, arm64,
   based on DXMT) executes them. Guest submissions and fences use shared-memory rings
   and doorbells instead of round trips. A Venus-only (Vulkan) mode is also available.
 - **Easy Anti-Cheat support.** An EAC-patched FEX is used by default, so some EAC games,
@@ -88,10 +88,8 @@ with 8 vCPUs.
 To run Brinewell:
 
 - A Mac with Apple Silicon running macOS 26 or later.
-- Rosetta 2, for the D3DMetal backend (its render worker is x86-64).
-- For the D3DMetal backend: an x86-64 `D3DMetal.framework` that you obtain yourself, for
-  example from Apple's Game Porting Toolkit. The context integration targets D3DMetal
-  4.0b3; other versions fall back to the plain rendering path.
+- For the D3DMetal backend: an arm64 or universal `D3DMetal.framework` from Apple's
+  Game Porting Toolkit 4.0 beta 4 or later. No Rosetta installation is needed.
 - Free disk space for the system disk (64 GiB to 1 TiB, chosen at setup).
 
 ## Installation
@@ -103,8 +101,10 @@ To run Brinewell:
    pick **Download from Valve** or a **Local Image** (ARM64 recovery image in `.img`,
    `.raw` or `.img.bz2`), the disk capacity, location, CPU count and memory.
    Alternatively choose an existing Brinewell system disk.
-3. For the D3DMetal backend, open **Settings**, select **Neptune / D3DMetal** and click
-   **Choose Framework** to point at `D3DMetal.framework`.
+3. For D3DMetal, sign in to download from Apple or choose **Import Local DMG or Framework…**
+   and select the original toolkit DMG or `D3DMetal.framework`. If you previously used an
+   Intel-only framework, **Update D3DMetal** replaces just that component after verification.
+   Keep your existing SteamOS disk and game settings. You can cancel and resume from **Settings**.
 4. Click **Start**. The status stays *starting* until the guest reports ready, then
    SteamOS appears in its own window.
 
@@ -154,7 +154,7 @@ Performance: **Neptune / D3DMetal > Neptune / Mullion > Venus only**.
 
 | Backend | Host side | Guest architectures | Time Spy graphics |
 |---|---|---|---:|
-| Neptune / D3DMetal (default) | User-supplied x86-64 `D3DMetal.framework` | x86-64 and ARM64 | ≈10480 |
+| Neptune / D3DMetal (default) | User-supplied arm64 `D3DMetal.framework` | x86-64 and ARM64 | ≈10480 (earlier 4.0b3 build) |
 | Neptune / Mullion | Bundled arm64 Mullion library | x86-64 and ARM64 | ≈5670 |
 | Venus only | Proton's standard Vulkan translation over virtio-gpu Venus | — | not measured |
 
@@ -298,8 +298,8 @@ depend on SteamOS's own performance overlay.
   On notched displays the image extends around the notch. If the private window API this
   relies on is unavailable, the system safe area is used.
 - Brinewell declares macOS Game Mode support. macOS decides whether to enable it, subject
-  to your saved preference. If the work-context integration is unavailable (for example
-  an unsupported D3DMetal version), Brinewell tells you. You can then turn Game Mode off
+  to your saved preference. If the work-context service is unavailable, Brinewell
+  tells you. You can then turn Game Mode off
   from the Game menu in the menu bar, or with **Command+Esc** on macOS 26+.
 - Steam's Game Mode UI renders at Gamescope's actual output size to avoid blurry
   upscaling. Steam's per-game resolution and UI scale settings are left unchanged.
@@ -362,7 +362,7 @@ macOS host (Apple Silicon)                         SteamOS guest (ARM64)
 │      ├─ virtio-gpu ─ virglrenderer      │virtio  │  Neptune payload · MangoApp      │
 │      │   ├─ Venus → KosmicKrisp         │        │ Steam → Proton + FEX             │
 │      │   └─ Neptune render workers      │        │  └─ Neptune d3d11/d3d12/dxgi DLLs│
-│      │       ├─ d3dmetal-native (x86-64)│        │     (from runtime/neptune)       │
+│      │       ├─ d3dmetal-native (arm64) │        │     (from runtime/neptune)       │
 │      │       │   └─ D3DMetal.framework  │        └──────────────────────────────────┘
 │      │       └─ Mullion (arm64)         │
 │      └─ gvproxy (network)               │
@@ -453,9 +453,9 @@ contains `payload.json`, so a Neptune change applies on the next game launch.
 | Component | Source | Output |
 |---|---|---|
 | kernel | Linux 7.2.9 + `runtime/kernel/patches` + `runtime/kernel/config` | `Image` (`7.2.9-brinewell`) |
-| libepoxy | upstream libepoxy 1.5.10 | universal `libepoxy.0.dylib` |
-| virglrenderer | `../virglrenderer` (Venus + Neptune) | `libvirglrenderer.1.dylib`, universal `virgl_render_server` |
-| d3dmetal | `../d3dmetal-native`, x86-64; framework supplied by user | `libd3dmetal-native.dylib` |
+| libepoxy | upstream libepoxy 1.5.10 | arm64 `libepoxy.0.dylib` |
+| virglrenderer | `../virglrenderer` (Venus + Neptune) | `libvirglrenderer.1.dylib`, arm64 `virgl_render_server` |
+| d3dmetal | `../d3dmetal-native`, arm64; framework supplied by user | `libd3dmetal-native.dylib` |
 | mullion | `../Mullion`, arm64; LLVM 15 + Xcode Metal Toolchain | `libmullion-native.dylib` |
 | libkrun | `../libkrun`, init-blob disabled | `libkrun.1.dylib` |
 | kosmicrisp | pinned Mesa release with Brinewell's host driver patches | `libvulkan_kosmickrisp.dylib`, `libSPIRV-Tools.dylib` |

@@ -42,7 +42,7 @@ Brinewell 受 [steamac](https://github.com/fxgl/steamac) 项目启发。
 - **引导式安装 SteamOS**：从 Valve 下载 ARM64 SteamOS 恢复镜像，或使用本地镜像，由
   Brinewell 创建并安装系统磁盘。
 - **接近原生的 Direct3D 性能**：Neptune 把 Proton 中的 D3D11/D3D12 调用转发到宿主，由
-  **D3DMetal**（用户提供，x86-64）或 **Mullion**（随包提供，arm64，基于 DXMT）执行。客体提交
+  **D3DMetal**（用户提供，arm64）或 **Mullion**（随包提供，arm64，基于 DXMT）执行。客体提交
   和 fence 通过共享内存环与 doorbell 完成，无需逐次往返；也可只用 Venus（Vulkan）。
 - **支持 Easy Anti-Cheat**：默认使用 EAC 反作弊修补版 FEX，部分使用 EAC 的游戏（例如艾尔登法环
   黑夜君临）可以在启用反作弊的情况下运行。
@@ -79,9 +79,8 @@ Brinewell 四轮显卡分数为 10548、10481、10463、10478，极差 0.8%；�
 运行 Brinewell 需要：
 
 - macOS 26 或更高版本的 Apple Silicon Mac。
-- Rosetta 2，用于 D3DMetal 后端（其渲染 worker 为 x86-64）。
-- 使用 D3DMetal 后端时，需自行获取 x86-64 `D3DMetal.framework`，例如来自 Apple 的 Game
-  Porting Toolkit。工作上下文适配针对 D3DMetal 4.0b3，其他版本使用普通渲染路径。
+- 使用 D3DMetal 后端时，需提供 Apple Game Porting Toolkit 4.0 beta 4 或更高版本中的
+  arm64 或通用版 `D3DMetal.framework`，无需安装 Rosetta。
 - 系统磁盘所需的可用空间（安装时可选 64 GiB 至 1 TiB）。
 
 ## 安装
@@ -91,8 +90,9 @@ Brinewell 四轮显卡分数为 10548、10481、10463、10478，极差 0.8%；�
 2. 启动 Brinewell。如果找不到可用的系统磁盘，选择“全新安装”，然后选择“从 Valve 下载”或
    “本地镜像”（`.img`、`.raw` 或 `.img.bz2` 格式的 ARM64 恢复镜像），设置磁盘容量、位置、
    CPU 数和内存。也可以选择已有的 Brinewell 系统磁盘。
-3. 使用 D3DMetal 后端时，打开“设置”，选择 **Neptune / D3DMetal**，点击“选择框架”指定
-   `D3DMetal.framework`。
+3. 使用 D3DMetal 时，登录 Apple 账号下载，或选择“导入本地 DMG 或 Framework…”，直接选取
+   工具包原始 DMG 或 `D3DMetal.framework`。如果旧框架仅支持 Intel，“更新 D3DMetal”会在
+   验证通过后仅替换图形组件，保留原有的 SteamOS 磁盘和游戏设置。取消后可从“设置”重新导入。
 4. 点击“启动”。状态保持 starting，直到客体报告就绪，随后 SteamOS 显示在独立窗口中。
 
 > [!NOTE]
@@ -133,7 +133,7 @@ Brinewell 四轮显卡分数为 10548、10481、10463、10478，极差 0.8%；�
 
 | 后端 | 宿主侧 | 客体架构 | Time Spy 显卡分数 |
 |---|---|---|---:|
-| Neptune / D3DMetal（默认） | 用户提供的 x86-64 `D3DMetal.framework` | x86-64 和 ARM64 | ≈10480 |
+| Neptune / D3DMetal（默认） | 用户提供的 arm64 `D3DMetal.framework` | x86-64 和 ARM64 | ≈10480（旧版 4.0b3 数据） |
 | Neptune / Mullion | 随包提供的 arm64 Mullion 库 | x86-64 和 ARM64 | ≈5670 |
 | 仅 Venus | Proton 标准 Vulkan 转译，经 virtio-gpu Venus | — | 未测 |
 
@@ -240,7 +240,7 @@ Brinewell 不分发 3DMark 安装包或激活码。
 - 绿色按钮或 **Control+Command+F** 进入独立桌面的原生全屏。刘海屏上画面延伸到刘海两侧；
   所依赖的非公开窗口接口不可用时，使用系统安全区布局。
 - Brinewell 声明支持 macOS Game Mode，是否启用由系统根据你保存的偏好决定。工作上下文适配
-  不可用时（例如 D3DMetal 版本不受支持），启动器会提示；此时可通过菜单栏的游戏菜单关闭
+  服务不可用时，启动器会提示；此时可通过菜单栏的游戏菜单关闭
   Game Mode，macOS 26 及以后也可按 **Command+Esc** 在游戏叠层设置中关闭。
 - Steam 游戏模式界面以 Gamescope 实际输出尺寸渲染，避免放大导致模糊；不修改 Steam 的逐游戏
   分辨率和界面缩放设置。
@@ -294,7 +294,7 @@ macOS 宿主（Apple Silicon）                        SteamOS 客体（ARM64）
 │      ├─ virtio-gpu ─ virglrenderer      │virtio  │  Neptune 载荷 · MangoApp         │
 │      │   ├─ Venus → KosmicKrisp         │        │ Steam → Proton + FEX             │
 │      │   └─ Neptune 渲染 worker         │        │  └─ Neptune d3d11/d3d12/dxgi DLL │
-│      │       ├─ d3dmetal-native (x86-64)│        │     （来自 runtime/neptune）     │
+│      │       ├─ d3dmetal-native (arm64) │        │     （来自 runtime/neptune）     │
 │      │       │   └─ D3DMetal.framework  │        └──────────────────────────────────┘
 │      │       └─ Mullion (arm64)         │
 │      └─ gvproxy（网络）                 │
@@ -361,9 +361,9 @@ cd Brinewell
 | 组件 | 来源 | 产物 |
 |---|---|---|
 | kernel | Linux 7.2.9 + `runtime/kernel/patches` + `runtime/kernel/config` | `Image`（`7.2.9-brinewell`） |
-| libepoxy | 上游 libepoxy 1.5.10 | universal `libepoxy.0.dylib` |
-| virglrenderer | `../virglrenderer`（Venus + Neptune） | `libvirglrenderer.1.dylib`、universal `virgl_render_server` |
-| d3dmetal | `../d3dmetal-native`，x86-64；框架由用户提供 | `libd3dmetal-native.dylib` |
+| libepoxy | 上游 libepoxy 1.5.10 | arm64 `libepoxy.0.dylib` |
+| virglrenderer | `../virglrenderer`（Venus + Neptune） | `libvirglrenderer.1.dylib`、arm64 `virgl_render_server` |
+| d3dmetal | `../d3dmetal-native`，arm64；框架由用户提供 | `libd3dmetal-native.dylib` |
 | mullion | `../Mullion`，arm64；LLVM 15 + Xcode Metal Toolchain | `libmullion-native.dylib` |
 | libkrun | `../libkrun`，关闭 init-blob | `libkrun.1.dylib` |
 | kosmicrisp | 锁定的 Mesa 官方发布包和 Brinewell 的宿主驱动补丁 | `libvulkan_kosmickrisp.dylib`、`libSPIRV-Tools.dylib` |

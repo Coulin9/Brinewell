@@ -5,7 +5,7 @@ import XCTest
 final class AppleDeveloperDownloadsTests: XCTestCase, @unchecked Sendable {
     private let version = GPTKVersion.recommended
 
-    private func artifact(_ name: String = "Game_Porting_Toolkit_4.0_beta_3.dmg", path: String? = nil,
+    private func artifact(_ name: String = "Game_Porting_Toolkit_4.0_beta_4.dmg", path: String? = nil,
                           version: GPTKVersion = .recommended) -> AppleDownloadArtifact {
         AppleDownloadArtifact(id: path ?? "/Developer_Tools/\(name)", releaseName: "Game Porting Toolkit \(version.displayString)",
                               filename: name, relativePath: path ?? "/Developer_Tools/\(name)", fileSize: nil,
@@ -13,14 +13,14 @@ final class AppleDeveloperDownloadsTests: XCTestCase, @unchecked Sendable {
     }
 
     func testVersionParsingAndOrdering() throws {
-        for text in ["Game Porting Toolkit 4.0 beta 3", "Game_Porting_Toolkit_4.0_beta_3.dmg", "4.0b3", "4.0 beta 3", "Evaluation environment for Windows games 4.0 beta 3.dmg"] {
+        for text in ["Game Porting Toolkit 4.0 beta 4", "Game_Porting_Toolkit_4.0_beta_4.dmg", "4.0b4", "4.0 beta 4", "Evaluation environment for Windows games 4.0 beta 4.dmg"] {
             XCTAssertEqual(GPTKVersion.parse(from: text), version, text)
         }
         XCTAssertEqual(GPTKVersion.parse(from: "Game Porting Toolkit 3.0")?.displayString, "3.0")
         XCTAssertEqual(GPTKVersion.parse(from: "Game_Porting_Toolkit_2.1.dmg")?.displayString, "2.1")
         XCTAssertEqual(GPTKVersion.parse(from: "4.0.1")?.displayString, "4.0.1")
         XCTAssertNil(GPTKVersion.parse(from: "build 2026"))
-        let ordered = ["2.1", "3.0", "4.0b2", "4.0b3", "4.0"].compactMap(GPTKVersion.parse(from:))
+        let ordered = ["2.1", "3.0", "4.0b2", "4.0b3", "4.0b4", "4.0"].compactMap(GPTKVersion.parse(from:))
         XCTAssertEqual(ordered.sorted(), ordered)
         XCTAssertEqual(try JSONDecoder().decode(GPTKVersion.self, from: JSONEncoder().encode(version)), version)
     }
@@ -42,22 +42,22 @@ final class AppleDeveloperDownloadsTests: XCTestCase, @unchecked Sendable {
         let json = #"""
         {"resultCode":0,"downloads":[
           {"name":"Xcode 16.0","files":[{"filename":"Xcode.dmg","remotePath":"/Xcode.dmg"}]},
-          {"name":"Game Porting Toolkit 4.0 beta 3","files":[
-            {"filename":"Game_Porting_Toolkit_4.0_beta_3.dmg","remotePath":"Developer_Tools/Game_Porting_Toolkit_4.0_beta_3.dmg","fileSize":123},
+          {"name":"Game Porting Toolkit 4.0 beta 4","files":[
+            {"filename":"Game_Porting_Toolkit_4.0_beta_4.dmg","remotePath":"Developer_Tools/Game_Porting_Toolkit_4.0_beta_4.dmg","fileSize":123},
             {"filename":"release notes.pdf","remotePath":"/notes.pdf"},
             {"filename":"Game_Porting_Toolkit_source.tar.gz","remotePath":"/source.tar.gz"},
             {"filename":"Windows_helper.dmg","remotePath":"/Windows_helper.dmg"},
-            {"filename":"Game_Porting_Toolkit_4.0_beta_3.dmg","remotePath":"/../escape.dmg"},
-            {"filename":"Game_Porting_Toolkit_4.0_beta_3.dmg","remotePath":"/%2e%2e/escape.dmg"},
-            {"filename":"Game_Porting_Toolkit_4.0_beta_3.dmg","remotePath":"https://evil.example/file.dmg"},
-            {"filename":"Game_Porting_Toolkit_4.0_beta_3.dmg"},
-            {"filename":"Game_Porting_Toolkit_4.0_beta_3.dmg","remotePath":"/Developer_Tools/Game_Porting_Toolkit_4.0_beta_3.dmg"}]},
+            {"filename":"Game_Porting_Toolkit_4.0_beta_4.dmg","remotePath":"/../escape.dmg"},
+            {"filename":"Game_Porting_Toolkit_4.0_beta_4.dmg","remotePath":"/%2e%2e/escape.dmg"},
+            {"filename":"Game_Porting_Toolkit_4.0_beta_4.dmg","remotePath":"https://evil.example/file.dmg"},
+            {"filename":"Game_Porting_Toolkit_4.0_beta_4.dmg"},
+            {"filename":"Game_Porting_Toolkit_4.0_beta_4.dmg","remotePath":"/Developer_Tools/Game_Porting_Toolkit_4.0_beta_4.dmg"}]},
           {"title":"Game Porting Toolkit 3.0","files":[{"displayName":"Game_Porting_Toolkit_3.0.dmg","downloadPath":"/three.dmg"}]},
           {"description":"Evaluation environment for Windows games 2.1","files":[{"filename":"Evaluation_environment_for_Windows_games_2.1.dmg","path":"/two.dmg"}]},
           {"name":"Game Porting Toolkit 4.0"} ]}
         """#
         let result = try AppleDeveloperCatalog.parseGamePortingToolkitArtifacts(from: Data(json.utf8))
-        XCTAssertEqual(result.map(\.version.displayString), ["4.0b3", "3.0", "2.1"])
+        XCTAssertEqual(result.map(\.version.displayString), ["4.0b4", "3.0", "2.1"])
         XCTAssertEqual(result.first?.fileSize, 123)
         XCTAssertThrowsError(try AppleDeveloperCatalog.parseGamePortingToolkitArtifacts(from: Data("<html>Sign in</html>".utf8))) { XCTAssertEqual($0 as? AppleDeveloperCatalogError, .authenticationRequired) }
         XCTAssertThrowsError(try AppleDeveloperCatalog.parseGamePortingToolkitArtifacts(from: Data("not json".utf8))) { XCTAssertEqual($0 as? AppleDeveloperCatalogError, .invalidJSON) }
@@ -68,14 +68,17 @@ final class AppleDeveloperDownloadsTests: XCTestCase, @unchecked Sendable {
 
     func testSelectionPrioritiesAndTieBreaks() {
         let v4 = GPTKVersion(major: 4, minor: 1, patch: 0)
+        let legacyBeta = GPTKVersion(major: 4, minor: 0, patch: 0, beta: 3)
         let v3 = GPTKVersion(major: 3, minor: 0, patch: 0)
         let recommended = artifact()
         let newer = artifact("Game_Porting_Toolkit_4.1.dmg", version: v4)
         let older = artifact("Game_Porting_Toolkit_3.0.dmg", version: v3)
-        XCTAssertEqual(AppleDeveloperCatalog.selectBestArtifact(from: [older, newer, recommended]), recommended)
-        XCTAssertEqual(AppleDeveloperCatalog.selectBestArtifact(from: [older, newer]), newer)
-        XCTAssertEqual(AppleDeveloperCatalog.selectBestArtifact(from: [older]), older)
-        let primary = artifact("Game_Porting_Toolkit_4.0_beta_3.dmg", path: "/z.dmg")
+        let excludedBeta = artifact("Game_Porting_Toolkit_4.0_beta_3.dmg", version: legacyBeta)
+        XCTAssertEqual(AppleDeveloperCatalog.selectBestArtifact(from: [excludedBeta, older, newer, recommended]), recommended)
+        XCTAssertEqual(AppleDeveloperCatalog.selectBestArtifact(from: [excludedBeta, older, newer]), newer)
+        XCTAssertNil(AppleDeveloperCatalog.selectBestArtifact(from: [older]))
+        XCTAssertNil(AppleDeveloperCatalog.selectBestArtifact(from: [excludedBeta]))
+        let primary = artifact("Game_Porting_Toolkit_4.0_beta_4.dmg", path: "/z.dmg")
         let other = artifact("other.dmg", path: "/a.dmg")
         XCTAssertEqual(AppleDeveloperCatalog.selectBestArtifact(from: [other, primary]), primary)
         let a = artifact("Evaluation_a.dmg", path: "/a.dmg")
@@ -128,7 +131,7 @@ final class AppleDeveloperDownloadsTests: XCTestCase, @unchecked Sendable {
     }
 
     private var metadata: String {
-        #"{"relativePath":"/Developer_Tools/Game_Porting_Toolkit_4.0_beta_3.dmg","expectedLength":10,"etag":"\"v1\"","lastModified":null}"#
+        #"{"relativePath":"/Developer_Tools/Game_Porting_Toolkit_4.0_beta_4.dmg","expectedLength":10,"etag":"\"v1\"","lastModified":null}"#
     }
 
     func testFreshAndResumedDownloads() async throws {

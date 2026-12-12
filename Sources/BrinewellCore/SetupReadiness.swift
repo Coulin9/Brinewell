@@ -11,7 +11,7 @@ public enum DiskReadiness: Sendable, Equatable {
 
 public enum GraphicsReadiness: Sendable, Equatable {
     case ready(D3DMetalVersionInfo?), notRequiredForBackend(GraphicsBackend)
-    case d3dMetalMissing, d3dMetalInvalid(String), rosettaMissing
+    case d3dMetalMissing, d3dMetalInvalid(String), d3dMetalUpgradeRequired
     public var isReady: Bool {
         switch self {
         case .ready, .notRequiredForBackend: return true
@@ -52,8 +52,7 @@ public struct SetupReadiness: Sendable, Equatable {
             }
             try SteamOSDisk.validateSystem(at: url)
         },
-        inspectFramework: (URL) throws -> D3DMetalInspection = { try D3DMetalFramework.inspect(at: $0) },
-        rosettaAvailable: () -> Bool = { D3DMetalFramework.isRosettaAvailable() }
+        inspectFramework: (URL) throws -> D3DMetalInspection = { try D3DMetalFramework.inspect(at: $0) }
     ) -> SetupReadiness {
         let disk: DiskReadiness
         if let path = configuration.diskImagePath, !path.isEmpty {
@@ -71,7 +70,10 @@ public struct SetupReadiness: Sendable, Equatable {
         } else if let path = configuration.d3dMetalFrameworkPath, !path.isEmpty {
             do {
                 let inspection = try inspectFramework(URL(fileURLWithPath: path))
-                graphics = rosettaAvailable() ? .ready(inspection.version) : .rosettaMissing
+                graphics = .ready(inspection.version)
+            } catch let error as D3DMetalFrameworkError {
+                if case .intelOnly = error { graphics = .d3dMetalUpgradeRequired }
+                else { graphics = .d3dMetalInvalid(error.localizedDescription) }
             } catch { graphics = .d3dMetalInvalid(error.localizedDescription) }
         } else { graphics = .d3dMetalMissing }
         return SetupReadiness(backend: configuration.graphicsBackend, disk: disk, graphics: graphics)

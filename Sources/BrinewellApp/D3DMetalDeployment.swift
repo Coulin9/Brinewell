@@ -17,7 +17,6 @@ final class D3DMetalDeployment: ObservableObject {
         }
     }
     @Published var isPresentingLoginSheet = false
-    @Published var rosettaAvailable = D3DMetalFramework.isRosettaAvailable()
     @Published var lastInstalledInspection: D3DMetalInspection?
     var onInstalled: ((D3DMetalInspection) -> Void)?
     var onUnsuccessfulFinish: (() -> Void)?
@@ -76,10 +75,6 @@ final class D3DMetalDeployment: ObservableObject {
     func importLocalItem(at url: URL) {
         guard !isActive, task == nil else { return }
         beginInstall(url, deleteSourceOnSuccess: false)
-    }
-
-    func refreshRosettaStatus() {
-        rosettaAvailable = D3DMetalFramework.isRosettaAvailable()
     }
 
     func cancelAndWait() async {

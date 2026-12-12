@@ -10,16 +10,15 @@
 /* Graphics setup and Apple downloads */
 "SteamOS System Disk" = "SteamOS System Disk";
 "Graphics Setup" = "Graphics Setup";
-"Neptune uses Apple’s D3DMetal (Game Porting Toolkit) for DirectX 11 and 12 games. Sign in with a free Apple Account to download, verify, and configure it automatically." = "Neptune uses Apple’s D3DMetal (Game Porting Toolkit) for DirectX 11 and 12 games. Sign in with a free Apple Account to download, verify, and configure it automatically.";
-"Rosetta 2 Required" = "Rosetta 2 Required";
-"Rosetta 2 is required to run D3DMetal on Apple Silicon." = "Rosetta 2 is required to run D3DMetal on Apple Silicon.";
+"Update D3DMetal" = "Update D3DMetal";
+"This Intel-only D3DMetal needs an update. Use Game Porting Toolkit 4.0 beta 4 or later." = "This Intel-only D3DMetal needs an update. Use Game Porting Toolkit 4.0 beta 4 or later.";
+"Only the graphics component will be updated. Your SteamOS disk, games and settings stay in place." = "Only the graphics component will be updated. Your SteamOS disk, games and settings stay in place.";
+"Neptune uses Apple’s D3DMetal for DirectX 11 and 12. Sign in to download Game Porting Toolkit 4.0 beta 4 or later, or import it from your Mac." = "Neptune uses Apple’s D3DMetal for DirectX 11 and 12. Sign in to download Game Porting Toolkit 4.0 beta 4 or later, or import it from your Mac.";
 "Copy" = "Copy";
-"Recheck" = "Recheck";
 "The previously configured D3DMetal framework could not be used:" = "The previously configured D3DMetal framework could not be used:";
 "Apple’s Game Porting Toolkit is downloaded directly from Apple and is subject to Apple’s Software License Agreement. Brinewell does not bundle Apple software." = "Apple’s Game Porting Toolkit is downloaded directly from Apple and is subject to Apple’s Software License Agreement. Brinewell does not bundle Apple software.";
 "Sign in to Apple Account" = "Sign in to Apple Account";
 "Retry" = "Retry";
-"Other Options" = "Other Options";
 "Import Local DMG or Framework…" = "Import Local DMG or Framework…";
 "Open Apple Downloads in Browser" = "Open Apple Downloads in Browser";
 "Signing in to Apple Account…" = "Signing in to Apple Account…";
@@ -32,10 +31,9 @@
 "Update from Apple" = "Update from Apple";
 "Import Local File" = "Import Local File";
 "Version" = "Version";
-"Rosetta missing" = "Rosetta missing";
 "Sign in with a free Apple Account to automatically download and configure D3DMetal." = "Sign in with a free Apple Account to automatically download and configure D3DMetal.";
 "Matching the official Apple installation package…" = "Matching the official Apple installation package…";
-"The package could not be matched automatically. Click a Game Porting Toolkit DMG download link below and the app will take over installation." = "The package could not be matched automatically. Click a Game Porting Toolkit DMG download link below and the app will take over installation.";
+"Choose a Game Porting Toolkit 4.0 beta 4 or later DMG below. Brinewell will verify and install D3DMetal." = "Choose a Game Porting Toolkit 4.0 beta 4 or later DMG below. Brinewell will verify and install D3DMetal.";
 "The Apple download URL could not be verified." = "The Apple download URL could not be verified.";
 
 /* Messages from SteamOS */
@@ -81,9 +79,6 @@
 
 "Unknown" = "Unknown";
 "Not configured" = "Not configured";
-"Standard rendering" = "Standard rendering";
-"4.0b3 context integration (subject to runtime verification)" = "4.0b3 context integration (subject to runtime verification)";
-"D3DMetal is installed." = "D3DMetal is installed.";
 
 "The configured system disk is missing. Reconnect its drive or choose an existing disk." = "The configured system disk is missing. Reconnect its drive or choose an existing disk.";
 "The Apple download redirect could not be verified." = "The Apple download redirect could not be verified.";

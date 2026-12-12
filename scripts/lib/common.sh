@@ -229,6 +229,14 @@ sign() { codesign --force --sign - "$1"; }
 
 install_name() { install_name_tool -id "@rpath/$2" "$1"; }
 
+require_macho_arch() { # EXPECTED FILE
+    local expected="$1" file="$2" arches
+    [[ -f "$file" ]] || die "Mach-O input missing: ${file#"$ROOT"/}"
+    arches="$(lipo -archs "$file" 2>/dev/null)" || die "cannot inspect Mach-O architecture: ${file#"$ROOT"/}"
+    [[ "$arches" == "$expected" ]] ||
+        die "${file##*/} must be $expected Mach-O, got ${arches:-unknown}"
+}
+
 ensure_meson() {
     local toolchain="$BUILD_ROOT/toolchain" venv="$BUILD_ROOT/toolchain/venv"
     # A venv is not relocatable: its entry-point launchers keep the interpreter

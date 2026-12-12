@@ -1,23 +1,22 @@
 #!/bin/bash
-# Build the x86_64 D3DMetal backend adapter; D3DMetal.framework stays external.
+# Build the native arm64 D3DMetal backend adapter; D3DMetal.framework stays external.
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/lib/common.sh"
 
 NAME=d3dmetal
 SRC="$ROOT/../d3dmetal-native"
 OUTDIR="$OUT/$NAME"
-CROSS="$SRC/build-macos-x86_64.txt"
 [[ -d "$SRC" ]] || die "missing d3dmetal-native checkout: ${SRC#"$ROOT/.."}"
+[[ "$(uname -m)" == "arm64" ]] || die "d3dmetal must be built natively on arm64; cross builds are not supported"
 ensure_meson
 ensure_brew ninja pkg-config
-INPUT="$(input_digest "$NAME" source "$(git_state_digest "$SRC")" meson "$(meson --version)" cross "$(sha256_file "$CROSS")" framework external build release per-app-metal-cache true)"
+INPUT="$(input_digest "$NAME" source "$(git_state_digest "$SRC")" meson "$(meson --version)" arch "$(uname -m)" framework external build release per-app-metal-cache true)"
 if component_should_reuse "$NAME" "$INPUT" "$OUTDIR/libd3dmetal-native.dylib"; then exit 0; fi
 
 rm -rf "$OUTDIR"
 mkdir -p "$OUTDIR"
 export PATH="$BUILD_ROOT/toolchain/venv/bin:$PATH"
 meson setup "$OUTDIR/build" "$SRC" \
-    --cross-file "$CROSS" \
     --prefix="$OUTDIR/prefix" --libdir=lib --buildtype=release \
     -Dtests=disabled -Dper_app_metal_cache=true \
     -Ddev_framework_path=/__brinewell_external_d3dmetal_required__/D3DMetal
@@ -29,5 +28,6 @@ dylib="$OUTDIR/build/libd3dmetal-native.dylib"
 cp "$dylib" "$OUTDIR/libd3dmetal-native.dylib"
 install_name "$OUTDIR/libd3dmetal-native.dylib" libd3dmetal-native.dylib
 sign "$OUTDIR/libd3dmetal-native.dylib"
-[[ "$(lipo -archs "$OUTDIR/libd3dmetal-native.dylib")" == "x86_64" ]] || die "adapter is not x86_64"
+require_macho_arch arm64 "$OUTDIR/libd3dmetal-native.dylib"
+lipo -info "$OUTDIR/libd3dmetal-native.dylib"
 stamp_write "$NAME" "$INPUT" "$OUTDIR/libd3dmetal-native.dylib"

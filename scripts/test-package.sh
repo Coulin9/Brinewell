@@ -77,6 +77,10 @@ with tempfile.TemporaryDirectory(prefix='brinewell-package-test-') as temp:
     tools.mkdir()
     (tools / 'codesign').write_text('''#!/bin/bash
 set -euo pipefail
+if [[ "$1" == --verify ]]; then
+    [[ "$2" == --deep && "$3" == --strict && "$4" == "$FIXTURE_APP" ]]
+    exit 0
+fi
 printf '%s\\n' "${!#}" >> "${FIXTURE_APP%/*}/signed-paths"
 if [[ "${!#}" == "$FIXTURE_APP" ]]; then
     [[ "$(stat -f %m "$FIXTURE_APP")" == 946684800 ]]
@@ -102,6 +106,11 @@ set -euo pipefail
 [[ -f "$FIXTURE_APP/Contents/signed-marker" ]]
 [[ "$(stat -f %m "$FIXTURE_APP")" -gt 946684800 ]]
 touch "$FIXTURE_APP/Contents/registered-marker"
+''')
+    (tools / 'lipo').write_text('''#!/bin/bash
+set -euo pipefail
+[[ "$1" == -archs ]]
+printf '%s\\n' "${FIXTURE_ARCH:-arm64}"
 ''')
     for tool in tools.iterdir():
         tool.chmod(0o755)
@@ -148,6 +157,36 @@ stamp_write "$name" "$input" "$@"
     subprocess.run(['bash', str(package), '--check'], env=env, check=True)
     unchanged('valid --check')
     print('PASS: valid --check leaves installed bundle and manifest unchanged')
+
+    env['FIXTURE_ARCH'] = 'x86_64'
+    rejected('x86_64 host artifact', 'must be arm64')
+    del env['FIXTURE_ARCH']
+
+    # Explicit reuse must reject a stamp whose recorded input no longer matches,
+    # even when every output file still exists and hashes correctly.
+    native_reuse = {
+        'libepoxy': ['libepoxy/libepoxy.0.dylib'],
+        'virglrenderer': ['virglrenderer/libvirglrenderer.1.dylib',
+                          'virglrenderer/virgl_render_server'],
+        'd3dmetal': ['d3dmetal/libd3dmetal-native.dylib'],
+    }
+    for name, outputs in native_reuse.items():
+        stamp_path = root / '.build/stamps' / f'{name}.json'
+        saved = stamp_path.read_bytes()
+        stale_stamp = json.loads(saved)
+        stale_stamp['input'] = '0' * 64
+        stamp_path.write_text(json.dumps(stale_stamp))
+        result = subprocess.run(['bash', '-c', '''
+source "$1"
+component_should_reuse "$2" "1111111111111111111111111111111111111111111111111111111111111111" "${@:3}"
+''', 'fixture', str(common), name,
+            *(str(out / path) for path in outputs)],
+            env=dict(env, BRINEWELL_REUSE='all'),
+            capture_output=True, text=True)
+        assert result.returncode != 0, f'{name}: stale --reuse was accepted'
+        assert 'inputs changed' in result.stderr, f'{name}: unexpected failure: {result.stderr}'
+        stamp_path.write_bytes(saved)
+    print('PASS: stale native --reuse stamps are rejected before artifact reuse')
 
     valid_index = index.read_text()
     invalid_index = json.loads(valid_index)
@@ -219,7 +258,12 @@ stamp_write "$name" "$input" "$@"
                  'Helpers/brinewell-updater',
                  'Helpers/virgl_render_server', 'Frameworks/libvirglrenderer.1.dylib'):
         assert (app / 'Contents' / name).read_bytes() == b'fixture', f'incorrect packaged {name}'
-    assert json.loads(manifest.read_text())['components']['swift'] == json.loads(saved_stamp)
+    published_manifest = json.loads(manifest.read_text())
+    assert published_manifest['components']['swift'] == json.loads(saved_stamp)
+    for name in ('kernel', 'initramfs', 'layer', 'gvproxy', 'macmon', 'libepoxy',
+                 'virglrenderer', 'd3dmetal', 'mullion', 'libkrun', 'kosmicrisp',
+                 'moltenvk', 'swift'):
+        assert name in published_manifest['components'], f'manifest missing {name}'
     mullion = app / 'Contents/Frameworks/libmullion-native.dylib'
     assert mullion.read_bytes() == b'fixture', 'Mullion backend was not bundled'
     signed_paths = (app.parent / 'signed-paths').read_text().splitlines()
@@ -249,5 +293,6 @@ stamp_write "$name" "$input" "$@"
     assert agent['ProcessType'] == 'Adaptive'
     assert not agent.get('RunAtLoad') and not agent.get('KeepAlive')
     print('PASS: signed in-place bundle gets a fresh mtime before registration; macOS Game Mode support is declared')
+    print('PASS: host render stack is packaged as native arm64 and the bundle verifies')
     print('PASS: Mullion backend is bundled and signed with its license notices')
 PY

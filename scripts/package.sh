@@ -48,6 +48,15 @@ for f in \
         verify_component_artifacts "$component" "$input" "$f"
     fi
 done
+# The host render stack is native arm64 only. The x86_64 guest payload is built
+# separately and is not represented by these host Mach-O files.
+for f in \
+    "$OUT/virglrenderer/virgl_render_server" \
+    "$OUT/d3dmetal/libd3dmetal-native.dylib" \
+    "$OUT/libepoxy/libepoxy.0.dylib" \
+    "$OUT/virglrenderer/libvirglrenderer.1.dylib"; do
+    require_macho_arch arm64 "$f"
+done
 python3 - "$ROOT/Resources/steam-graphics-index.json" <<'PY'
 import json
 import os
@@ -162,6 +171,7 @@ codesign --force --sign - "$APP/Contents/Helpers/brinewell-updater"
 # Disk preparation runs in the helper so guest poweroff cannot exit the launcher.
 codesign --force --sign - --entitlements "$ROOT/BrinewellVM.entitlements" "$APP/Contents/MacOS/brinewell-vm"
 codesign --force --sign - --entitlements "$ROOT/BrinewellVM.entitlements" "$APP"
+codesign --verify --deep --strict "$APP"
 
 # Replacing Contents in place does not change the outer bundle's mtime. macOS
 # can then keep the old Game Mode metadata, even with the new Info.plist present.
@@ -182,5 +192,22 @@ for name in sorted(os.listdir(stamps)):
 with open(out, 'w') as f:
     json.dump({'components': components}, f, indent=2, sort_keys=True)
     f.write('\n')
+PY
+python3 - "$MANIFEST" <<'PY'
+import json, sys
+path = sys.argv[1]
+required = {
+    'kernel', 'initramfs', 'layer', 'gvproxy', 'macmon', 'libepoxy',
+    'virglrenderer', 'd3dmetal', 'mullion', 'libkrun', 'kosmicrisp',
+    'moltenvk', 'swift',
+}
+try:
+    with open(path) as stream:
+        components = json.load(stream)['components']
+except (OSError, ValueError, KeyError) as error:
+    sys.exit(f'Invalid build manifest: {error}')
+missing = sorted(required - components.keys())
+if missing:
+    sys.exit(f'Invalid build manifest: missing components: {", ".join(missing)}')
 PY
 log "app bundle: ${APP#"$ROOT"/}"

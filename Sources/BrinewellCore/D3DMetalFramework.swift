@@ -12,10 +12,6 @@ public struct D3DMetalVersionInfo: Sendable, Equatable, Codable {
     }
 
     public var displayVersion: String { shortVersion ?? bundleVersion ?? "unknown" }
-    /// Native context integration also checks the image UUID and bytes at runtime.
-    public var isRecommendedContextVersion: Bool {
-        displayVersion.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "4.0b3"
-    }
 }
 
 public struct D3DMetalInspection: Sendable, Equatable {
@@ -34,14 +30,16 @@ public struct D3DMetalInspection: Sendable, Equatable {
 
 public enum D3DMetalFrameworkError: LocalizedError, Sendable, Equatable {
     case notFound(String), notWholeBundle(String), missingBinary(String), invalidArchitecture(String)
-    case escapingSymlink(String), signatureVerificationFailed(String)
+    case intelOnly(String), escapingSymlink(String), signatureVerificationFailed(String)
 
     public var errorDescription: String? {
         switch self {
         case .notFound(let path): return "D3DMetal not found: \(path)"
         case .notWholeBundle(let path): return "A complete D3DMetal framework is required: \(path)"
         case .missingBinary(let path): return "D3DMetal framework has no readable binary: \(path)"
-        case .invalidArchitecture(let reason): return "D3DMetal requires an x86_64 Mach-O binary: \(reason)"
+        case .invalidArchitecture(let reason): return "D3DMetal requires an arm64 Mach-O binary: \(reason)"
+        case .intelOnly(let path):
+            return "D3DMetal is x86_64-only. Install Game Porting Toolkit 4 beta 4 or later: \(path)"
         case .escapingSymlink(let path): return "Framework symlink escapes the bundle: \(path)"
         case .signatureVerificationFailed(let reason): return "D3DMetal signature verification failed: \(reason)"
         }
@@ -136,9 +134,9 @@ public enum D3DMetalFramework {
     public static func verifyAppleCodeSignature(bundleURL: URL, runner: D3DMetalCommandRunner = defaultCommandRunner) throws {
         let binary = try resolve(at: bundleURL, allowBareBinary: false).binaryURL
         let executable = URL(fileURLWithPath: "/usr/bin/codesign")
-        for arguments in [["--verify", "--deep", "--strict", "--architecture", "x86_64", bundleURL.path],
+        for arguments in [["--verify", "--deep", "--strict", "--architecture", "arm64", bundleURL.path],
                           ["--verify", "--strict", "-R", appleSigningRequirement, bundleURL.path],
-                          ["--verify", "--strict", "--architecture", "x86_64", "-R", appleSigningRequirement, binary.path]] {
+                          ["--verify", "--strict", "--architecture", "arm64", "-R", appleSigningRequirement, binary.path]] {
             let result: (exitCode: Int32, stdout: String, stderr: String)
             do { result = try runner(executable, arguments) }
             catch { throw D3DMetalFrameworkError.signatureVerificationFailed(error.localizedDescription) }
@@ -153,19 +151,21 @@ public enum D3DMetalFramework {
     public static func inspect(at url: URL, allowBareBinary: Bool = true, verifyAppleSignature: Bool = false, runner: D3DMetalCommandRunner = defaultCommandRunner) throws -> D3DMetalInspection {
         let resolved = try resolve(at: url, allowBareBinary: allowBareBinary && !verifyAppleSignature)
         if verifyAppleSignature, let bundle = resolved.bundleURL { try validateBundleSymlinks(at: bundle) }
+        let architectures: Set<String>
         do {
-            guard try MachOArchitecture.architectures(at: resolved.binaryURL).contains("x86_64") else {
-                throw D3DMetalFrameworkError.invalidArchitecture(resolved.binaryURL.path)
+            architectures = try MachOArchitecture.architectures(at: resolved.binaryURL)
+        } catch {
+            throw D3DMetalFrameworkError.invalidArchitecture(error.localizedDescription)
+        }
+        guard architectures.contains("arm64") else {
+            if architectures.contains("x86_64") {
+                throw D3DMetalFrameworkError.intelOnly(resolved.binaryURL.path)
             }
-        } catch let error as D3DMetalFrameworkError { throw error }
-        catch { throw D3DMetalFrameworkError.invalidArchitecture(error.localizedDescription) }
+            throw D3DMetalFrameworkError.invalidArchitecture("no arm64 slice: \(resolved.binaryURL.path)")
+        }
         if verifyAppleSignature, let bundle = resolved.bundleURL { try verifyAppleCodeSignature(bundleURL: bundle, runner: runner) }
         return D3DMetalInspection(resolvedBundleURL: resolved.bundleURL, binaryURL: resolved.binaryURL,
                                   version: resolved.bundleURL.flatMap { readVersionInfo(from: $0) }, isWholeBundle: resolved.isWholeBundle)
-    }
-
-    public static func isRosettaAvailable(runner: D3DMetalCommandRunner = defaultCommandRunner) -> Bool {
-        (try? runner(URL(fileURLWithPath: "/usr/bin/arch"), ["-x86_64", "/usr/bin/true"]).exitCode) == 0
     }
 
     public static func defaultCommandRunner(_ executable: URL, _ arguments: [String]) throws -> (exitCode: Int32, stdout: String, stderr: String) {

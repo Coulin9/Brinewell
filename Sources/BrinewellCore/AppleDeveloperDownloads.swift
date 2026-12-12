@@ -14,7 +14,7 @@ public struct GPTKVersion: Sendable, Equatable, Hashable, Comparable, Codable {
         self.beta = beta
     }
 
-    public static let recommended = GPTKVersion(major: 4, minor: 0, patch: 0, beta: 3)
+    public static let recommended = GPTKVersion(major: 4, minor: 0, patch: 0, beta: 4)
 
     public var displayString: String {
         "\(major).\(minor)" + (patch == 0 ? "" : ".\(patch)") + (beta.map { "b\($0)" } ?? "")
@@ -169,6 +169,8 @@ public enum AppleDeveloperCatalog {
     }
 
     public static func selectBestArtifact(from artifacts: [AppleDownloadArtifact], preferredVersion: GPTKVersion = .recommended) -> AppleDownloadArtifact? {
+        // Automatic downloads must not offer an Intel-only legacy GPTK.
+        let candidates = artifacts.filter { $0.version >= GPTKVersion.recommended }
         func priority(_ artifact: AppleDownloadArtifact) -> Int {
             if artifact.version == preferredVersion { return 0 }
             switch artifact.version.major { case 4: return 1; case 3: return 2; case 2: return 3; default: return 4 }
@@ -177,7 +179,7 @@ public enum AppleDeveloperCatalog {
             let name = artifact.filename.lowercased()
             return name.hasPrefix("game_porting_toolkit") || name.hasPrefix("evaluation")
         }
-        return artifacts.sorted {
+        return candidates.sorted {
             let left = priority($0), right = priority($1)
             if left != right { return left < right }
             if $0.version != $1.version { return $0.version > $1.version }

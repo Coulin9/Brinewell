@@ -212,8 +212,6 @@ public final class Runtime {
                 if case .d3dmetal(let framework, _) = support.backend {
                     setenv("D3DMETAL_FRAMEWORK_PATH", framework.path, 1)
                 }
-                // The arm64 process reporting the capset cannot probe an x86_64 library.
-                setenv("NPT_CAPSET_D3D12", "1", 1)
                 setenv("DMN_LOG", "warn", 1)
             }
             if let support = options.neptuneMullion {

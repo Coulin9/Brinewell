@@ -7,36 +7,28 @@ struct GraphicsSetupView: View {
     @ObservedObject var d3dMetalDeployment: D3DMetalDeployment
     let readiness: SetupReadiness
     let onDismiss: () -> Void
-    let onRecheck: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "display").accessibilityHidden(true)
-                Text("Graphics Setup").font(.headline)
+                if readiness.graphics == .d3dMetalUpgradeRequired {
+                    Text("Update D3DMetal").font(.headline)
+                } else {
+                    Text("Graphics Setup").font(.headline)
+                }
                 Spacer()
             }.padding(20)
             Form {
                 Section {
-                    Text("Neptune uses Apple’s D3DMetal (Game Porting Toolkit) for DirectX 11 and 12 games. Sign in with a free Apple Account to download, verify, and configure it automatically.")
-                        .font(.callout)
-                }
-                if !d3dMetalDeployment.rosettaAvailable {
-                    Section("Rosetta 2 Required") {
-                        Text("Rosetta 2 is required to run D3DMetal on Apple Silicon.")
-                        HStack {
-                            Text(verbatim: "softwareupdate --install-rosetta")
-                                .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-                            Button("Copy") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString("softwareupdate --install-rosetta", forType: .string)
-                            }
-                            Button("Recheck", action: onRecheck)
-                        }
+                    if readiness.graphics == .d3dMetalUpgradeRequired {
+                        Text("This Intel-only D3DMetal needs an update. Use Game Porting Toolkit 4.0 beta 4 or later.")
+                        Text("Only the graphics component will be updated. Your SteamOS disk, games and settings stay in place.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        Text("Neptune uses Apple’s D3DMetal for DirectX 11 and 12. Sign in to download Game Porting Toolkit 4.0 beta 4 or later, or import it from your Mac.")
+                            .font(.callout)
                     }
-                }
-                if case .rosettaMissing = readiness.graphics {
-                    Text("D3DMetal is installed.").foregroundStyle(.secondary)
                 }
                 if d3dMetalDeployment.isActive {
                     Section { progressArea }
@@ -52,24 +44,13 @@ struct GraphicsSetupView: View {
                         }
                         Text("Apple’s Game Porting Toolkit is downloaded directly from Apple and is subject to Apple’s Software License Agreement. Brinewell does not bundle Apple software.")
                             .font(.callout).foregroundStyle(.secondary)
-                        Button {
-                            d3dMetalDeployment.startAppleDownload()
-                        } label: {
-                            if case .failed = d3dMetalDeployment.phase { Text("Retry") }
-                            else { Text("Sign in to Apple Account") }
-                        }
-                        .buttonStyle(.borderedProminent)
+                        Button("Sign in to Apple Account") { d3dMetalDeployment.startAppleDownload() }
+                            .buttonStyle(.borderedProminent)
+                        Button("Import Local DMG or Framework…") { importLocalItem() }
+                        Button("Open Apple Downloads in Browser") {
+                            NSWorkspace.shared.open(AppleDeveloperCatalog.downloadsPageURL)
+                        }.buttonStyle(.link)
                     }
-                }
-                Section {
-                    DisclosureGroup("Other Options") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Button("Import Local DMG or Framework…") { importLocalItem() }
-                            Button("Open Apple Downloads in Browser") {
-                                NSWorkspace.shared.open(AppleDeveloperCatalog.downloadsPageURL)
-                            }
-                        }.padding(.top, 8)
-                    }.disabled(d3dMetalDeployment.isActive)
                 }
             }
             .formStyle(.grouped)

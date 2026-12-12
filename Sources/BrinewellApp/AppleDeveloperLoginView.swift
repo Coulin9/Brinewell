@@ -145,7 +145,10 @@ private final class LoginSession: NSObject, ObservableObject, WKNavigationDelega
             guard code == 200 else { resetStatus(); return }
             do {
                 let artifacts = try AppleDeveloperCatalog.parseGamePortingToolkitArtifacts(from: Data(text.utf8))
-                guard let artifact = AppleDeveloperCatalog.selectBestArtifact(from: artifacts) else { return }
+                guard let artifact = AppleDeveloperCatalog.selectBestArtifact(from: artifacts) else {
+                    showFallback()
+                    return
+                }
                 selectedArtifact = artifact
                 webView.load(URLRequest(url: artifact.portalDownloadURL))
             } catch AppleDeveloperCatalogError.authenticationRequired {
@@ -170,7 +173,7 @@ private final class LoginSession: NSObject, ObservableObject, WKNavigationDelega
 
     private func showFallback() {
         manualSelectionFallback = true
-        status = String(localized: "The package could not be matched automatically. Click a Game Porting Toolkit DMG download link below and the app will take over installation.")
+        status = String(localized: "Choose a Game Porting Toolkit 4.0 beta 4 or later DMG below. Brinewell will verify and install D3DMetal.")
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {

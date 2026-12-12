@@ -8,16 +8,15 @@
 /* Graphics setup and Apple downloads */
 "SteamOS System Disk" = "SteamOS 系统盘";
 "Graphics Setup" = "图形环境配置";
-"Neptune uses Apple’s D3DMetal (Game Porting Toolkit) for DirectX 11 and 12 games. Sign in with a free Apple Account to download, verify, and configure it automatically." = "Neptune 使用 Apple 的 D3DMetal（Game Porting Toolkit）运行 DirectX 11 和 12 游戏。登录免费的 Apple 账号，即可自动下载、验证并配置。";
-"Rosetta 2 Required" = "需要 Rosetta 2";
-"Rosetta 2 is required to run D3DMetal on Apple Silicon." = "在 Apple Silicon 上运行 D3DMetal 需要 Rosetta 2。";
+"Update D3DMetal" = "更新 D3DMetal";
+"This Intel-only D3DMetal needs an update. Use Game Porting Toolkit 4.0 beta 4 or later." = "当前 D3DMetal 仅支持 Intel，需要更新。请使用 Game Porting Toolkit 4.0 beta 4 或更高版本。";
+"Only the graphics component will be updated. Your SteamOS disk, games and settings stay in place." = "本次只更新图形组件，保留现有的 SteamOS 磁盘、游戏和设置。";
+"Neptune uses Apple’s D3DMetal for DirectX 11 and 12. Sign in to download Game Porting Toolkit 4.0 beta 4 or later, or import it from your Mac." = "Neptune 使用 Apple 的 D3DMetal 运行 DirectX 11 和 12 游戏。登录即可下载 Game Porting Toolkit 4.0 beta 4 或更高版本，也可以从本机导入。";
 "Copy" = "复制";
-"Recheck" = "重新检测";
 "The previously configured D3DMetal framework could not be used:" = "无法使用之前配置的 D3DMetal 框架：";
 "Apple’s Game Porting Toolkit is downloaded directly from Apple and is subject to Apple’s Software License Agreement. Brinewell does not bundle Apple software." = "Game Porting Toolkit 直接从 Apple 下载，并受 Apple 软件许可协议约束。Brinewell 不捆绑 Apple 软件。";
 "Sign in to Apple Account" = "登录 Apple 账号";
 "Retry" = "重试";
-"Other Options" = "其他选项";
 "Import Local DMG or Framework…" = "导入本地 DMG 或 Framework…";
 "Open Apple Downloads in Browser" = "在浏览器中打开 Apple 下载页";
 "Signing in to Apple Account…" = "正在登录 Apple 账号…";
@@ -30,10 +29,9 @@
 "Update from Apple" = "从 Apple 更新";
 "Import Local File" = "导入本地文件";
 "Version" = "版本";
-"Rosetta missing" = "缺少 Rosetta";
 "Sign in with a free Apple Account to automatically download and configure D3DMetal." = "登录免费的 Apple 账号，自动下载并配置 D3DMetal。";
 "Matching the official Apple installation package…" = "正在匹配 Apple 官方安装包…";
-"The package could not be matched automatically. Click a Game Porting Toolkit DMG download link below and the app will take over installation." = "无法自动匹配安装包。请点击下方 Game Porting Toolkit 的 DMG 下载链接，应用将接管安装。";
+"Choose a Game Porting Toolkit 4.0 beta 4 or later DMG below. Brinewell will verify and install D3DMetal." = "请在下方选择 Game Porting Toolkit 4.0 beta 4 或更高版本的 DMG，Brinewell 将验证并安装 D3DMetal。";
 "The Apple download URL could not be verified." = "无法验证 Apple 下载地址。";
 
 " (%@)" = "（%@）";
@@ -373,9 +371,6 @@
 
 "Unknown" = "未知";
 "Not configured" = "未配置";
-"Standard rendering" = "标准渲染";
-"4.0b3 context integration (subject to runtime verification)" = "4.0b3 上下文集成（以运行时验证为准）";
-"D3DMetal is installed." = "D3DMetal 已安装。";
 
 "The configured system disk is missing. Reconnect its drive or choose an existing disk." = "配置的系统磁盘不可用。请重新连接磁盘所在驱动器，或选择现有磁盘。";
 "The Apple download redirect could not be verified." = "无法验证 Apple 下载重定向。";

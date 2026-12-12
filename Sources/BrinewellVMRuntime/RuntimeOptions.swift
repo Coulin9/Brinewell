@@ -322,9 +322,9 @@ public struct RuntimeOptions {
         case .mullion:
             neptune = mullion.support
         case .venus:
-            // Venus never depends on Rosetta or the D3DMetal framework, but a
-            // validated Neptune support still drives capability advertisement
-            // and live switching.
+            // Venus never depends on the D3DMetal framework, but a validated
+            // Neptune support still drives capability advertisement and live
+            // switching.
             neptune = d3dmetal.support ?? mullion.support
         }
         let requiresD3DMetal = backend.requiresD3DMetalSetup
@@ -394,17 +394,11 @@ public struct RuntimeOptions {
         guard let frameworkPath, frameworkPath.hasPrefix("/") else {
             return (nil, "D3DMetal framework path is not configured")
         }
-        let frameworkURL = URL(fileURLWithPath: frameworkPath)
-        guard let frameworkBinary = resolveFrameworkBinary(frameworkURL) else {
-            return (nil, "D3DMetal framework has no D3DMetal binary: \(frameworkPath)")
-        }
+        let inspection: D3DMetalInspection
         do {
-            let frameworkArchitectures = try MachOArchitecture.architectures(at: frameworkBinary)
-            guard frameworkArchitectures.contains("x86_64") else {
-                return (nil, "D3DMetal framework is not x86_64: \(frameworkBinary.path)")
-            }
+            inspection = try D3DMetalFramework.inspect(at: URL(fileURLWithPath: frameworkPath), allowBareBinary: false)
         } catch {
-            return (nil, "cannot read D3DMetal framework: \(error.localizedDescription)")
+            return (nil, error.localizedDescription)
         }
         let adapter = contents.appendingPathComponent("Frameworks/libd3dmetal-native.dylib")
         guard FileManager.default.isReadableFile(atPath: adapter.path) else {
@@ -412,56 +406,26 @@ public struct RuntimeOptions {
         }
         do {
             let adapterArchitectures = try MachOArchitecture.architectures(at: adapter)
-            guard adapterArchitectures.contains("x86_64") else {
-                return (nil, "libd3dmetal-native.dylib is not x86_64")
+            guard adapterArchitectures.contains("arm64") else {
+                return (nil, "libd3dmetal-native.dylib is not arm64")
             }
         } catch {
             return (nil, "cannot read libd3dmetal-native.dylib: \(error.localizedDescription)")
         }
         do {
             let serverArchitectures = try MachOArchitecture.architectures(at: renderer)
-            guard serverArchitectures.contains("arm64"), serverArchitectures.contains("x86_64") else {
-                return (nil, "virgl_render_server is not universal (arm64 + x86_64)")
+            guard serverArchitectures.contains("arm64") else {
+                return (nil, "virgl_render_server has no arm64 slice")
             }
         } catch {
             return (nil, "cannot read virgl_render_server: \(error.localizedDescription)")
         }
-        guard rosettaAvailable() else {
-            return (nil, "Rosetta 2 is not available")
-        }
-        let version = frameworkVersion(frameworkURL)
         return (NeptuneSupport(
-            backend: .d3dmetal(framework: frameworkBinary, version: version),
+            backend: .d3dmetal(framework: inspection.binaryURL, version: inspection.version?.displayVersion),
             adapter: adapter,
             server: renderer,
             apertureMiB: aperture,
             multiRing: multiRing
         ), nil)
-    }
-
-    private static func resolveFrameworkBinary(_ url: URL) -> URL? {
-        try? D3DMetalFramework.resolve(at: url).binaryURL
-    }
-
-    private static func frameworkVersion(_ url: URL) -> String? {
-        let manager = FileManager.default
-        var isDirectory: ObjCBool = false
-        guard manager.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            return nil
-        }
-        for candidate in [
-            url.appendingPathComponent("Versions/A/Resources/Info.plist"),
-            url.appendingPathComponent("Resources/Info.plist"),
-        ] where manager.isReadableFile(atPath: candidate.path) {
-            if let data = try? Data(contentsOf: candidate),
-               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
-                return plist["CFBundleShortVersionString"] as? String
-            }
-        }
-        return nil
-    }
-
-    private static func rosettaAvailable() -> Bool {
-        D3DMetalFramework.isRosettaAvailable()
     }
 }

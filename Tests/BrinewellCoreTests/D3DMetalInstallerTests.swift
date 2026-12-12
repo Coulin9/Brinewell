@@ -10,8 +10,8 @@ final class D3DMetalInstallerTests: XCTestCase {
         let bundle = root.appendingPathComponent("source/D3DMetal.framework")
         let resources = bundle.appendingPathComponent("Versions/A/Resources")
         try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
-        try Data([0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]).write(to: bundle.appendingPathComponent("Versions/A/D3DMetal"))
-        let plist = try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": "4.0b3"], format: .xml, options: 0)
+        try Data([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 1]).write(to: bundle.appendingPathComponent("Versions/A/D3DMetal"))
+        let plist = try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": "4.0b4"], format: .xml, options: 0)
         try plist.write(to: resources.appendingPathComponent("version.plist"))
         try FileManager.default.createSymbolicLink(atPath: bundle.appendingPathComponent("D3DMetal").path, withDestinationPath: "Versions/A/D3DMetal")
         return (root, bundle)
@@ -41,6 +41,35 @@ final class D3DMetalInstallerTests: XCTestCase {
         XCTAssertEqual(try store.decode().d3dMetalFrameworkPath, result.installedFrameworkURL.path)
     }
 
+    func testInvalidUpgradeCannotDisplaceExistingFramework() async throws {
+        let (root, validSource) = try fixture()
+        let directory = root.appendingPathComponent("installed")
+        let store = ConfigurationStore(url: root.appendingPathComponent("configuration.json"))
+        let installer = D3DMetalInstaller(requireAppleSignature: false)
+        let installed = try await installer.installFramework(from: validSource, into: directory) { url in
+            try store.update { $0.d3dMetalFrameworkPath = url.path }
+        }
+        let marker = installed.installedFrameworkURL.appendingPathComponent("marker")
+        try Data("old".utf8).write(to: marker)
+        let pathBefore = try store.decode().d3dMetalFrameworkPath
+
+        let intelSource = root.appendingPathComponent("intel/D3DMetal.framework")
+        let intelResources = intelSource.appendingPathComponent("Versions/A/Resources")
+        try FileManager.default.createDirectory(at: intelResources, withIntermediateDirectories: true)
+        try Data([0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]).write(to: intelSource.appendingPathComponent("Versions/A/D3DMetal"))
+        do {
+            _ = try await installer.installFramework(from: intelSource, into: directory) { url in
+                try store.update { $0.d3dMetalFrameworkPath = url.path }
+            }
+            XCTFail("Expected Intel-only upgrade to fail")
+        } catch let error as D3DMetalInstallerError {
+            guard case .verificationFailed = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(error.errorDescription?.contains("Game Porting Toolkit 4 beta 4 or later") == true)
+        }
+        XCTAssertEqual(try Data(contentsOf: marker), Data("old".utf8))
+        XCTAssertEqual(try store.decode().d3dMetalFrameworkPath, pathBefore)
+    }
+
     func testRealDiskImage() async throws {
         let (root, source) = try fixture()
         let payload = root.appendingPathComponent("payload/redist/lib/external")
@@ -48,7 +77,7 @@ final class D3DMetalInstallerTests: XCTestCase {
         try FileManager.default.copyItem(at: source, to: payload.appendingPathComponent("D3DMetal.framework"))
         let outerPayload = root.appendingPathComponent("outer")
         try FileManager.default.createDirectory(at: outerPayload, withIntermediateDirectories: true)
-        let inner = outerPayload.appendingPathComponent("Evaluation environment for Windows games 4.0 beta 3.dmg")
+        let inner = outerPayload.appendingPathComponent("Evaluation environment for Windows games 4.0 beta 4.dmg")
         let image = root.appendingPathComponent("fixture.dmg")
         let created = try D3DMetalInstaller.defaultProcessRunner(URL(fileURLWithPath: "/usr/bin/hdiutil"), ["create", "-quiet", "-srcfolder", root.appendingPathComponent("payload").path, "-format", "UDZO", inner.path], nil)
         XCTAssertEqual(created.exitCode, 0, String(decoding: created.stderr, as: UTF8.self))
@@ -56,7 +85,7 @@ final class D3DMetalInstallerTests: XCTestCase {
         XCTAssertEqual(outer.exitCode, 0, String(decoding: outer.stderr, as: UTF8.self))
         let before = try mountedPrivatePaths()
         let result = try await D3DMetalInstaller(requireAppleSignature: false).installFramework(from: image, into: root.appendingPathComponent("installed")) { _ in }
-        XCTAssertEqual(result.inspection.version?.shortVersion, "4.0b3")
+        XCTAssertEqual(result.inspection.version?.shortVersion, "4.0b4")
         XCTAssertTrue(FileManager.default.fileExists(atPath: image.path))
         XCTAssertEqual(try mountedPrivatePaths().subtracting(before), [])
     }

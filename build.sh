@@ -14,6 +14,9 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=scripts/lib/common.sh
 source "$ROOT/scripts/lib/common.sh"
 
+[[ "$(uname -m)" == "arm64" ]] ||
+    die "Brinewell host builds require native arm64; x86_64/Rosetta builds are not supported"
+
 COMPONENTS=(
     kernel
     libepoxy
