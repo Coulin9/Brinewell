@@ -1,5 +1,15 @@
 # 更新日志
 
+## 0.3.5
+
+### D3DMetal 原生支持 Apple Silicon
+
+- **无需安装 Rosetta**：Neptune 的 D3DMetal 适配器和渲染进程现以 ARM64 原生运行。
+  SteamOS 内的游戏仍可使用原有的 Proton 兼容工具。
+- **旧版升级**：使用 D3DMetal 后端时，需要 Apple Game Porting Toolkit 4.0 beta 4 或更高版本中的
+  ARM64 或通用版 `D3DMetal.framework`。如果检测到仅支持 Intel 的旧版框架，Brinewell 会引导你
+  登录 Apple 账号下载，或导入本地 DMG 或框架。只需更新图形组件，无需重装 SteamOS，游戏和设置均保留。
+
 ## 0.3.4
 
 ### 宿主机电源与稳定性
