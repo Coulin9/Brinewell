@@ -32,6 +32,7 @@ final class RuntimeNetwork {
             proxyEnabled: configuration.proxyEnabled,
             proxyURL: configuration.proxyEnabled ? configuration.proxyURL : "",
             interface: physical.interface,
+            // gvproxy tries the alternate through the proxy if the preferred DNS reply stalls.
             dnsServers: configuration.proxyEnabled ? ["1.1.1.1", "223.5.5.5"] : physical.dnsServers,
             bootstrapDNSServers: physical.dnsServers
         )

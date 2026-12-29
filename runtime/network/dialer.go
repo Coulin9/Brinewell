@@ -31,6 +31,7 @@ type Dialer struct {
 	proxy            *url.URL
 	dns              []string
 	dnsNext          atomic.Uint64
+	proxyPreferred   atomic.Uint64
 	bootstrapDNS     []string
 	bootstrapDNSNext atomic.Uint64
 	resolver         *net.Resolver
@@ -144,6 +145,9 @@ func (d *Dialer) dialDNS(ctx context.Context, network, _ string) (net.Conn, erro
 	if d.proxy != nil {
 		// A stream connection makes net.Resolver use DNS's TCP framing, even
 		// when its first attempt requested UDP. HTTP CONNECT cannot carry UDP.
+		if len(d.dns) > 1 {
+			return d.proxyDNSConn(ctx), nil
+		}
 		network = "tcp"
 	}
 	return d.dialDNSServers(ctx, network, true)
