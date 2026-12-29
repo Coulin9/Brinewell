@@ -455,6 +455,16 @@ if npt_is_windows
   endif
 
   if get_option('npt_wine') and cc.get_argument_syntax() == 'gcc'
+    npt_swapchain_queue_test = executable(
+      'npt-swapchain-queue-test',
+      files('tests/swapchain_queue_test.c'),
+      include_directories : npt_incs,
+      c_args : npt_c_args,
+      link_with : [libdxgi_npt, libd3d12_npt],
+      dependencies : [cc.find_library('user32')],
+      install : false,
+      build_by_default : false,
+    )
     npt_fence_sync_test = executable(
       'npt-fence-sync-test',
       files('tests/fence_sync_test.cpp'),
@@ -476,6 +486,7 @@ if npt_is_windows
       build_by_default : false,
     )
     if with_tests
+      test('npt-swapchain-queue', npt_swapchain_queue_test, suite : ['neptune'])
       test('npt-fence-sync', npt_fence_sync_test, suite : ['neptune'])
       test('npt-stage-order', npt_stage_order_test, suite : ['neptune'])
     endif

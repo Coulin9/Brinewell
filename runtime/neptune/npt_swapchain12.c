@@ -1236,7 +1236,7 @@ npt_guest_swapchain12_create(void *queue_unknown,
       NPT_GUEST_KIND_SWAPCHAIN, npt_com_allocate_next_id());
    struct npt_com_base *com =
       npt_com_get_or_wrap(dev, &NPT_IID_IDXGISwapChain4, guest_id,
-                          (struct npt_com_base *)device);
+                          (struct npt_com_base *)queue);
    if (!com) {
       npt_com_default_release(device);
       npt_com_default_release(queue);
