@@ -5,6 +5,16 @@ import XCTest
 @testable import BrinewellVMRuntime
 
 final class RuntimeOptionsTests: XCTestCase {
+    func testBlockDirectIORequiresExplicitOptIn() {
+        XCTAssertFalse(blockDirectIOEnabled(nil))
+        for value in ["", " ", "0", "false", "no", "off", " FaLsE\n", "unknown"] {
+            XCTAssertFalse(blockDirectIOEnabled(value), value)
+        }
+        for value in ["1", "true", "yes", "on", " TrUe\n", "\tYeS ", "ON"] {
+            XCTAssertTrue(blockDirectIOEnabled(value), value)
+        }
+    }
+
     private func withRuntimeArguments(_ body: ([String], URL) throws -> Void) throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

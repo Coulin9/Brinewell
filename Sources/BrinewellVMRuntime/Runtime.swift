@@ -12,6 +12,11 @@ func krunCheck(_ operation: String, _ result: Int32) throws -> Int32 {
     return result
 }
 
+func blockDirectIOEnabled(_ value: String?) -> Bool {
+    guard let value else { return false }
+    return ["1", "true", "yes", "on"].contains(value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+}
+
 func sharedFolderKernelArguments(_ folder: VMSharedFolder) -> String {
     let id = VMSharedFolder.shareIdentifier(forResolvedPath: folder.path)
     let labelHex = VMSharedFolder.displayLabelHex(forResolvedPath: folder.path)
@@ -284,9 +289,10 @@ public final class Runtime {
             }
             try krunCheck("krun_set_kernel", krun_set_kernel(ctx, kernel, 0, initrd, cmdline))
             guard diskFDMatchesPath(diskFD, path: options.disk) else { throw RuntimeError("disk was replaced before attachment") }
-            let blockDirectIORaw = launchEnvironment["BRINEWELL_BLOCK_DIRECT_IO"]?
-                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "1"
-            let blockDirectIO = !["0", "false", "no", "off"].contains(blockDirectIORaw)
+            // macOS F_NOCACHE on virtio-blk can zero 4 KiB guest pages under host memory
+            // pressure (libkrun/libkrun#1033) and slow down external USB drives. Keep
+            // virtio-fs CachePolicy::Never to avoid double caching shared game files in the guest.
+            let blockDirectIO = blockDirectIOEnabled(launchEnvironment["BRINEWELL_BLOCK_DIRECT_IO"])
             try krunCheck("krun_add_disk_raw_fd2(vda)", krun_add_disk_raw_fd2(ctx, "vda", diskFD, false, blockDirectIO))
             try krunCheck("krun_add_disk3(vdb)", krun_add_disk3(
                 ctx, "vdb", options.resources.appendingPathComponent("brinewell-layer.img").path,
